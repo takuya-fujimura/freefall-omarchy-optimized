@@ -1076,7 +1076,7 @@ ShellRoot {
                         model: root.recentTasks.slice(0, 4)
                         delegate: RowLayout {
                             Layout.fillWidth: true; spacing: 6
-                            Rectangle { width: 6; height: 6; radius: 0; color: modelData.preview ? root.hold : modelData.ok ? root.landed : root.cutaway }
+                            Rectangle { width: 6; height: 6; radius: 0; color: (modelData.preview || modelData.ok === null) ? root.hold : modelData.ok ? root.landed : root.cutaway }
                             Text { text: modelData.title; color: root.ink; font.family: root.uiFont; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
                             Text { text: Math.round(modelData.latency_ms) + " ms"; color: root.ink3; font.family: root.uiFont; font.pixelSize: 10 }
                         }

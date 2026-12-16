@@ -627,7 +627,7 @@ pub struct PrewarmedFrame {
 pub struct TaskEntry {
     pub title: String,
     pub cmd: String,
-    pub ok: bool,
+    pub ok: Option<bool>,
     pub preview: bool,
     pub latency_ms: f64,
 }
@@ -683,6 +683,7 @@ pub struct CompanionState {
     pub recent: Vec<TaskEntry>,
     pub updated_seq: u64,
     pub reset_gen: u64,
+    last_pause: Option<serde_json::Value>,
 }
 
 impl CompanionState {
@@ -724,6 +725,7 @@ impl CompanionState {
     }
 
     fn observe_cursor(&mut self, x: i32, y: i32) {
+        let previous = (self.cursor_x, self.cursor_y);
         let changed = self.cursor_known && (self.cursor_x, self.cursor_y) != (x, y);
         self.cursor_known = true;
         self.cursor_x = x;
@@ -732,6 +734,8 @@ impl CompanionState {
         if changed && self.pending_confirm.is_none() && self.phase != "listening" {
             if let Some(a) = self.session.active() {
                 if self.can_dispatch(a.id) {
+                    self.last_pause = Some(json!({"reason":"cursor_changed","from":previous,"to":[x,y],
+                        "phase":self.phase,"session_id":a.id.value(),"step":self.step}));
                     self.end(a.id);
                     self.paused = true;
                     self.reset_gen += 1;
@@ -803,6 +807,13 @@ fn hypr_socket_path() -> Option<String> {
     Some(format!("{xdg}/hypr/{sig}/.socket.sock"))
 }
 
+/// Hyprland >= 0.57 Lua dispatch form for a cursor warp. The classic
+/// `dispatch movecursor x y` is rejected by Hyprland's Lua parser since 0.57
+/// (`error: ')' expected near '<n>'`), which aborts every click dispatch.
+fn hypr_move_cursor_cmd(cx: i32, cy: i32) -> String {
+    format!("dispatch hl.dsp.cursor.move({{x={cx}, y={cy}}})")
+}
+
 fn hypr_ipc(cmd: &str) -> Option<String> {
     let path = hypr_socket_path()?;
     let mut s = UnixStream::connect(path).ok()?;
@@ -811,6 +822,19 @@ fn hypr_ipc(cmd: &str) -> Option<String> {
     let mut out = String::new();
     s.read_to_string(&mut out).ok()?;
     Some(out)
+}
+
+/// Sentinel Line-1 command signalling that the named target is absent from
+/// the frame (Round-1 SM04: previously a hallucinated click plan was emitted).
+const ABSENCE_SENTINEL: &str = "not found";
+
+/// True when the model reported the named target as missing rather than
+/// inventing coordinates. Matches the sentinel exactly or as a leading phrase
+/// on Line 1, so ordinary prose cannot accidentally suppress an action.
+fn absence_reported(cmd_line: &str) -> bool {
+    let lowered = cmd_line.trim().to_ascii_lowercase();
+    let normalized = lowered.trim_end_matches('.').trim();
+    normalized == ABSENCE_SENTINEL || normalized.starts_with(&format!("{ABSENCE_SENTINEL} "))
 }
 
 pub fn query_cursor_pos() -> Option<(i32, i32)> {
@@ -1252,12 +1276,16 @@ fn run_vision_turn(
                 let gen = st.reset_gen;
                 let reply_str = if !allow_live {
                     format!("Preview: {cmd_str}")
+                } else if ok && cmd_str.starts_with("scroll ") {
+                    "Scroll sent. Movement unverified.".into()
                 } else if ok {
                     format!("Executed: {cmd_str}")
                 } else {
                     format!("Input failed: {cmd_str}")
                 };
-                st.phase = if allow_live && !ok {
+                st.phase = if ok && cmd_str.starts_with("scroll ") {
+                    "unverified".into()
+                } else if allow_live && !ok {
                     "error".into()
                 } else {
                     "done".into()
@@ -1274,8 +1302,8 @@ fn run_vision_turn(
                     0,
                     TaskEntry {
                         title: user_text.chars().take(40).collect(),
+                        ok: (!(ok && cmd_str.starts_with("scroll "))).then_some(ok),
                         cmd: cmd_str,
-                        ok,
                         preview: !allow_live,
                         latency_ms: (ms * 10.0).round() / 10.0,
                     },
@@ -1401,7 +1429,7 @@ fn run_vision_turn(
     let system_prompt = format!(
         "You are a fast, friendly desktop companion viewing a {cap_w}x{cap_h} image ({win_ctx}). \
          Reply in EXACTLY two lines:\n\
-         Line 1: One Freefall command (`click <x> <y>`, `type <text>`, `press <chord>`, `scroll down 3`, or `done`) with integer coords in 0..{} and 0..{}.\n\
+         Line 1: One Freefall command (`click <x> <y>`, `type <text>`, `press <chord>`, `scroll down 3`, or `done`) with integer coords in 0..{} and 0..{}. If the named target is not visible, reply Line 1 exactly `not found` instead of guessing coordinates.\n\
          Line 2: A very short explanation (<= 40 chars) in {lang_hint} of what you see or will do.",
         cap_w.saturating_sub(1),
         cap_h.saturating_sub(1)
@@ -1439,6 +1467,24 @@ fn run_vision_turn(
                 .next()
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| format!("Plan: {cmd_line}"));
+
+            // Round-1 SM04: refuse to invent coordinates for a missing target.
+            if absence_reported(&cmd_line) {
+                let mut st = state.lock().unwrap();
+                if !st.owns(id) {
+                    return false;
+                }
+                st.phase = "error".into();
+                st.target_label.clear();
+                st.planned_cmd.clear();
+                st.safety_status = "not_found".into();
+                st.label_text = "Target not found".into();
+                st.bubble_text = st.label_text.clone();
+                st.ai_reply = st.label_text.clone();
+                st.pending_confirm = None;
+                st.updated_seq += 1;
+                return false;
+            }
 
             let verdict = parse_and_check(&cmd_line, cap_w as i32, cap_h as i32);
             enum LiveAction {
@@ -1771,7 +1817,7 @@ fn run_vision_turn(
                         TaskEntry {
                             title: user_text.chars().take(40).collect(),
                             cmd: cmd_line.clone(),
-                            ok: ok_entry,
+                            ok: Some(ok_entry),
                             preview,
                             latency_ms: (elapsed_ms * 10.0).round() / 10.0,
                         },
@@ -1819,11 +1865,7 @@ fn run_vision_turn(
                     match live_action {
                         LiveAction::None => {}
                         LiveAction::Move(cx, cy) => {
-                            if hypr_ipc(&format!("dispatch movecursor {cx} {cy}"))
-                                .as_deref()
-                                .map(str::trim)
-                                == Some("ok")
-                            {
+                            if hypr_ipc(&hypr_move_cursor_cmd(cx, cy)).as_deref().map(str::trim) == Some("ok") {
                                 guard.cursor_x = cx;
                                 guard.cursor_y = cy;
                                 guard.cursor_known = true;
@@ -1834,11 +1876,7 @@ fn run_vision_turn(
                         LiveAction::Click(cx, cy)
                         | LiveAction::RightClick(cx, cy)
                         | LiveAction::DoubleClick(cx, cy) => {
-                            if hypr_ipc(&format!("dispatch movecursor {cx} {cy}"))
-                                .as_deref()
-                                .map(str::trim)
-                                != Some("ok")
-                            {
+                            if hypr_ipc(&hypr_move_cursor_cmd(cx, cy)).as_deref().map(str::trim) != Some("ok") {
                                 return false;
                             }
                             guard.cursor_x = cx;
@@ -1860,7 +1898,8 @@ fn run_vision_turn(
                                     return false;
                                 };
                                 current.observe_cursor(x, y);
-                                if !current.can_dispatch(id)
+                                if (x, y) != (cx, cy)
+                                    || !current.can_dispatch(id)
                                     || (risky && current.config.confirm_risky && approved_focus.is_none())
                                     || !target_matches()
                                 {
@@ -2004,7 +2043,7 @@ fn run_vision_turn(
                 TaskEntry {
                     title: user_text.chars().take(40).collect(),
                     cmd: cmd_line,
-                    ok: matches!(outcome, Outcome::Complete | Outcome::Progress),
+                    ok: Some(matches!(outcome, Outcome::Complete | Outcome::Progress)),
                     preview: guiding,
                     latency_ms: t0.elapsed().as_secs_f64() * 1000.0,
                 },
@@ -2423,7 +2462,8 @@ fn handle_client(
             "screen_w": g.screen_w,
             "screen_h": g.screen_h,
             "phase": g.phase,
-            "paused":g.paused,
+            "paused":g.paused,"last_pause":g.last_pause,
+            "session_id":g.session.last_id().map(Id::value),"active":g.session.active().is_some(),
             "goal":g.goal,"step":g.step,"limit":g.limit,"generation":g.reset_gen,
             "mode": g.config.mode,
             "expanded": g.expanded,
@@ -2446,7 +2486,7 @@ fn handle_client(
             "confirm": g.pending_confirm.as_ref().map(|c| {
                 let rem = c.expires_at.saturating_duration_since(Instant::now()).as_secs_f64();
                 json!({
-                    "id": c.id,
+                    "id": c.id,"session_id":c.session.value(),"step":g.step,
                     "summary": c.summary,
                     "remaining": (rem * 10.0).round() / 10.0,
                     "total": c.total_secs
@@ -2644,6 +2684,9 @@ fn handle_client(
                 if path == "/redirect"
                     && (g.goal.is_empty()
                         || g.session.active().is_none()
+                        || v.as_ref()
+                            .and_then(|j| j.get("session_id"))
+                            .is_some_and(|v| v.as_u64() != g.session.last_id().map(Id::value))
                         || v.as_ref().and_then(|j| j["generation"].as_u64()) != Some(g.reset_gen))
                 {
                     drop(g);
@@ -2674,8 +2717,14 @@ fn handle_client(
                 run_event_driven_loop(id, Arc::clone(&st), vm, text, max_steps, force_dry);
                 finish_worker(st, id);
             });
+            send_json(
+                &mut stream,
+                "200 OK",
+                &json!({"ok":true,"session_id":id.value()}).to_string(),
+            );
+            return;
         }
-        send_json(&mut stream, "200 OK", r#"{"ok":true}"#);
+        send_json(&mut stream, "400 Bad Request", r#"{"error":"missing text"}"#);
     } else if method == "POST" && path == "/voice/start" {
         if start_voice(&recorder, &state, &vmouse) {
             send_json(&mut stream, "200 OK", r#"{"listening":true}"#);
@@ -2756,6 +2805,7 @@ fn handle_client(
             let mut g = state.lock().unwrap();
             if g.paused {
                 g.paused = false;
+                g.last_pause = None;
                 g.phase = "idle".into();
                 g.label_text.clear();
                 g.bubble_text.clear();
@@ -2842,6 +2892,7 @@ fn initial_state(sw: i32, sh: i32, cfg: FreefallConfig) -> CompanionState {
         recent: Vec::new(),
         updated_seq: 0,
         reset_gen: 0,
+        last_pause: None,
     }
 }
 
@@ -2916,6 +2967,14 @@ pub fn run_daemon(bind_addr: &str, host_port: String, model: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn move_cursor_uses_hyprland_lua_dispatch() {
+        assert_eq!(
+            hypr_move_cursor_cmd(12, 34),
+            "dispatch hl.dsp.cursor.move({x=12, y=34})"
+        );
+    }
 
     #[test]
     #[ignore = "requires espeak-ng with English and Japanese voices"]
@@ -3108,6 +3167,7 @@ mod tests {
                 let id = st.session.start(Input::Text).unwrap();
                 let t = Instant::now();
                 st.observe_cursor(11, 10);
+                assert_eq!(st.last_pause.as_ref().unwrap()["session_id"], id.value());
                 assert!(st.paused && !st.can_dispatch(id));
                 samples[1].push(t.elapsed());
             }
@@ -3178,5 +3238,16 @@ mod tests {
             }
             st.end(next);
         }
+    }
+
+    #[test]
+    fn absence_sentinel_recognized_and_rejected_as_click() {
+        assert!(absence_reported("not found"));
+        assert!(absence_reported("NOT FOUND"));
+        assert!(absence_reported("not found."));
+        assert!(absence_reported("not found in view"));
+        assert!(!absence_reported("click 10 20"));
+        assert!(!absence_reported("done"));
+        assert!(!absence_reported("not foundry"));
     }
 }

@@ -83,6 +83,24 @@ fn monitor_from_json(raw: Option<String>) -> MonitorGeometry {
 
 /// Instant OS-native commands that bypass the Vision LLM completely (< 5 ms),
 /// matching macOS Freefall's instant commands + Hyprland native window control.
+/// Hyprland >= 0.57 Lua dispatch form per instant command. The classic
+/// `dispatch <cmd>` syntax is rejected by Hyprland's Lua parser since 0.57.
+/// Scroll stays on the vmouse path: Hyprland exposes no hl.dsp.cursor scroll
+/// dispatcher (only move / move_to_corner).
+pub fn instant_dispatch_cmd(cmd: &str) -> Option<String> {
+    match cmd.trim() {
+        "fullscreen 1" => Some("hl.dsp.window.fullscreen({mode=\"maximized\",action=\"toggle\"})".into()),
+        "togglefloating" => Some("hl.dsp.window.float({action=\"toggle\"})".into()),
+        _ => {
+            let n = cmd.trim().strip_prefix("workspace ")?.trim().parse::<u8>().ok()?;
+            if !(1..=10).contains(&n) {
+                return None;
+            }
+            Some(format!("hl.dsp.focus({{workspace=\"{n}\"}})"))
+        }
+    }
+}
+
 pub fn try_instant_command(text: &str, allow_live: bool, vmouse: &mut Option<VirtualMouse>) -> Option<(String, bool)> {
     let t = text.trim().to_ascii_lowercase();
     let (cmd, delta) = match t.as_str() {
@@ -108,7 +126,8 @@ pub fn try_instant_command(text: &str, allow_live: bool, vmouse: &mut Option<Vir
     } else if let Some(delta) = delta {
         vmouse.as_mut().is_some_and(|m| m.scroll(delta).is_ok())
     } else {
-        hypr_ipc(&format!("dispatch {cmd}")).as_deref().map(str::trim) == Some("ok")
+        instant_dispatch_cmd(&cmd)
+            .is_some_and(|lua| hypr_ipc(&format!("dispatch {lua}")).as_deref().map(str::trim) == Some("ok"))
     };
     Some((cmd, ok))
 }
@@ -211,6 +230,24 @@ pub fn query_rich_window_context() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn instant_commands_use_hyprland_lua_dispatch() {
+        assert_eq!(
+            instant_dispatch_cmd("fullscreen 1"),
+            Some("hl.dsp.window.fullscreen({mode=\"maximized\",action=\"toggle\"})".into())
+        );
+        assert_eq!(
+            instant_dispatch_cmd("togglefloating"),
+            Some("hl.dsp.window.float({action=\"toggle\"})".into())
+        );
+        assert_eq!(
+            instant_dispatch_cmd("workspace 3"),
+            Some("hl.dsp.focus({workspace=\"3\"})".into())
+        );
+        assert_eq!(instant_dispatch_cmd("workspace 11"), None);
+        assert_eq!(instant_dispatch_cmd("scroll down 4"), None); // vmouse path only
+    }
     #[test]
     fn rotated_fractional_output() {
         let m=monitor_from_json(Some(r#"[{"name":"left","transform":1,"scale":1.25,"width":5120,"height":2160,"x":-1728,"y":-400,"focused":true}]"#.into()));
