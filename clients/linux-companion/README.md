@@ -160,3 +160,17 @@ A stdlib-only Python benchmark is included to measure cold/warm streaming TTFT, 
 python3 clients/linux-companion/bench_skydive_gap.py \
   --base-url http://127.0.0.1:8000/v1
 ```
+
+### Foreground step measurements
+
+The local `/state` response includes `step_timings` for the most recent session with completed turns. Match both `session_id` and `step`. Samples are published after a turn returns while it still owns the session. Interrupted turns may be absent. The list contains no prompts, pixels or tokens.
+
+- `plan_ms` includes capture, grounding, refinement and target validation.
+- `approval_ms` covers the pending confirmation until its decision is observed.
+- `dispatch_ms` includes final admission checks and input attempts. Instant commands charge their full turn here, including previews.
+- `verify_ms` includes post-action observation and result handling.
+- `total_ms` sums those intervals. `vision_calls` counts foreground model requests including refinement and verification, excluding speculative warmup.
+
+Use these measurements for diagnosis. They exclude speech recognition and do not measure the first physical input or prove success. Keep failed trials in the separate release ledger.
+
+Fast mode requests scaled PPM output from grim before JPEG encoding. On a 4096 × 1728 logical output at 125% scale the expected RGB payload drops from 5120 × 2160 × 3 to 1280 × 540 × 3 bytes (93.75% less, excluding headers). This estimate describes pipe traffic only. It does not predict compositor work or wall-clock speed. Approval patches retain their original resolution.
