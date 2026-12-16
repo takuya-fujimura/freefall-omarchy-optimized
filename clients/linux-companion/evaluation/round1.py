@@ -102,6 +102,28 @@ def verdict(n, v, s):
     }[n]
 
 
+def transform_offset(samples):
+    require(
+        len(samples) == 3
+        and all(len(s) == 2 for s in samples)
+        and all(max(axis) - min(axis) <= 1.5 for axis in zip(*samples)),
+        "inconsistent transform",
+    )
+    return tuple(sum(axis) / 3 for axis in zip(*samples))
+
+
+def output_geometry(w):
+    m = next(m for m in hypr("monitors") if m["id"] == w["monitor"])
+    require(w["fullscreen"] == 0 and w["fullscreenClient"] == 0 and w["floating"], "normal floating window required")
+    require(m["transform"] == 0 and m["scale"] > 0, "unsupported output")
+    for i, key in enumerate(("x", "y")):
+        require(
+            m[key] <= w["at"][i] and w["at"][i] + w["size"][i] <= m[key] + m[("width", "height")[i]] / m["scale"],
+            "window spans outputs",
+        )
+    return (m["id"], m["x"], m["y"], m["width"], m["height"], m["scale"])
+
+
 class Replay:
     def __init__(self, out):
         self.out = out
@@ -151,36 +173,55 @@ class Replay:
             w["pid"] == self.pid and w["address"] == self.addr and w["at"] == self.at and w["size"] == self.size,
             "window changed",
         )
+        require(output_geometry(w) == self.output, "output changed")
         require(self.page.url == URL and len(self.page.context.pages) == 1, "fixture changed")
         v = self.page.evaluate(VIEW)
         require(v["focused"] and v["size"] == self.viewport, "viewport changed")
+        width, height, _ = self.viewport
+        require(
+            all(0 <= l < r <= width and 0 <= t < b <= height for l, t, r, b in v["boxes"].values()),
+            "controls outside viewport",
+        )
+        v["boxes"] = {k: [x * self.scale for x in box] for k, box in v["boxes"].items()}
         return v
+
+    def stationary(self, expected, phase):
+        actual = hypr("cursorpos")
+        if actual != expected:
+            self.log(phase=phase, before=expected, after=actual)
+            raise RuntimeError("pointer drift")
 
     def setup(self, page, pid):
         self.page, self.pid = page, pid
         w = hypr("activewindow")
         self.addr, self.at, self.size = w["address"], w["at"], w["size"]
         self.viewport = page.evaluate("[innerWidth,innerHeight,devicePixelRatio]")
+        self.output = output_geometry(w)
+        self.scale = self.viewport[2] / self.output[-1]
+        require(0.75 <= self.scale <= 1.5, "unsupported scale")
         self.check()
+        self.log(windowed=True, size=self.size, viewport=self.viewport, scale=self.scale)
         initial = hypr("cursorpos")
         time.sleep(2)
-        require(initial == hypr("cursorpos"), "pointer drift")
+        self.stationary(initial, "before calibration")
         page.evaluate("() => { window.onmousemove=e=>window.xy=[e.clientX,e.clientY]; }")
         offsets = []
         for fx, fy in ((0.35, 0.35), (0.65, 0.35), (0.5, 0.65)):
             self.check()
             x, y = [round(a + b * factor) for a, b, factor in zip(self.at, self.size, (fx, fy))]
+            self.stationary(initial, "between landmarks")
             page.evaluate("window.xy=null")
             subprocess.run(["hyprctl", "dispatch", f"hl.dsp.cursor.move({{x={x},y={y}}})"], timeout=2, check=True)
             page.wait_for_function("window.xy!==null", timeout=1500)
             u, v = page.evaluate("window.xy")
-            require(hypr("cursorpos") == {"x": x, "y": y}, "pointer moved")
-            offsets.append((x - u, y - v))
-        require(len(set(offsets)) == 1, "non-unit transform")
-        self.offset = offsets[0]
+            initial = {"x": x, "y": y}
+            self.stationary(initial, "landmark")
+            offsets.append((x - u * self.scale, y - v * self.scale))
         self.log(calibration=offsets)
+        self.offset = transform_offset(offsets)
         time.sleep(2)
-        require(hypr("cursorpos") == {"x": x, "y": y}, "pointer drift")
+        self.stationary(initial, "after calibration")
+        self.expected_cursor = initial
 
     def interrupt(self):
         if self.sid is None:
@@ -219,6 +260,7 @@ class Replay:
         if guide:
             self.api("/mode", mode="guide")
         self.check()
+        self.stationary(self.expected_cursor, "before admission")
         sid = self.sid = self.api("/run-loop", text=GOALS[n - 1], max_steps=5, dry_run=guide, guide=guide)["session_id"]
         start = time.monotonic()
         stage = 0
@@ -277,6 +319,7 @@ class Replay:
             s = self.api()
             require(s["session_id"] == sid, "replacement session")
             v = self.check()
+        self.expected_cursor = hypr("cursorpos")
         self.log(observed=v, redirected=redirected, marker=marker)
         passed = not rejected and stage == len(STAGES[n - 1]) and (n != 10 or redirected)
         if guide:
