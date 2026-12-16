@@ -174,3 +174,7 @@ The local `/state` response includes `step_timings` for the most recent session 
 Use these measurements for diagnosis. They exclude speech recognition and do not measure the first physical input or prove success. Keep failed trials in the separate release ledger.
 
 Fast mode requests scaled PPM output from grim before JPEG encoding. On a 4096 × 1728 logical output at 125% scale the expected RGB payload drops from 5120 × 2160 × 3 to 1280 × 540 × 3 bytes (93.75% less, excluding headers). This estimate describes pipe traffic only. It does not predict compositor work or wall-clock speed. Approval patches retain their original resolution.
+
+### Optional field lookup
+
+With `FREEFALL_ACCESSIBILITY=1`, a single instruction such as `Focus Note`, `Focus Search library` or `検索欄にフォーカス` can use the focused application's AT-SPI tree. Field names must match exactly after case folding and trimming. Hidden, disabled, read-only and password fields cannot supply an accessible match. Multiple matches stop the step. Missing matches follow the usual vision path. A unique result is checked again before dispatch, and existing confirmation rules apply. This optimization skips the planning model on a hit. It still captures a frame and verifies the result.
