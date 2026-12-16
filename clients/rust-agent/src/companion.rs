@@ -1735,7 +1735,7 @@ fn run_vision_turn(
                 }
             }
             if let Some(expected) = exact {
-                if !matches!(targeting::lookup(bounds,&user_text),Lookup::Exact(x,y) if (x,y)==expected) {
+                if !targeting::lookup(bounds, &user_text).still_at(expected) {
                     let mut st = state.lock().unwrap();
                     if st.owns(id) {
                         st.phase = "error".into();

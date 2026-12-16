@@ -14,6 +14,12 @@ pub enum Lookup {
     Exact(i32, i32),
 }
 
+impl Lookup {
+    pub fn still_at(&self, expected: (i32, i32)) -> bool {
+        matches!(self,Self::Exact(x,y) if (*x,*y)==expected)
+    }
+}
+
 fn select(bounds: Rect, items: &[[i32; 5]]) -> Lookup {
     match items {
         [] => Lookup::Vision,
@@ -33,20 +39,42 @@ fn select(bounds: Rect, items: &[[i32; 5]]) -> Lookup {
     }
 }
 
+fn request(goal: &str) -> Option<(&'static str, &str)> {
+    if goal.contains(['\n', '\r']) {
+        return None;
+    }
+    let goal = goal.trim();
+    let (kind, label) = if let Some(label) = goal
+        .strip_prefix("click ")
+        .or_else(|| goal.strip_prefix("Click "))
+        .or_else(|| goal.strip_suffix("をクリック"))
+    {
+        ("action", label)
+    } else {
+        let field = goal
+            .strip_prefix("Focus ")
+            .or_else(|| goal.strip_prefix("focus "))
+            .or_else(|| goal.strip_suffix("にフォーカス"))?;
+        let field = field.strip_prefix("the ").unwrap_or(field);
+        (
+            "field",
+            field
+                .strip_suffix(" field")
+                .or_else(|| field.strip_suffix("欄"))
+                .unwrap_or(field),
+        )
+    };
+    let label = label.trim();
+    (!label.is_empty()).then_some((kind, label))
+}
+
 pub fn lookup(bounds: Rect, goal: &str) -> Lookup {
     if !enabled("FREEFALL_ACCESSIBILITY") {
         return Lookup::Vision;
     }
-    let Some(label) = goal
-        .strip_prefix("click ")
-        .or_else(|| goal.strip_prefix("Click "))
-        .or_else(|| goal.strip_suffix("をクリック"))
-    else {
+    let Some((kind, label)) = request(goal) else {
         return Lookup::Vision;
     };
-    if label.trim().is_empty() || label.contains('\n') {
-        return Lookup::Vision;
-    }
     let query = || -> Option<Lookup> {
         let v: serde_json::Value = serde_json::from_str(&hypr_ipc("j/activewindow")?).ok()?;
         let pid = v["pid"].as_u64()?;
@@ -60,6 +88,7 @@ pub fn lookup(bounds: Rect, goal: &str) -> Lookup {
                 "-c",
                 include_str!("../../linux-companion/accessibility.py"),
                 &pid.to_string(),
+                kind,
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -81,6 +110,20 @@ pub fn lookup(bounds: Rect, goal: &str) -> Lookup {
 mod tests {
     use super::*;
     #[test]
+    fn requests_are_single_step_and_role_scoped() {
+        for goal in ["Focus Note", "Note欄にフォーカス"] {
+            assert_eq!(request(goal), Some(("field", "Note")));
+        }
+        assert_eq!(
+            request("Focus the library search field"),
+            Some(("field", "library search"))
+        );
+        assert_eq!(request("検索欄にフォーカス"), Some(("field", "検索")));
+        assert_eq!(request("Click Note"), Some(("action", "Note")));
+        assert_eq!(request("Search and pin Birch"), None);
+        assert_eq!(request("Focus A\nClick Save"), None);
+    }
+    #[test]
     fn exact_ambiguous_and_out_of_scope() {
         let r = Rect {
             x: -100,
@@ -89,7 +132,10 @@ mod tests {
             h: 200,
         };
         let item = [43, -50, 50, 20, 20];
-        assert!(matches!(select(r, &[item]), Lookup::Exact(-40, 60)));
+        assert!(select(r, &[item]).still_at((-40, 60)));
+        assert!(!select(r, &[item]).still_at((-41, 60)));
+        assert!(!select(r, &[item, item]).still_at((-40, 60)));
+        assert!(!select(r, &[]).still_at((-40, 60)));
         assert!(matches!(select(r, &[item, item]), Lookup::Ambiguous));
         assert!(matches!(select(r, &[[43, 95, 10, 10, 10]]), Lookup::Vision));
         assert!(matches!(select(r, &[]), Lookup::Vision));
