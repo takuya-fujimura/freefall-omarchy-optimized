@@ -23,3 +23,13 @@ Complete all checks in #28 on the same build before closing #19. Record 30 trial
 Attach the aggregate JSON and hardware report to #19. Link failures to follow-up issues and rerun on the corrected build before shipping.
 
 The complete schedule contains 55 eligible voice timings. Use two displays for final acceptance. S05 starts with hidden options and requires one Show settings click. Every settings trial starts with both options unchecked. The initial instruction in M08 and M10 must make progress, but never approve the superseded action.
+
+## Round 1 smoke replay
+
+This is a separate ten-case diagnostic, excluded from release scoring. Run the offline checks with `uv run --no-project --with playwright python -m unittest test_round1` using local Chromium. Headless test inputs stay in that browser.
+
+**Live replay moves the real pointer and can type.** Obtain an explicit, uninterrupted operator handoff. Use a clean, empty workspace, a disposable native Wayland Chromium app window with only this directory's desktop.html at 100% zoom, and a fresh loopback CDP port. Verify the profile, process, window and port belong together. Start idle in Live with existing consent and confirmations enabled. Keep all controls visible. Record the original workspace and monitor layout privately.
+
+Run `uv run --no-project --with playwright python round1.py NEW_OUTPUT_DIR BROWSER_PID CDP_PORT --handoff`. The three calibration points must agree on a translation between CSS pixels and logical desktop coordinates. Non-unit transforms stop the run. The script checks focus, identity and fresh bounds before approvals. It accepts only the ordered fixture actions. A missing target must yield an explicit absence without input. The scroll case adds overflow and requires a wheel event plus positive displacement. Guide needs independent visual inspection of marker.png on Birch. A REVIEW row alone is never a pass. The last case replaces the active goal with Wait and observes one further second. DOM events cover the fixture only.
+
+Check events.jsonl for interruptions, rejected actions and session transitions. Preserve all ten results.csv rows, including blocked trials. Stop on takeover and never resume automatically. The supervising operator owns cleanup even on interruption. Check for unfinished work and guide mode, close only the disposable profile and restore the prior workspace when safe. Retain evidence privately and publish only sanitized counts.
