@@ -45,6 +45,21 @@ class Smoke(unittest.TestCase):
         self.assertFalse(verdict(10, dict(events=["keydown"]), dict(active=False, phase="idle")))
         self.assertFalse(verdict(4, dict(events=["pointerdown"]), {}))
 
+    def test_calibration(self):
+        from round1 import transform_offset
+
+        with self.assertRaises(RuntimeError):
+            transform_offset([(0, 0), (0,), (0, 0)])
+
+        self.assertEqual(transform_offset([(-500, 10), (-499, 10), (-501 + 0.5, 10)])[1], 10)
+        with self.assertRaises(RuntimeError):
+            transform_offset([(0, 0), (0, 0), (2, 0)])
+        with tempfile.TemporaryDirectory() as d:
+            r = Replay(Path(d) / "run")
+            with patch("round1.hypr", return_value={"x": 1, "y": 1}), self.assertRaises(RuntimeError):
+                r.stationary({"x": 0, "y": 1}, "before calibration")
+            self.assertEqual(json.loads((r.out / "events.jsonl").read_text())["after"]["x"], 1)
+
     def test_fixture(self):
         from playwright.sync_api import sync_playwright
 
@@ -61,13 +76,31 @@ class Smoke(unittest.TestCase):
 
                     x, y = map(int, re.findall(r"\d+", args[-1]))
                     pos.update(x=x, y=y)
-                    page.mouse.move(x, y)
+                    page.mouse.move(x * 1.25, y * 1.25)
 
                 def read(name):
-                    return pos.copy() if name == "cursorpos" else dict(pid=1, address="a", at=[0, 0], size=[1600, 1400])
+                    if name == "monitors":
+                        return [dict(id=1, x=0, y=0, width=2000, height=1750, scale=1.25, transform=0)]
+                    return (
+                        pos.copy()
+                        if name == "cursorpos"
+                        else dict(
+                            monitor=1,
+                            fullscreen=0,
+                            fullscreenClient=0,
+                            floating=True,
+                            pid=1,
+                            address="a",
+                            at=[0, 0],
+                            size=[1280, 1120],
+                        )
+                    )
 
                 with patch("round1.hypr", read), patch("round1.subprocess.run", fake_run), patch("round1.time.sleep"):
                     r.setup(page, 1)
+                    r.output = (*r.output[:-1], 1.5)
+                    with self.assertRaisesRegex(RuntimeError, "output changed"):
+                        r.check()
                 self.assertEqual(r.offset, (0, 0))
             page.evaluate("window.observed=[]")
             for n, steps in enumerate(STAGES, 1):
