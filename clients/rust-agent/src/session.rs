@@ -25,6 +25,12 @@ pub enum Input {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Id(u64);
 
+impl Id {
+    pub fn value(self) -> u64 {
+        self.0
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     Running,
@@ -60,9 +66,14 @@ pub enum Error {
 #[derive(Default)]
 pub struct Session {
     active: Option<Active>,
+    last: Option<Id>,
 }
 
 impl Session {
+    pub fn last_id(&self) -> Option<Id> {
+        self.last
+    }
+
     pub fn active(&self) -> Option<Active> {
         self.active
     }
@@ -76,6 +87,7 @@ impl Session {
         let id = Id(NEXT
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
             .map_err(|_| Error::Exhausted)?);
+        self.last = Some(id);
         self.active = Some(Active {
             id,
             input,
