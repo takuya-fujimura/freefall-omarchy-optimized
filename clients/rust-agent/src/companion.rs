@@ -1095,11 +1095,27 @@ fn fast_capture_scale(width: i32, height: i32, cap_w: usize, cap_h: usize) -> f6
     (cap_w as f64 / width as f64).max(cap_h as f64 / height as f64).min(1.0)
 }
 
-fn capture_dimensions(bounds: Rect, exec_speed: &str) -> (usize, usize) {
+fn capture_dimensions_default(bounds: Rect, exec_speed: &str) -> (usize, usize) {
+    let rw = bounds.w.max(1);
+    let rh = bounds.h.max(1);
+    let target_h: f64 = if exec_speed == "fast" { 540.0 } else { 720.0 };
+    let aspect = (rw as f64) / (rh as f64);
+    let mut cap_h = (target_h.min(rh.max(2) as f64)).round() as usize;
+    let mut cap_w = ((cap_h as f64) * aspect).round() as usize;
+    if cap_w > 1920 {
+        cap_w = 1920;
+        cap_h = ((cap_w as f64) / aspect).round() as usize;
+    }
+    cap_w = ((cap_w / 2) * 2).max(2);
+    cap_h = ((cap_h / 2) * 2).max(2);
+    (cap_w, cap_h)
+}
+
+fn capture_dimensions_window_first(bounds: Rect, exec_speed: &str) -> (usize, usize) {
     let rw = bounds.w.max(2) as f64;
     let rh = bounds.h.max(2) as f64;
-    // Pixel-budget scaling: keeps 5K2K full-screen identical (1280x540 in fast, 1706x720 in normal)
-    // while giving tall/tiled windows (e.g. 1410x1665) full pixel budget (~766x904) instead of crushing them to 458x540.
+    // Pixel-budget scaling used exclusively for opt-in Active-Window-First Pass 1 so tall
+    // tiled windows (e.g. 1410x1665 on 5K2K) get ~766x904 instead of 458x540.
     let (pixel_budget, max_long_edge): (f64, f64) = if exec_speed == "fast" {
         (1280.0 * 540.0, 1280.0)
     } else {
@@ -1123,6 +1139,17 @@ fn capture_screen_jpeg(
     capture_mode: &str,
     private_app: &str,
 ) -> Option<PrewarmedFrame> {
+    capture_screen_jpeg_opt(screen_w, screen_h, exec_speed, capture_mode, private_app, false)
+}
+
+fn capture_screen_jpeg_opt(
+    screen_w: i32,
+    screen_h: i32,
+    exec_speed: &str,
+    capture_mode: &str,
+    private_app: &str,
+    window_first_budget: bool,
+) -> Option<PrewarmedFrame> {
     let bounds = capture_bounds(capture_mode, private_app)?;
     if screen_w <= 0 || screen_h <= 0 {
         return None;
@@ -1133,7 +1160,11 @@ fn capture_screen_jpeg(
         w: rw,
         h: rh,
     } = bounds;
-    let (cap_w, cap_h) = capture_dimensions(bounds, exec_speed);
+    let (cap_w, cap_h) = if window_first_budget {
+        capture_dimensions_window_first(bounds, exec_speed)
+    } else {
+        capture_dimensions_default(bounds, exec_speed)
+    };
 
     let focus = focused_target();
     let mut cmd = Proc::new("grim");
@@ -1343,10 +1374,13 @@ fn goal_targets_outside_active_window(goal: &str) -> bool {
         "status bar",
         "menu bar",
         "taskbar",
-        "dock",
+        "waybar",
+        "the dock",
         "desktop",
         "other window",
         "another window",
+        "another app",
+        "outside the window",
         "left window",
         "right window",
         "top left",
@@ -1358,6 +1392,8 @@ fn goal_targets_outside_active_window(goal: &str) -> bool {
         "トップバー",
         "ステータスバー",
         "メニューバー",
+        "タスクバー",
+        "ドック",
         "デスクトップ",
         "別のウィンドウ",
         "他のウィンドウ",
@@ -1369,7 +1405,7 @@ fn goal_targets_outside_active_window(goal: &str) -> bool {
         "画面の左下",
         "画面の右下",
     ];
-    OUTSIDE_HINTS.iter().any(|h| lower.contains(h) || goal.contains(h))
+    OUTSIDE_HINTS.iter().any(|h| lower.contains(h))
 }
 
 fn should_try_active_window_first(
@@ -1390,8 +1426,8 @@ fn should_try_active_window_first(
     if screen.intersection(win) != Some(win) || goal_targets_outside_active_window(goal) {
         return false;
     }
-    let (sw, sh) = capture_dimensions(screen, exec_speed);
-    let (ww, wh) = capture_dimensions(win, exec_speed);
+    let (sw, sh) = capture_dimensions_default(screen, exec_speed);
+    let (ww, wh) = capture_dimensions_window_first(win, exec_speed);
     downscale_ratio(screen, sw, sh) > AUTO_REFINE_DOWNSCALE_THRESHOLD
         && downscale_ratio(win, ww, wh) <= AUTO_REFINE_DOWNSCALE_THRESHOLD
 }
@@ -1537,7 +1573,8 @@ fn run_vision_turn(
 
     let t0 = Instant::now();
     let window_first_env = std::env::var("FREEFALL_WINDOW_FIRST").ok();
-    let try_window_first = cap_mode == "screen"
+    let try_window_first = window_first_env.as_deref() == Some("1")
+        && cap_mode == "screen"
         && capture_bounds("screen", "")
             .zip(capture_bounds("app", ""))
             .is_some_and(|(scr, win)| {
@@ -1553,6 +1590,7 @@ fn run_vision_turn(
 
     let mut effective_mode: &str = if try_window_first { "app" } else { &cap_mode };
     let mut effective_priv: &str = if try_window_first { "" } else { &priv_app };
+    let mut using_window_first_budget = try_window_first;
 
     let mut frame = if !try_window_first {
         if let Some(pw) = cached_frame {
@@ -1572,11 +1610,12 @@ fn run_vision_turn(
             }
             return false;
         }
-    } else if let Some(f) = capture_screen_jpeg(screen_w, screen_h, &exec_speed, "app", "") {
+    } else if let Some(f) = capture_screen_jpeg_opt(screen_w, screen_h, &exec_speed, "app", "", true) {
         f
     } else {
         effective_mode = &cap_mode;
         effective_priv = &priv_app;
+        using_window_first_budget = false;
         if let Some(f) = capture_screen_jpeg(screen_w, screen_h, &exec_speed, effective_mode, effective_priv) {
             f
         } else {
@@ -1606,9 +1645,13 @@ fn run_vision_turn(
         return false;
     }
 
-    let make_prompt = |mode: &str, lang: &str| -> String {
+    let make_prompt = |mode: &str, is_explicit_private: bool, lang: &str| -> String {
         let win_ctx = if mode == "app" {
-            "active window".into()
+            if is_explicit_private {
+                "private window".into()
+            } else {
+                "active window".into()
+            }
         } else {
             query_rich_window_context()
         };
@@ -1625,40 +1668,44 @@ fn run_vision_turn(
         )
     };
     const NORM_COORD_SPACE: usize = 1001;
-    let system_prompt = make_prompt(effective_mode, &voice_lang);
 
-    let lookup = targeting::lookup(bounds, &user_text);
-    let mut exact = None;
-    let mut res = match lookup {
-        Lookup::Ambiguous => Err("Multiple matches. Specify a more precise target.".to_string()),
-        Lookup::Exact(x, y) => {
-            exact = Some((x, y));
-            let bw = usize::try_from(bounds.w).unwrap_or(1).max(1);
-            let bh = usize::try_from(bounds.h).unwrap_or(1).max(1);
-            let dx = usize::try_from(x.saturating_sub(bounds.x)).unwrap_or(0);
-            let dy = usize::try_from(y.saturating_sub(bounds.y)).unwrap_or(0);
-            let nx = (dx * 1000 / bw).min(1000);
-            let ny = (dy * 1000 / bh).min(1000);
-            Ok(format!("click {nx} {ny}\nMatched accessible control"))
-        }
-        Lookup::Vision => {
-            timer.vision_calls += 1;
-            client::query_vision_sse_url(
-                &llm_url,
-                &model,
-                &api_key,
-                &system_prompt,
-                &[&frame.jpeg],
-                &user_text,
-                256,
-                Duration::from_secs(15),
-            )
-            .map(|r| r.full_text)
+    let mut resolve_pass = |pass_bounds: Rect, pass_jpeg: &[u8], pass_mode: &str, is_explicit_private: bool| -> (Option<(i32, i32)>, Result<String, String>) {
+        match targeting::lookup(pass_bounds, &user_text) {
+            Lookup::Ambiguous => (None, Err("Multiple matches. Specify a more precise target.".to_string())),
+            Lookup::Exact(x, y) => {
+                let bw = usize::try_from(pass_bounds.w).unwrap_or(1).max(1);
+                let bh = usize::try_from(pass_bounds.h).unwrap_or(1).max(1);
+                let dx = usize::try_from(x.saturating_sub(pass_bounds.x)).unwrap_or(0);
+                let dy = usize::try_from(y.saturating_sub(pass_bounds.y)).unwrap_or(0);
+                let nx = (dx * 1000 / bw).min(1000);
+                let ny = (dy * 1000 / bh).min(1000);
+                (Some((x, y)), Ok(format!("click {nx} {ny}\nMatched accessible control")))
+            }
+            Lookup::Vision => {
+                let prompt = make_prompt(pass_mode, is_explicit_private, &voice_lang);
+                timer.vision_calls += 1;
+                (
+                    None,
+                    client::query_vision_sse_url(
+                        &llm_url,
+                        &model,
+                        &api_key,
+                        &prompt,
+                        &[pass_jpeg],
+                        &user_text,
+                        256,
+                        Duration::from_secs(15),
+                    )
+                    .map(|r| r.full_text),
+                )
+            }
         }
     };
 
+    let (mut exact, mut res) = resolve_pass(bounds, &frame.jpeg, effective_mode, cap_mode == "app");
+
     // Pass 2 fallback: if active-window-first returned `not found` (and session is still active),
-    // re-capture full screen and retry once. Never fall back when user explicitly chose `app` mode.
+    // re-capture full screen and re-run lookup + vision once. Never fall back from explicit `app` mode.
     if try_window_first && effective_mode == "app" {
         let pass1_not_found = res.as_ref().is_ok_and(|r| {
             let first = r.lines().map(|l| l.trim()).find(|l| !l.is_empty()).unwrap_or("");
@@ -1670,8 +1717,19 @@ fn run_vision_turn(
             }
             effective_mode = &cap_mode;
             effective_priv = &priv_app;
+            using_window_first_budget = false;
             let Some(full_frame) = capture_screen_jpeg(screen_w, screen_h, &exec_speed, effective_mode, effective_priv)
             else {
+                let mut st = state.lock().unwrap();
+                if st.reset_gen == gen {
+                    st.phase = "error".into();
+                    st.label_text = "Capture failed".into();
+                    st.bubble_style = "say".into();
+                    st.bubble_text = "Screen capture (grim) failed".into();
+                    st.ai_reply = st.bubble_text.clone();
+                    st.updated_seq += 1;
+                    schedule_idle_reset(Arc::clone(&state), gen, Duration::from_secs(4));
+                }
                 return false;
             };
             let full_bounds = Rect {
@@ -1685,24 +1743,7 @@ fn run_vision_turn(
             }
             frame = full_frame;
             bounds = full_bounds;
-            let full_prompt = make_prompt(effective_mode, &voice_lang);
-            timer.vision_calls += 1;
-            res = client::query_vision_sse_url(
-                &llm_url,
-                &model,
-                &api_key,
-                &full_prompt,
-                &[&frame.jpeg],
-                &user_text,
-                256,
-                Duration::from_secs(15),
-            )
-            .map(|r| r.full_text);
-        } else if frame.focus.is_none()
-            || frame.focus != focused_target()
-            || capture_bounds("app", "") != Some(bounds)
-        {
-            return false;
+            (exact, res) = resolve_pass(bounds, &frame.jpeg, effective_mode, false);
         }
     }
     let (jpg, cap_w, cap_h, cache_hit) = (frame.jpeg, frame.cap_w, frame.cap_h, frame.warmed);
@@ -2265,9 +2306,14 @@ fn run_vision_turn(
                     if !still_allowed() || Instant::now() >= deadline {
                         break;
                     }
-                    let Some(after) =
-                        capture_screen_jpeg(screen_w, screen_h, &exec_speed, effective_mode, effective_priv)
-                    else {
+                    let Some(after) = capture_screen_jpeg_opt(
+                        screen_w,
+                        screen_h,
+                        &exec_speed,
+                        effective_mode,
+                        effective_priv,
+                        using_window_first_budget,
+                    ) else {
                         break;
                     };
                     if after.jpeg == jpg {
@@ -3634,9 +3680,24 @@ mod tests {
         assert!(!should_try_active_window_first("screen", uw, tiny_win, "fast", "Click Save", Some("1")));
         assert!(!should_try_active_window_first("screen", uw, huge_win, "fast", "Click Save", Some("1")));
         assert!(!should_try_active_window_first("screen", uw, other_mon_win, "fast", "Click Save", Some("1")));
-        // False-positive guard skips Pass 1 for top bar / other window / screen-relative phrases.
+        // False-positive guard skips Pass 1 for top bar / other window / screen-relative phrases,
+        // without false-matching "docker" on "dock".
         assert!(!should_try_active_window_first("screen", uw, good_win, "fast", "Click the top bar clock", Some("1")));
         assert!(!should_try_active_window_first("screen", uw, good_win, "fast", "トップバーの時計をクリック", Some("1")));
         assert!(!should_try_active_window_first("screen", uw, good_win, "fast", "Click Save in the left window", Some("1")));
+        assert!(should_try_active_window_first("screen", uw, good_win, "fast", "Click docker compose", Some("1")));
+    }
+
+    #[test]
+    fn default_and_window_first_capture_dimensions_preserve_existing_resolutions() {
+        // Default path stays 100% unchanged across 1080p, 1440p, 5K2K, and 32:9.
+        assert_eq!(capture_dimensions_default(Rect { x: 0, y: 0, w: 1920, h: 1080 }, "fast"), (960, 540));
+        assert_eq!(capture_dimensions_default(Rect { x: 0, y: 0, w: 2560, h: 1440 }, "fast"), (960, 540));
+        assert_eq!(capture_dimensions_default(Rect { x: 0, y: 0, w: 4096, h: 1728 }, "fast"), (1280, 540));
+        assert_eq!(capture_dimensions_default(Rect { x: 0, y: 0, w: 5120, h: 1440 }, "fast"), (1920, 540));
+        // Window-first pixel budget gives tall tiled windows full pixel density (~1.84x vs 3.08x).
+        let (ww, wh) = capture_dimensions_window_first(Rect { x: 0, y: 0, w: 1410, h: 1665 }, "fast");
+        assert_eq!((ww, wh), (764, 902));
+        assert!(downscale_ratio(Rect { x: 0, y: 0, w: 1410, h: 1665 }, ww, wh) <= 2.5);
     }
 }
