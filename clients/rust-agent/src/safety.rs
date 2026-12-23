@@ -173,4 +173,18 @@ mod tests {
         );
         assert_eq!(parse_and_check("done", 1280, 720), Verdict::Allow(Command::Done));
     }
+
+    #[test]
+    fn normalized_1001_bounds_allow_0_to_1000_and_reject_oob() {
+        assert_eq!(
+            parse_and_check("click 0 0", 1001, 1001),
+            Verdict::Allow(Command::Click { x: 0, y: 0 })
+        );
+        assert_eq!(
+            parse_and_check("click 1000 1000", 1001, 1001),
+            Verdict::Allow(Command::Click { x: 1000, y: 1000 })
+        );
+        assert!(matches!(parse_and_check("click 1001 500", 1001, 1001), Verdict::Block(_)));
+        assert!(matches!(parse_and_check("click -1 500", 1001, 1001), Verdict::Block(_)));
+    }
 }

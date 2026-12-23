@@ -1486,7 +1486,7 @@ fn run_vision_turn(
     };
     const NORM_COORD_SPACE: usize = 1001;
     let system_prompt = format!(
-        "You are a fast, friendly desktop companion viewing a {cap_w}x{cap_h} image ({win_ctx}). \
+        "You are a fast, friendly desktop companion viewing a desktop screenshot ({win_ctx}). \
          Reply in EXACTLY two lines:\n\
          Line 1: One Freefall command (`click <x> <y>`, `type <text>`, `press <chord>`, `scroll down 3`, or `done`) with integer coords normalized to 0..1000 (0=left/top, 1000=right/bottom). If the named target is not visible, reply Line 1 exactly `not found` instead of guessing coordinates.\n\
          Line 2: A very short explanation (<= 40 chars) in {lang_hint} of what you see or will do."
@@ -1498,8 +1498,12 @@ fn run_vision_turn(
         Lookup::Ambiguous => Err("Multiple matches. Specify a more precise target.".to_string()),
         Lookup::Exact(x, y) => {
             exact = Some((x, y));
-            let nx = ((x - bounds.x) as usize * 1000 / bounds.w as usize).min(1000);
-            let ny = ((y - bounds.y) as usize * 1000 / bounds.h as usize).min(1000);
+            let bw = usize::try_from(bounds.w).unwrap_or(1).max(1);
+            let bh = usize::try_from(bounds.h).unwrap_or(1).max(1);
+            let dx = usize::try_from(x.saturating_sub(bounds.x)).unwrap_or(0);
+            let dy = usize::try_from(y.saturating_sub(bounds.y)).unwrap_or(0);
+            let nx = (dx * 1000 / bw).min(1000);
+            let ny = (dy * 1000 / bh).min(1000);
             Ok(format!("click {nx} {ny}\nMatched accessible control"))
         }
         Lookup::Vision => {
