@@ -1095,6 +1095,27 @@ fn fast_capture_scale(width: i32, height: i32, cap_w: usize, cap_h: usize) -> f6
     (cap_w as f64 / width as f64).max(cap_h as f64 / height as f64).min(1.0)
 }
 
+fn capture_dimensions(bounds: Rect, exec_speed: &str) -> (usize, usize) {
+    let rw = bounds.w.max(2) as f64;
+    let rh = bounds.h.max(2) as f64;
+    // Pixel-budget scaling: keeps 5K2K full-screen identical (1280x540 in fast, 1706x720 in normal)
+    // while giving tall/tiled windows (e.g. 1410x1665) full pixel budget (~766x904) instead of crushing them to 458x540.
+    let (pixel_budget, max_long_edge): (f64, f64) = if exec_speed == "fast" {
+        (1280.0 * 540.0, 1280.0)
+    } else {
+        (1706.0 * 720.0, 1920.0)
+    };
+    let area = rw * rh;
+    let mut scale = (pixel_budget / area).sqrt().min(1.0);
+    let long_edge = rw.max(rh);
+    if long_edge * scale > max_long_edge {
+        scale = max_long_edge / long_edge;
+    }
+    let cap_w = (((rw * scale).round() as usize) / 2 * 2).max(2);
+    let cap_h = (((rh * scale).round() as usize) / 2 * 2).max(2);
+    (cap_w, cap_h)
+}
+
 fn capture_screen_jpeg(
     screen_w: i32,
     screen_h: i32,
@@ -1112,16 +1133,7 @@ fn capture_screen_jpeg(
         w: rw,
         h: rh,
     } = bounds;
-    let target_h: f64 = if exec_speed == "fast" { 540.0 } else { 720.0 };
-    let aspect = (rw.max(1) as f64) / (rh.max(1) as f64);
-    let mut cap_h = (target_h.min(rh.max(2) as f64)).round() as usize;
-    let mut cap_w = ((cap_h as f64) * aspect).round() as usize;
-    if cap_w > 1920 {
-        cap_w = 1920;
-        cap_h = ((cap_w as f64) / aspect).round() as usize;
-    }
-    cap_w = ((cap_w / 2) * 2).max(2);
-    cap_h = ((cap_h / 2) * 2).max(2);
+    let (cap_w, cap_h) = capture_dimensions(bounds, exec_speed);
 
     let focus = focused_target();
     let mut cmd = Proc::new("grim");
@@ -1306,6 +1318,14 @@ impl StepTimer {
 
 const ROI_REFINE_RADIUS: i32 = 320;
 const AUTO_REFINE_DOWNSCALE_THRESHOLD: f64 = 2.5;
+const MIN_WINDOW_FIRST_W: i32 = 200;
+const MIN_WINDOW_FIRST_H: i32 = 150;
+
+fn downscale_ratio(bounds: Rect, cap_w: usize, cap_h: usize) -> f64 {
+    let rx = bounds.w.max(0) as f64 / cap_w.max(1) as f64;
+    let ry = bounds.h.max(0) as f64 / cap_h.max(1) as f64;
+    rx.max(ry)
+}
 
 fn should_refine_capture(bounds: Rect, cap_w: usize, cap_h: usize, env_override: Option<&str>) -> bool {
     match env_override {
@@ -1313,9 +1333,67 @@ fn should_refine_capture(bounds: Rect, cap_w: usize, cap_h: usize, env_override:
         Some("0") => return false,
         _ => {}
     }
-    let rx = bounds.w.max(0) as f64 / cap_w.max(1) as f64;
-    let ry = bounds.h.max(0) as f64 / cap_h.max(1) as f64;
-    rx > AUTO_REFINE_DOWNSCALE_THRESHOLD || ry > AUTO_REFINE_DOWNSCALE_THRESHOLD
+    downscale_ratio(bounds, cap_w, cap_h) > AUTO_REFINE_DOWNSCALE_THRESHOLD
+}
+
+fn goal_targets_outside_active_window(goal: &str) -> bool {
+    let lower = goal.to_ascii_lowercase();
+    const OUTSIDE_HINTS: &[&str] = &[
+        "top bar",
+        "status bar",
+        "menu bar",
+        "taskbar",
+        "dock",
+        "desktop",
+        "other window",
+        "another window",
+        "left window",
+        "right window",
+        "top left",
+        "top right",
+        "bottom left",
+        "bottom right",
+        "whole screen",
+        "entire screen",
+        "トップバー",
+        "ステータスバー",
+        "メニューバー",
+        "デスクトップ",
+        "別のウィンドウ",
+        "他のウィンドウ",
+        "左のウィンドウ",
+        "右のウィンドウ",
+        "画面全体",
+        "画面の左上",
+        "画面の右上",
+        "画面の左下",
+        "画面の右下",
+    ];
+    OUTSIDE_HINTS.iter().any(|h| lower.contains(h) || goal.contains(h))
+}
+
+fn should_try_active_window_first(
+    capture_mode: &str,
+    screen: Rect,
+    win: Rect,
+    exec_speed: &str,
+    goal: &str,
+    env_override: Option<&str>,
+) -> bool {
+    // Explicit allowlist opt-in only (fail-closed default off until verified).
+    if env_override != Some("1") || capture_mode != "screen" {
+        return false;
+    }
+    if win == screen || win.w < MIN_WINDOW_FIRST_W || win.h < MIN_WINDOW_FIRST_H {
+        return false;
+    }
+    if screen.intersection(win) != Some(win) || goal_targets_outside_active_window(goal) {
+        return false;
+    }
+    let (sw, sh) = capture_dimensions(screen, exec_speed);
+    let (ww, wh) = capture_dimensions(win, exec_speed);
+    downscale_ratio(screen, sw, sh) > AUTO_REFINE_DOWNSCALE_THRESHOLD
+        && downscale_ratio(win, ww, wh) <= AUTO_REFINE_DOWNSCALE_THRESHOLD
 }
 
 fn run_vision_turn(
@@ -1458,57 +1536,100 @@ fn run_vision_turn(
     }
 
     let t0 = Instant::now();
-    let frame = if let Some(pw) = cached_frame {
-        pw
-    } else if let Some(f) = capture_screen_jpeg(screen_w, screen_h, &exec_speed, &cap_mode, &priv_app) {
+    let window_first_env = std::env::var("FREEFALL_WINDOW_FIRST").ok();
+    let try_window_first = cap_mode == "screen"
+        && capture_bounds("screen", "")
+            .zip(capture_bounds("app", ""))
+            .is_some_and(|(scr, win)| {
+                should_try_active_window_first(
+                    &cap_mode,
+                    scr,
+                    win,
+                    &exec_speed,
+                    &user_text,
+                    window_first_env.as_deref(),
+                )
+            });
+
+    let mut effective_mode: &str = if try_window_first { "app" } else { &cap_mode };
+    let mut effective_priv: &str = if try_window_first { "" } else { &priv_app };
+
+    let mut frame = if !try_window_first {
+        if let Some(pw) = cached_frame {
+            pw
+        } else if let Some(f) = capture_screen_jpeg(screen_w, screen_h, &exec_speed, effective_mode, effective_priv) {
+            f
+        } else {
+            let mut st = state.lock().unwrap();
+            if st.reset_gen == gen {
+                st.phase = "error".into();
+                st.label_text = "Capture failed".into();
+                st.bubble_style = "say".into();
+                st.bubble_text = "Screen capture (grim) failed".into();
+                st.ai_reply = st.bubble_text.clone();
+                st.updated_seq += 1;
+                schedule_idle_reset(Arc::clone(&state), gen, Duration::from_secs(4));
+            }
+            return false;
+        }
+    } else if let Some(f) = capture_screen_jpeg(screen_w, screen_h, &exec_speed, "app", "") {
         f
     } else {
-        let mut st = state.lock().unwrap();
-        if st.reset_gen == gen {
-            st.phase = "error".into();
-            st.label_text = "Capture failed".into();
-            st.bubble_style = "say".into();
-            st.bubble_text = "Screen capture (grim) failed".into();
-            st.ai_reply = st.bubble_text.clone();
-            st.updated_seq += 1;
-            schedule_idle_reset(Arc::clone(&state), gen, Duration::from_secs(4));
+        effective_mode = &cap_mode;
+        effective_priv = &priv_app;
+        if let Some(f) = capture_screen_jpeg(screen_w, screen_h, &exec_speed, effective_mode, effective_priv) {
+            f
+        } else {
+            let mut st = state.lock().unwrap();
+            if st.reset_gen == gen {
+                st.phase = "error".into();
+                st.label_text = "Capture failed".into();
+                st.bubble_style = "say".into();
+                st.bubble_text = "Screen capture (grim) failed".into();
+                st.ai_reply = st.bubble_text.clone();
+                st.updated_seq += 1;
+                schedule_idle_reset(Arc::clone(&state), gen, Duration::from_secs(4));
+            }
+            return false;
         }
-        return false;
     };
-    let (jpg, cap_w, cap_h, cache_hit) = (frame.jpeg, frame.cap_w, frame.cap_h, frame.warmed);
-    let bounds = Rect {
+
+    let mut bounds = Rect {
         x: frame.origin_x,
         y: frame.origin_y,
         w: frame.region_w,
         h: frame.region_h,
     };
-    if capture_bounds(&cap_mode, &priv_app) != Some(bounds)
-        || (cap_mode == "app" && (frame.focus.is_none() || frame.focus != focused_target()))
+    if capture_bounds(effective_mode, effective_priv) != Some(bounds)
+        || (effective_mode == "app" && (frame.focus.is_none() || frame.focus != focused_target()))
     {
         return false;
     }
 
-    let win_ctx = if cap_mode == "app" {
-        "private window".into()
-    } else {
-        query_rich_window_context()
-    };
-    let lang_hint = if voice_lang == "ja" {
-        "Japanese"
-    } else {
-        "the user's language"
+    let make_prompt = |mode: &str, lang: &str| -> String {
+        let win_ctx = if mode == "app" {
+            "active window".into()
+        } else {
+            query_rich_window_context()
+        };
+        let lang_hint = if lang == "ja" {
+            "Japanese"
+        } else {
+            "the user's language"
+        };
+        format!(
+            "You are a fast, friendly desktop companion viewing a desktop screenshot ({win_ctx}). \
+             Reply in EXACTLY two lines:\n\
+             Line 1: One Freefall command (`click <x> <y>`, `type <text>`, `press <chord>`, `scroll down 3`, or `done`) with integer coords normalized to 0..1000 (0=left/top, 1000=right/bottom). If the named target is not visible, reply Line 1 exactly `not found` instead of guessing coordinates.\n\
+             Line 2: A very short explanation (<= 40 chars) in {lang_hint} of what you see or will do."
+        )
     };
     const NORM_COORD_SPACE: usize = 1001;
-    let system_prompt = format!(
-        "You are a fast, friendly desktop companion viewing a desktop screenshot ({win_ctx}). \
-         Reply in EXACTLY two lines:\n\
-         Line 1: One Freefall command (`click <x> <y>`, `type <text>`, `press <chord>`, `scroll down 3`, or `done`) with integer coords normalized to 0..1000 (0=left/top, 1000=right/bottom). If the named target is not visible, reply Line 1 exactly `not found` instead of guessing coordinates.\n\
-         Line 2: A very short explanation (<= 40 chars) in {lang_hint} of what you see or will do."
-    );
+    let system_prompt = make_prompt(effective_mode, &voice_lang);
 
     let lookup = targeting::lookup(bounds, &user_text);
     let mut exact = None;
-    let res = match lookup {
+    let mut res = match lookup {
         Lookup::Ambiguous => Err("Multiple matches. Specify a more precise target.".to_string()),
         Lookup::Exact(x, y) => {
             exact = Some((x, y));
@@ -1527,7 +1648,7 @@ fn run_vision_turn(
                 &model,
                 &api_key,
                 &system_prompt,
-                &[&jpg],
+                &[&frame.jpeg],
                 &user_text,
                 256,
                 Duration::from_secs(15),
@@ -1535,6 +1656,56 @@ fn run_vision_turn(
             .map(|r| r.full_text)
         }
     };
+
+    // Pass 2 fallback: if active-window-first returned `not found` (and session is still active),
+    // re-capture full screen and retry once. Never fall back when user explicitly chose `app` mode.
+    if try_window_first && effective_mode == "app" {
+        let pass1_not_found = res.as_ref().is_ok_and(|r| {
+            let first = r.lines().map(|l| l.trim()).find(|l| !l.is_empty()).unwrap_or("");
+            absence_reported(first)
+        });
+        if pass1_not_found {
+            if !state.lock().unwrap().owns(id) {
+                return false;
+            }
+            effective_mode = &cap_mode;
+            effective_priv = &priv_app;
+            let Some(full_frame) = capture_screen_jpeg(screen_w, screen_h, &exec_speed, effective_mode, effective_priv)
+            else {
+                return false;
+            };
+            let full_bounds = Rect {
+                x: full_frame.origin_x,
+                y: full_frame.origin_y,
+                w: full_frame.region_w,
+                h: full_frame.region_h,
+            };
+            if capture_bounds(effective_mode, effective_priv) != Some(full_bounds) {
+                return false;
+            }
+            frame = full_frame;
+            bounds = full_bounds;
+            let full_prompt = make_prompt(effective_mode, &voice_lang);
+            timer.vision_calls += 1;
+            res = client::query_vision_sse_url(
+                &llm_url,
+                &model,
+                &api_key,
+                &full_prompt,
+                &[&frame.jpeg],
+                &user_text,
+                256,
+                Duration::from_secs(15),
+            )
+            .map(|r| r.full_text);
+        } else if frame.focus.is_none()
+            || frame.focus != focused_target()
+            || capture_bounds("app", "") != Some(bounds)
+        {
+            return false;
+        }
+    }
+    let (jpg, cap_w, cap_h, cache_hit) = (frame.jpeg, frame.cap_w, frame.cap_h, frame.warmed);
     let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
     match res {
@@ -1618,14 +1789,14 @@ fn run_vision_turn(
                     let Some(roi) = bounds.around(x, y, ROI_REFINE_RADIUS) else {
                         return false;
                     };
-                    if !state.lock().unwrap().owns(id) || capture_bounds(&cap_mode, &priv_app) != Some(bounds) {
+                    if !state.lock().unwrap().owns(id) || capture_bounds(effective_mode, effective_priv) != Some(bounds) {
                         return false;
                     }
                     let patch = Proc::new("grim").args(["-g", &roi.spec(), "-t", "ppm", "-"]).output();
                     if let Ok(out) = patch {
                         if out.status.success()
                             && !out.stdout.is_empty()
-                            && capture_bounds(&cap_mode, &priv_app) == Some(bounds)
+                            && capture_bounds(effective_mode, effective_priv) == Some(bounds)
                             && frame.focus == focused_target()
                             && {
                                 let st = state.lock().unwrap();
@@ -1766,9 +1937,9 @@ fn run_vision_turn(
                 }
             }
             let target_matches = || {
-                capture_bounds(&cap_mode, &priv_app) == Some(bounds)
+                capture_bounds(effective_mode, effective_priv) == Some(bounds)
                     && (approved_focus.is_none() || approved_focus == focused_target())
-                    && ((exact.is_none() && cap_mode != "app")
+                    && ((exact.is_none() && effective_mode != "app")
                         || (frame.focus.is_some() && frame.focus == focused_target()))
             };
             let mut live_action = LiveAction::None;
@@ -2094,7 +2265,9 @@ fn run_vision_turn(
                     if !still_allowed() || Instant::now() >= deadline {
                         break;
                     }
-                    let Some(after) = capture_screen_jpeg(screen_w, screen_h, &exec_speed, &cap_mode, &priv_app) else {
+                    let Some(after) =
+                        capture_screen_jpeg(screen_w, screen_h, &exec_speed, effective_mode, effective_priv)
+                    else {
                         break;
                     };
                     if after.jpeg == jpg {
@@ -3437,5 +3610,33 @@ mod tests {
         let mid_roi = screen.around(2000, 900, ROI_REFINE_RADIUS).unwrap();
         let (cx, cy) = mid_roi.point(500, 500, 1001, 1001).unwrap();
         assert!((cx - 2000).abs() <= 1 && (cy - 900).abs() <= 1);
+    }
+
+    #[test]
+    fn active_window_first_truth_table_and_false_positive_guard() {
+        let uw = Rect { x: 0, y: 0, w: 4096, h: 1728 };
+        let fhd = Rect { x: 0, y: 0, w: 1920, h: 1080 };
+        let good_win = Rect { x: 100, y: 50, w: 1200, h: 1000 };
+        let huge_win = Rect { x: 0, y: 0, w: 3600, h: 1700 }; // still >2.5x downscale
+        let tiny_win = Rect { x: 10, y: 10, w: 180, h: 120 };
+        let other_mon_win = Rect { x: -1200, y: 0, w: 1200, h: 1000 };
+
+        // Allowlist opt-in only: None / "0" / "true" all stay off.
+        assert!(!should_try_active_window_first("screen", uw, good_win, "fast", "Click Save", None));
+        assert!(!should_try_active_window_first("screen", uw, good_win, "fast", "Click Save", Some("0")));
+        assert!(!should_try_active_window_first("screen", uw, good_win, "fast", "Click Save", Some("true")));
+        // Opted-in on 5K2K with normal-sized window -> true.
+        assert!(should_try_active_window_first("screen", uw, good_win, "fast", "Click Save", Some("1")));
+        // Never triggers in private `app` mode, on 1080p, maximized, tiny, >2.5x window, or off-monitor.
+        assert!(!should_try_active_window_first("app", uw, good_win, "fast", "Click Save", Some("1")));
+        assert!(!should_try_active_window_first("screen", fhd, good_win, "fast", "Click Save", Some("1")));
+        assert!(!should_try_active_window_first("screen", uw, uw, "fast", "Click Save", Some("1")));
+        assert!(!should_try_active_window_first("screen", uw, tiny_win, "fast", "Click Save", Some("1")));
+        assert!(!should_try_active_window_first("screen", uw, huge_win, "fast", "Click Save", Some("1")));
+        assert!(!should_try_active_window_first("screen", uw, other_mon_win, "fast", "Click Save", Some("1")));
+        // False-positive guard skips Pass 1 for top bar / other window / screen-relative phrases.
+        assert!(!should_try_active_window_first("screen", uw, good_win, "fast", "Click the top bar clock", Some("1")));
+        assert!(!should_try_active_window_first("screen", uw, good_win, "fast", "トップバーの時計をクリック", Some("1")));
+        assert!(!should_try_active_window_first("screen", uw, good_win, "fast", "Click Save in the left window", Some("1")));
     }
 }
