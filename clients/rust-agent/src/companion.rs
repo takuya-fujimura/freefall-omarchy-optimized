@@ -1304,6 +1304,20 @@ impl StepTimer {
     }
 }
 
+const ROI_REFINE_RADIUS: i32 = 320;
+const AUTO_REFINE_DOWNSCALE_THRESHOLD: f64 = 2.5;
+
+fn should_refine_capture(bounds: Rect, cap_w: usize, cap_h: usize, env_override: Option<&str>) -> bool {
+    match env_override {
+        Some("1") => return true,
+        Some("0") => return false,
+        _ => {}
+    }
+    let rx = bounds.w.max(0) as f64 / cap_w.max(1) as f64;
+    let ry = bounds.h.max(0) as f64 / cap_h.max(1) as f64;
+    rx > AUTO_REFINE_DOWNSCALE_THRESHOLD || ry > AUTO_REFINE_DOWNSCALE_THRESHOLD
+}
+
 fn run_vision_turn(
     timer: &mut StepTimer,
     id: Id,
@@ -1595,12 +1609,13 @@ fn run_vision_turn(
                 ) => exact.or_else(|| bounds.point(*x, *y, NORM_COORD_SPACE, NORM_COORD_SPACE)),
                 _ => None,
             };
+            let refine_env = std::env::var("FREEFALL_REFINE").ok();
             if exact.is_none()
-                && targeting::enabled("FREEFALL_REFINE")
+                && should_refine_capture(bounds, cap_w, cap_h, refine_env.as_deref())
                 && matches!(verdict, Verdict::Allow(Command::Click { .. }))
             {
                 if let Some((x, y)) = point {
-                    let Some(roi) = bounds.around(x, y, 192) else {
+                    let Some(roi) = bounds.around(x, y, ROI_REFINE_RADIUS) else {
                         return false;
                     };
                     if !state.lock().unwrap().owns(id) || capture_bounds(&cap_mode, &priv_app) != Some(bounds) {
@@ -3376,5 +3391,51 @@ mod tests {
         assert!(!absence_reported("click 10 20"));
         assert!(!absence_reported("done"));
         assert!(!absence_reported("not foundry"));
+    }
+
+    #[test]
+    fn auto_refine_triggers_only_on_heavy_downscale_and_respects_override() {
+        let fhd = Rect { x: 0, y: 0, w: 1920, h: 1080 };
+        let qhd = Rect { x: 0, y: 0, w: 2560, h: 1440 };
+        let exact_boundary = Rect { x: 0, y: 0, w: 2500, h: 1000 };
+        let just_over = Rect { x: 0, y: 0, w: 2501, h: 1000 };
+        let ultrawide = Rect { x: 0, y: 0, w: 4096, h: 1728 };
+        // 1080p fast (2.0x), 1440p normal (2.0x), and exact 2.5x stay single-pass.
+        assert!(!should_refine_capture(fhd, 960, 540, None));
+        assert!(!should_refine_capture(qhd, 1280, 720, None));
+        assert!(!should_refine_capture(exact_boundary, 1000, 500, None));
+        // >2.5x (2.501x and 5K2K fast 3.2x) enables two-stage ROI refine.
+        assert!(should_refine_capture(just_over, 1000, 500, None));
+        assert!(should_refine_capture(ultrawide, 1280, 540, None));
+        // Explicit "0"/"1" overrides always win; other strings fall through to auto.
+        assert!(!should_refine_capture(ultrawide, 1280, 540, Some("0")));
+        assert!(should_refine_capture(fhd, 960, 540, Some("1")));
+        assert!(!should_refine_capture(fhd, 960, 540, Some("true")));
+        assert!(should_refine_capture(ultrawide, 1280, 540, Some("true")));
+    }
+
+    #[test]
+    fn roi_refine_clamps_edges_and_projects_normalized_coords_within_bounds() {
+        let screen = Rect { x: 0, y: 0, w: 4096, h: 1728 };
+        // Top-edge clamp (e.g. top bar "Thursday")
+        let top_roi = screen.around(2230, 24, ROI_REFINE_RADIUS).unwrap();
+        assert_eq!((top_roi.x, top_roi.y, top_roi.w, top_roi.h), (1910, 0, 640, 344));
+        assert_eq!(top_roi.point(0, 0, 1001, 1001), Some((top_roi.x, top_roi.y)));
+        assert_eq!(
+            top_roi.point(1000, 1000, 1001, 1001),
+            Some((top_roi.x + top_roi.w - 1, top_roi.y + top_roi.h - 1))
+        );
+        // Bottom-right clamp
+        let br_roi = screen.around(4090, 1720, ROI_REFINE_RADIUS).unwrap();
+        assert_eq!(br_roi.x + br_roi.w, 4096);
+        assert_eq!(br_roi.y + br_roi.h, 1728);
+        for (nx, ny) in [(0, 0), (500, 500), (1000, 1000)] {
+            let (px, py) = br_roi.point(nx, ny, 1001, 1001).unwrap();
+            assert!(br_roi.intersection(Rect { x: px, y: py, w: 1, h: 1 }).is_some());
+        }
+        // Center of interior ROI maps back to exact center.
+        let mid_roi = screen.around(2000, 900, ROI_REFINE_RADIUS).unwrap();
+        let (cx, cy) = mid_roi.point(500, 500, 1001, 1001).unwrap();
+        assert!((cx - 2000).abs() <= 1 && (cy - 900).abs() <= 1);
     }
 }
