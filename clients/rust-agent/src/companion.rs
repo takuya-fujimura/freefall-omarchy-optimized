@@ -1304,6 +1304,20 @@ impl StepTimer {
     }
 }
 
+const ROI_REFINE_RADIUS: i32 = 320;
+const AUTO_REFINE_DOWNSCALE_THRESHOLD: f64 = 2.5;
+
+fn should_refine_capture(bounds: Rect, cap_w: usize, cap_h: usize, env_override: Option<&str>) -> bool {
+    match env_override {
+        Some("1") => return true,
+        Some("0") => return false,
+        _ => {}
+    }
+    let rx = bounds.w.max(0) as f64 / cap_w.max(1) as f64;
+    let ry = bounds.h.max(0) as f64 / cap_h.max(1) as f64;
+    rx > AUTO_REFINE_DOWNSCALE_THRESHOLD || ry > AUTO_REFINE_DOWNSCALE_THRESHOLD
+}
+
 fn run_vision_turn(
     timer: &mut StepTimer,
     id: Id,
@@ -1591,16 +1605,28 @@ fn run_vision_turn(
             let needs_confirmation = risky && live_at_plan && confirm_at_plan;
             let mut point = match &verdict {
                 Verdict::Allow(
-                    Command::Click { x, y } | Command::DoubleClick { x, y } | Command::RightClick { x, y },
+                    Command::Click { x, y }
+                    | Command::DoubleClick { x, y }
+                    | Command::RightClick { x, y }
+                    | Command::Move { x, y },
                 ) => exact.or_else(|| bounds.point(*x, *y, NORM_COORD_SPACE, NORM_COORD_SPACE)),
                 _ => None,
             };
+            let refine_env = std::env::var("FREEFALL_REFINE").ok();
             if exact.is_none()
-                && targeting::enabled("FREEFALL_REFINE")
-                && matches!(verdict, Verdict::Allow(Command::Click { .. }))
+                && should_refine_capture(bounds, cap_w, cap_h, refine_env.as_deref())
+                && matches!(
+                    verdict,
+                    Verdict::Allow(
+                        Command::Click { .. }
+                            | Command::DoubleClick { .. }
+                            | Command::RightClick { .. }
+                            | Command::Move { .. }
+                    )
+                )
             {
                 if let Some((x, y)) = point {
-                    let Some(roi) = bounds.around(x, y, 192) else {
+                    let Some(roi) = bounds.around(x, y, ROI_REFINE_RADIUS) else {
                         return false;
                     };
                     if !state.lock().unwrap().owns(id) || capture_bounds(&cap_mode, &priv_app) != Some(bounds) {
@@ -1640,7 +1666,9 @@ fn run_vision_turn(
                                     NORM_COORD_SPACE as i32,
                                     NORM_COORD_SPACE as i32,
                                 ) {
-                                    point = roi.point(x, y, NORM_COORD_SPACE, NORM_COORD_SPACE);
+                                    if let Some(refined) = roi.point(x, y, NORM_COORD_SPACE, NORM_COORD_SPACE) {
+                                        point = Some(refined);
+                                    }
                                 }
                             }
                         }
@@ -3376,5 +3404,39 @@ mod tests {
         assert!(!absence_reported("click 10 20"));
         assert!(!absence_reported("done"));
         assert!(!absence_reported("not foundry"));
+    }
+
+    #[test]
+    fn auto_refine_triggers_only_on_heavy_downscale_and_respects_override() {
+        let fhd = Rect { x: 0, y: 0, w: 1920, h: 1080 };
+        let qhd = Rect { x: 0, y: 0, w: 2560, h: 1440 };
+        let ultrawide = Rect { x: 0, y: 0, w: 4096, h: 1728 };
+        // 1080p fast (2.0x) and 1440p normal (2.0x) stay single-pass.
+        assert!(!should_refine_capture(fhd, 960, 540, None));
+        assert!(!should_refine_capture(qhd, 1280, 720, None));
+        // 5K2K fast (3.2x) automatically enables two-stage ROI refine.
+        assert!(should_refine_capture(ultrawide, 1280, 540, None));
+        // Explicit env overrides always win.
+        assert!(!should_refine_capture(ultrawide, 1280, 540, Some("0")));
+        assert!(should_refine_capture(fhd, 960, 540, Some("1")));
+    }
+
+    #[test]
+    fn roi_refine_clamps_edges_and_projects_normalized_coords_within_bounds() {
+        let screen = Rect { x: 0, y: 0, w: 4096, h: 1728 };
+        // Near top edge (like top bar "Thursday"): ROI clamps cleanly at y=0.
+        let top_roi = screen.around(2230, 24, ROI_REFINE_RADIUS).unwrap();
+        assert_eq!(top_roi.y, 0);
+        assert_eq!(top_roi.x, 2230 - ROI_REFINE_RADIUS);
+        assert_eq!(top_roi.w, ROI_REFINE_RADIUS * 2);
+        assert_eq!(top_roi.h, 24 + ROI_REFINE_RADIUS);
+        for (nx, ny) in [(0, 0), (500, 500), (1000, 1000)] {
+            let (px, py) = top_roi.point(nx, ny, 1001, 1001).unwrap();
+            assert!(screen.intersection(Rect { x: px, y: py, w: 1, h: 1 }).is_some());
+        }
+        // Center of interior ROI maps back to exact center.
+        let mid_roi = screen.around(2000, 900, ROI_REFINE_RADIUS).unwrap();
+        let (cx, cy) = mid_roi.point(500, 500, 1001, 1001).unwrap();
+        assert!((cx - 2000).abs() <= 1 && (cy - 900).abs() <= 1);
     }
 }
