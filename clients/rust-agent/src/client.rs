@@ -88,8 +88,10 @@ pub fn query_vision_sse_url(
         "stream": !endpoint.starts_with("https://"),
     });
     // Suppress reasoning tokens on local OpenAI-compatible servers that support chat_template_kwargs
+    // and/or reasoning_effort (e.g. qwengine / Muse Glimmer ignores chat_template_kwargs).
     if endpoint.starts_with("http://") {
         payload["chat_template_kwargs"] = json!({"enable_thinking": false});
+        payload["reasoning_effort"] = json!("minimal");
     }
     let body = payload.to_string();
 
