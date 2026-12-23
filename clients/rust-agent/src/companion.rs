@@ -2241,38 +2241,54 @@ fn run_vision_turn(
                             }
                         }
                         action @ (LiveAction::Press(_) | LiveAction::Type(_)) => {
-                            guard.typing = match action {
-                                LiveAction::Press(chord) => spawn_key_chord(&chord),
-                                LiveAction::Type(text) => Proc::new("wtype").arg("--").arg(text).spawn().ok(),
+                            drop(guard);
+                            let wait_child = |child: Child| -> bool {
+                                {
+                                    let mut st = state.lock().unwrap();
+                                    if !st.owns(id) || !st.can_dispatch(id) {
+                                        let mut c = child;
+                                        let _ = c.kill();
+                                        let _ = c.wait();
+                                        return false;
+                                    }
+                                    st.typing = Some(child);
+                                }
+                                let deadline = Instant::now() + Duration::from_secs(10);
+                                loop {
+                                    let mut st = state.lock().unwrap();
+                                    if !st.owns(id) {
+                                        st.stop_typing();
+                                        return false;
+                                    }
+                                    if !st.can_dispatch(id) || Instant::now() >= deadline {
+                                        st.stop_typing();
+                                        return false;
+                                    }
+                                    match st.typing.as_mut().map(Child::try_wait) {
+                                        Some(Ok(Some(status))) => {
+                                            st.typing = None;
+                                            return status.success();
+                                        }
+                                        Some(Ok(None)) => {
+                                            drop(st);
+                                            thread::sleep(Duration::from_millis(2));
+                                        }
+                                        _ => {
+                                            st.stop_typing();
+                                            return false;
+                                        }
+                                    }
+                                }
+                            };
+                            let paste_opt_in = std::env::var("FREEFALL_TYPE_PASTE").as_deref() == Ok("1");
+                            let res = match action {
+                                LiveAction::Press(chord) => crate::os_actions::dispatch_key_chord(&chord, wait_child),
+                                LiveAction::Type(text) => {
+                                    crate::os_actions::dispatch_text_input(&text, paste_opt_in, wait_child)
+                                }
                                 _ => unreachable!(),
                             };
-                            drop(guard);
-                            let deadline = Instant::now() + Duration::from_secs(10);
-                            let ok = loop {
-                                let mut st = state.lock().unwrap();
-                                if !st.owns(id) {
-                                    return false;
-                                }
-                                if !st.can_dispatch(id) || Instant::now() >= deadline {
-                                    st.stop_typing();
-                                    break false;
-                                }
-                                match st.typing.as_mut().map(Child::try_wait) {
-                                    Some(Ok(Some(status))) => {
-                                        st.typing = None;
-                                        break status.success();
-                                    }
-                                    Some(Ok(None)) => {
-                                        drop(st);
-                                        thread::sleep(Duration::from_millis(2));
-                                    }
-                                    _ => {
-                                        st.stop_typing();
-                                        break false;
-                                    }
-                                }
-                            };
-                            return ok;
+                            return res.is_ok();
                         }
                     }
                     true
