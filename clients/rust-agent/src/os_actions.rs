@@ -350,7 +350,10 @@ pub fn select_text_route(raw: &str, kind: WindowKind, paste_opt_in: bool) -> Res
         return Ok(TextRoute::WtypeAscii(clean));
     }
     if !paste_opt_in {
-        return Err("non-ASCII or multiline text requires FREEFALL_TYPE_PASTE=1".into());
+        return Err("non-ASCII or multiline text requires FREEFALL_TYPE_PASTE=1 (overwrites clipboard)".into());
+    }
+    if kind == WindowKind::Unknown {
+        return Err("clipboard paste blocked on unknown window".into());
     }
     let chord = if kind == WindowKind::Terminal {
         "ctrl+shift+v"
@@ -488,28 +491,31 @@ impl<B: ImeBackend> ImeGuard<B> {
             ImeState::Active => {
                 let saved_im = backend.current_im_name();
                 let origin_addr = backend.active_window_address();
-                backend.deactivate()?;
+                // Construct the guard BEFORE deactivate() so Drop always attempts restoration
+                // even if deactivate() or subsequent polling returns an error.
+                let mut guard = Self {
+                    backend,
+                    was_active: true,
+                    saved_im,
+                    origin_addr,
+                };
+                guard.backend.deactivate()?;
                 let mut confirmed_inactive = false;
                 for _ in 0..8 {
-                    match backend.query_state()? {
+                    match guard.backend.query_state()? {
                         ImeState::Inactive | ImeState::Unavailable => {
                             confirmed_inactive = true;
                             break;
                         }
-                        ImeState::Active => backend.sleep_ms(15),
+                        ImeState::Active => guard.backend.sleep_ms(15),
                         ImeState::Invalid => return Err("unexpected fcitx5-remote state after deactivate".into()),
                     }
                 }
                 if !confirmed_inactive {
                     return Err("fcitx5 remained active after deactivate".into());
                 }
-                backend.sleep_ms(20);
-                Ok(Self {
-                    backend,
-                    was_active: true,
-                    saved_im,
-                    origin_addr,
-                })
+                guard.backend.sleep_ms(20);
+                Ok(guard)
             }
         }
     }
@@ -536,7 +542,8 @@ fn input_mutex() -> &'static Mutex<()> {
 }
 
 fn copy_to_wayland_clipboard(text: &str) -> Result<(), String> {
-    // Let wl-copy self-daemonize; redirect stdout/stderr to null so status() never blocks on inherited pipes.
+    // Opt-in destructive overwrite (no clipboard restore to avoid Wayland selection races).
+    // Let wl-copy self-daemonize; redirect stdout/stderr to null and bound parent exit with a timeout.
     let mut child = Proc::new("wl-copy")
         .args(["--type", "text/plain"])
         .stdin(Stdio::piped())
@@ -545,28 +552,56 @@ fn copy_to_wayland_clipboard(text: &str) -> Result<(), String> {
         .spawn()
         .map_err(|e| format!("wl-copy spawn: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(text.as_bytes())
-            .map_err(|e| format!("wl-copy write: {e}"))?;
+        if let Err(e) = stdin.write_all(text.as_bytes()) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("wl-copy write: {e}"));
+        }
     }
-    let status = child.wait().map_err(|e| format!("wl-copy wait: {e}"))?;
-    if !status.success() {
-        return Err("wl-copy failed".into());
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return Err("wl-copy failed".into());
+                }
+                return Ok(());
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("wl-copy timed out".into());
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("wl-copy wait: {e}"));
+            }
+        }
     }
-    Ok(())
 }
 
 /// Dispatch synthetic text input with input serialization, control-char filtering, IME guard,
 /// and opt-in clipboard paste for non-ASCII / safe-GUI multiline text.
-pub fn dispatch_text_input<F>(
+/// `can_continue` is checked before destructive side effects (clipboard write) and `run_spawned`
+/// spawns + waits for the child while holding the caller's dispatch-ownership check.
+pub fn dispatch_text_input<C, F>(
     raw: &str,
     paste_opt_in: bool,
-    mut wait_child: F,
+    mut can_continue: C,
+    mut run_spawned: F,
 ) -> Result<(), String>
 where
-    F: FnMut(Child) -> bool,
+    C: FnMut() -> bool,
+    F: FnMut(&mut dyn FnMut() -> Option<Child>) -> bool,
 {
     let _serial = input_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    if !can_continue() {
+        return Err("cancelled before text input".into());
+    }
     let win_info = query_active_window_info();
     let (origin_addr, kind) = match win_info {
         Some((addr, cls, icls)) => (Some(addr), classify_window(&cls, &icls)),
@@ -574,32 +609,43 @@ where
     };
     let route = select_text_route(raw, kind, paste_opt_in)?;
     let _ime_guard = ImeGuard::acquire(SystemImeBackend)?;
+    if !can_continue() {
+        return Err("cancelled after IME guard".into());
+    }
 
     match route {
         TextRoute::WtypeAscii(clean) => {
             if origin_addr.is_some() && query_active_window_info().map(|(a, _, _)| a) != origin_addr {
                 return Err("active window changed before wtype".into());
             }
-            let child = Proc::new("wtype")
-                .arg("--")
-                .arg(&clean)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|e| format!("wtype spawn: {e}"))?;
-            if !wait_child(child) {
+            let mut spawn_fn = || {
+                Proc::new("wtype")
+                    .arg("--")
+                    .arg(&clean)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .ok()
+            };
+            if !run_spawned(&mut spawn_fn) {
                 return Err("wtype failed or cancelled".into());
             }
             Ok(())
         }
         TextRoute::ClipboardPaste { text, chord } => {
+            let Some(ref expected_addr) = origin_addr else {
+                return Err("active window address unavailable for paste".into());
+            };
+            if !can_continue() {
+                return Err("cancelled before clipboard copy".into());
+            }
             copy_to_wayland_clipboard(&text)?;
-            if origin_addr.is_some() && query_active_window_info().map(|(a, _, _)| a) != origin_addr {
+            if query_active_window_info().map(|(a, _, _)| a).as_deref() != Some(expected_addr.as_str()) {
                 return Err("active window changed before paste".into());
             }
-            let child = spawn_key_chord(chord).ok_or_else(|| format!("paste chord {chord} spawn failed"))?;
-            if !wait_child(child) {
+            let mut spawn_fn = || spawn_key_chord(chord);
+            if !run_spawned(&mut spawn_fn) {
                 return Err("paste chord failed or cancelled".into());
             }
             std::thread::sleep(Duration::from_millis(120));
@@ -608,15 +654,26 @@ where
     }
 }
 
-/// Dispatch a key chord with input serialization and IME guard.
-pub fn dispatch_key_chord<F>(chord: &str, mut wait_child: F) -> Result<(), String>
+/// Dispatch a key chord with input serialization, focus check, and IME guard.
+pub fn dispatch_key_chord<C, F>(chord: &str, mut can_continue: C, mut run_spawned: F) -> Result<(), String>
 where
-    F: FnMut(Child) -> bool,
+    C: FnMut() -> bool,
+    F: FnMut(&mut dyn FnMut() -> Option<Child>) -> bool,
 {
     let _serial = input_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    if !can_continue() {
+        return Err("cancelled before key chord".into());
+    }
+    let origin_addr = query_active_window_info().map(|(a, _, _)| a);
     let _ime_guard = ImeGuard::acquire(SystemImeBackend)?;
-    let child = spawn_key_chord(chord).ok_or_else(|| format!("key chord {chord} spawn failed"))?;
-    if !wait_child(child) {
+    if !can_continue() {
+        return Err("cancelled after IME guard".into());
+    }
+    if origin_addr.is_some() && query_active_window_info().map(|(a, _, _)| a) != origin_addr {
+        return Err("active window changed before key chord".into());
+    }
+    let mut spawn_fn = || spawn_key_chord(chord);
+    if !run_spawned(&mut spawn_fn) {
         return Err("key chord failed or cancelled".into());
     }
     Ok(())
@@ -675,6 +732,8 @@ mod tests {
                 chord: "ctrl+shift+v"
             }
         );
+        // Unknown windows reject clipboard paste fail-closed even when opt-in is enabled.
+        assert!(select_text_route("こんにちは", WindowKind::Unknown, true).is_err());
         // Multiline is blocked on Terminal, IDE, and Unknown even when opt-in is enabled.
         assert!(select_text_route("a\nb", WindowKind::Terminal, true).is_err());
         assert!(select_text_route("a\nb", WindowKind::IdeWithTerminal, true).is_err());
@@ -763,17 +822,18 @@ mod tests {
         }
         assert_eq!(*log2.borrow(), vec!["get_name", "deactivate"]);
 
-        // Case 3: Remains Active after deactivate -> fail-closed error.
+        // Case 3: Fails after deactivate (e.g. Invalid state during poll) -> Drop restores IM if inactive.
         let log3 = Rc::new(RefCell::new(Vec::new()));
         let err = ImeGuard::acquire(MockIme {
-            states: vec![Ok(ImeState::Active)],
+            states: vec![Ok(ImeState::Active), Ok(ImeState::Invalid), Ok(ImeState::Inactive)],
             idx: 0,
             im_name: Some("skk".into()),
-            addrs: vec![Some("0x1".into())],
+            addrs: vec![Some("0x1".into()), Some("0x1".into())],
             addr_idx: 0,
             log: Rc::clone(&log3),
         });
         assert!(err.is_err());
+        assert_eq!(*log3.borrow(), vec!["get_name", "deactivate", "activate:skk"]);
 
         // Case 4: Invalid state -> fail-closed error.
         let err_inv = ImeGuard::acquire(MockIme {

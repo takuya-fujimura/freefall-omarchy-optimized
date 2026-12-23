@@ -6,7 +6,7 @@
 
 use crate::client;
 use crate::geometry::Rect;
-use crate::os_actions::{query_focused_monitor, query_rich_window_context, spawn_key_chord, try_instant_command};
+use crate::os_actions::{query_focused_monitor, query_rich_window_context, try_instant_command};
 use crate::safety::{parse_and_check, Command, Verdict};
 use crate::targeting::{self, Lookup};
 use crate::uinput::VirtualMouse;
@@ -2242,15 +2242,19 @@ fn run_vision_turn(
                         }
                         action @ (LiveAction::Press(_) | LiveAction::Type(_)) => {
                             drop(guard);
-                            let wait_child = |child: Child| -> bool {
+                            let can_continue = || -> bool {
+                                let st = state.lock().unwrap();
+                                st.owns(id) && st.can_dispatch(id)
+                            };
+                            let run_spawned = |spawn_fn: &mut dyn FnMut() -> Option<Child>| -> bool {
                                 {
                                     let mut st = state.lock().unwrap();
                                     if !st.owns(id) || !st.can_dispatch(id) {
-                                        let mut c = child;
-                                        let _ = c.kill();
-                                        let _ = c.wait();
                                         return false;
                                     }
+                                    let Some(child) = spawn_fn() else {
+                                        return false;
+                                    };
                                     st.typing = Some(child);
                                 }
                                 let deadline = Instant::now() + Duration::from_secs(10);
@@ -2282,10 +2286,15 @@ fn run_vision_turn(
                             };
                             let paste_opt_in = std::env::var("FREEFALL_TYPE_PASTE").as_deref() == Ok("1");
                             let res = match action {
-                                LiveAction::Press(chord) => crate::os_actions::dispatch_key_chord(&chord, wait_child),
-                                LiveAction::Type(text) => {
-                                    crate::os_actions::dispatch_text_input(&text, paste_opt_in, wait_child)
+                                LiveAction::Press(chord) => {
+                                    crate::os_actions::dispatch_key_chord(&chord, can_continue, run_spawned)
                                 }
+                                LiveAction::Type(text) => crate::os_actions::dispatch_text_input(
+                                    &text,
+                                    paste_opt_in,
+                                    can_continue,
+                                    run_spawned,
+                                ),
                                 _ => unreachable!(),
                             };
                             return res.is_ok();
