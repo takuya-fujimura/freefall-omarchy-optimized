@@ -1756,7 +1756,7 @@ fn run_vision_turn(
         format!(
             "You are a fast, friendly desktop companion viewing a desktop screenshot ({win_ctx}). \
              Reply in EXACTLY two lines:\n\
-             Line 1: MUST start with ONLY the English Freefall command (`click <x> <y>`, `type <text>`, `press <chord>`, `scroll down 3`{focus_hint}, or `done`) with integer coords normalized to 0..1000 (0=left/top, 1000=right/bottom). No prose, no Japanese, and no backticks on Line 1.{focus_rule} Polite requests phrased as questions (e.g. '〜開けますか', '〜してもらえますか') ARE action requests. Only pure greetings/checks/backchannels with no UI target (e.g. '聞こえますか?', 'うん', 'ありがとう') should reply `done` on Line 1. If a named UI target is not visible, reply Line 1 exactly `not found` instead of guessing coordinates.\n\
+             Line 1: MUST start with ONLY the English Freefall command (`click <x> <y>`, `type <text>`, `press <chord>`, `scroll down 3`{focus_hint}, or `done`) with integer coords normalized to 0..1000 (0=left/top, 1000=right/bottom). No prose, no Japanese, and no backticks on Line 1.{focus_rule} Polite requests phrased as questions (e.g. '〜開けますか', '〜してもらえますか') ARE action requests. Reply `done` on Line 1 when the user's goal is already complete OR when the utterance is a pure greeting/check/backchannel with no UI target (e.g. '聞こえますか?', 'うん', 'ありがとう'). If a named UI target is not visible, reply Line 1 exactly `not found` instead of guessing coordinates.\n\
              Line 2: A very short explanation (<= 40 chars) in {lang_hint} of what you see or will do."
         )
     };
@@ -1783,7 +1783,12 @@ fn run_vision_turn(
             let ny = (dy * 1000 / bh).min(1000);
             format!("click {nx} {ny}\n{tag}")
         };
-        match targeting::lookup(pass_bounds, &user_text) {
+        let lookup_result = if mentions_other_window {
+            Lookup::Vision
+        } else {
+            targeting::lookup(pass_bounds, &user_text)
+        };
+        match lookup_result {
             Lookup::Ambiguous => (None, Err("Multiple matches. Specify a more precise target.".to_string())),
             Lookup::Exact(x, y) => (
                 Some((ExactSource::AtSpi, (x, y))),
@@ -2194,7 +2199,7 @@ fn run_vision_turn(
                                 }
                             }
                             Command::FocusWindow { target } => {
-                                if !allow_focus_window {
+                                if !allow_focus_window || effective_mode != "screen" {
                                     st.phase = "error".into();
                                     st.label_text = "Focus blocked".into();
                                     st.safety_status = "blocked".into();
@@ -2466,8 +2471,35 @@ fn run_vision_turn(
                             return res.is_ok();
                         }
                         LiveAction::FocusWindow(snap) => {
+                            // Prepare outside mutex (uncapped live client check), re-check admission
+                            // + live focus switch budget under lock, send short IPC, then settle abortably.
                             drop(guard);
-                            return crate::os_actions::dispatch_focus_window(&snap).is_ok();
+                            if crate::os_actions::verify_window_exists_live(&snap).is_err() {
+                                return false;
+                            }
+                            {
+                                let live_guard = state.lock().unwrap();
+                                let live_focus_count = live_guard
+                                    .verified_actions
+                                    .iter()
+                                    .filter(|c| matches!(c, Command::FocusWindow { .. }))
+                                    .count();
+                                if !live_guard.owns(id)
+                                    || !live_guard.can_dispatch(id)
+                                    || live_focus_count >= 2
+                                    || !target_matches()
+                                {
+                                    return false;
+                                }
+                                if crate::os_actions::send_focus_window_ipc(&snap).is_err() {
+                                    return false;
+                                }
+                            }
+                            let can_continue = || {
+                                let st = state.lock().unwrap();
+                                st.owns(id) && st.can_dispatch(id)
+                            };
+                            return crate::os_actions::wait_focus_settled(&snap, can_continue).is_ok();
                         }
                     }
                     true
@@ -2612,13 +2644,12 @@ fn run_event_driven_loop(
     max_steps: usize,
     force_dry: bool,
 ) {
-    let window_inventory = {
-        let st = state.lock().unwrap();
-        if st.config.capture_mode == "screen" {
-            crate::os_actions::query_window_inventory()
-        } else {
-            Vec::new()
-        }
+    // Copy capture_mode out before calling blocking Hyprland IPC so global state mutex is never held across IPC.
+    let is_screen_mode = state.lock().unwrap().config.capture_mode == "screen";
+    let window_inventory = if is_screen_mode {
+        crate::os_actions::query_window_inventory()
+    } else {
+        Vec::new()
     };
     drive_steps(id, &state, goal, max_steps, force_dry, |prompt, dry| {
         let mut timer = StepTimer::new();
