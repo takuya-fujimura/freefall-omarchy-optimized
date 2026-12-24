@@ -523,12 +523,18 @@ pub fn verify_window_exists_live(expected: &WindowSnapshot) -> Result<(), String
     Ok(())
 }
 
+/// Hyprland >= 0.57 Lua dispatch form for focusing a window by verified address.
+/// Classic `dispatch focuswindow address:<addr>` is rejected by Hyprland's Lua parser since 0.57.
+pub fn hypr_focus_window_cmd(addr: &str) -> String {
+    format!("dispatch hl.dsp.focus({{window=\"address:{addr}\"}})")
+}
+
 /// Issue the Hyprland `focuswindow` IPC command for a pre-verified snapshot.
 pub fn send_focus_window_ipc(expected: &WindowSnapshot) -> Result<(), String> {
     if !is_valid_hypr_address(&expected.address) {
         return Err("invalid window address".into());
     }
-    let reply = hypr_ipc(&format!("dispatch focuswindow address:{}", expected.address))
+    let reply = hypr_ipc(&hypr_focus_window_cmd(&expected.address))
         .ok_or_else(|| "hyprland IPC failed".to_string())?;
     if reply.trim() != "ok" {
         return Err(format!("focuswindow rejected: {}", reply.trim()));
@@ -1290,5 +1296,13 @@ mod tests {
             .collect();
         assert!(!goal_mentions_other_window("Chrome を開いて", &no_browser, Some("0x55a1")));
         assert!(goal_mentions_other_window("Muse に行って", &no_browser, Some("0x55a1")));
+    }
+
+    #[test]
+    fn focus_window_uses_hyprland_lua_dispatch() {
+        assert_eq!(
+            hypr_focus_window_cmd("0x557051b32840"),
+            "dispatch hl.dsp.focus({window=\"address:0x557051b32840\"})"
+        );
     }
 }
