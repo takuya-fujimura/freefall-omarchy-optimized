@@ -1451,6 +1451,7 @@ fn extract_command_line(line: &str) -> String {
     const ALL_VERBS: &[&str] = &[
         "double_click ",
         "right_click ",
+        "focus_window ",
         "click ",
         "move ",
         "type ",
@@ -1499,6 +1500,8 @@ fn run_vision_turn(
     vmouse: Arc<Mutex<Option<VirtualMouse>>>,
     user_text: String,
     force_dry_run: bool,
+    window_inventory: &[crate::os_actions::WindowSnapshot],
+    focus_switches_used: usize,
 ) -> bool {
     let t0 = Instant::now();
     // Instant OS-native fast-path (< 5ms, zero Vision LLM roundtrip!)
@@ -1632,9 +1635,21 @@ fn run_vision_turn(
     }
 
     let t0 = Instant::now();
+    let active_addr = if cap_mode == "screen" {
+        crate::os_actions::query_active_window_address()
+    } else {
+        None
+    };
+    let mentions_other_window = cap_mode == "screen"
+        && crate::os_actions::goal_mentions_other_window(
+            &user_text,
+            window_inventory,
+            active_addr.as_deref(),
+        );
     let window_first_env = std::env::var("FREEFALL_WINDOW_FIRST").ok();
     let try_window_first = window_first_env.as_deref() == Some("1")
         && cap_mode == "screen"
+        && !mentions_other_window
         && capture_bounds("screen", "")
             .zip(capture_bounds("app", ""))
             .is_some_and(|(scr, win)| {
@@ -1705,13 +1720,21 @@ fn run_vision_turn(
         return false;
     }
 
+    let allow_focus_window = cap_mode == "screen" && !window_inventory.is_empty() && focus_switches_used < 2;
     let make_prompt = |mode: &str, is_explicit_private: bool, lang: &str| -> String {
         let win_ctx = if mode == "app" {
             if is_explicit_private {
                 "private window".into()
+            } else if let Some(a) = active_addr
+                .as_deref()
+                .and_then(|addr| window_inventory.iter().find(|w| w.address == addr))
+            {
+                format!("Active: {} {} \"{}\" [ws{}]", a.id, a.class, a.title, a.workspace_id)
             } else {
                 "active window".into()
             }
+        } else if !window_inventory.is_empty() {
+            crate::os_actions::format_window_inventory(window_inventory, active_addr.as_deref())
         } else {
             query_rich_window_context()
         };
@@ -1720,10 +1743,20 @@ fn run_vision_turn(
         } else {
             "the user's language"
         };
+        let focus_hint = if allow_focus_window && mode == "screen" {
+            ", `focus_window <wN>`"
+        } else {
+            ""
+        };
+        let focus_rule = if allow_focus_window && mode == "screen" {
+            " If the user asks to go to or operate another open window listed in Other windows, reply `focus_window <wN>` first using its exact wN id."
+        } else {
+            ""
+        };
         format!(
             "You are a fast, friendly desktop companion viewing a desktop screenshot ({win_ctx}). \
              Reply in EXACTLY two lines:\n\
-             Line 1: MUST start with ONLY the English Freefall command (`click <x> <y>`, `type <text>`, `press <chord>`, `scroll down 3`, or `done`) with integer coords normalized to 0..1000 (0=left/top, 1000=right/bottom). No prose, no Japanese, and no backticks on Line 1. If the named target is not visible, reply Line 1 exactly `not found` instead of guessing coordinates.\n\
+             Line 1: MUST start with ONLY the English Freefall command (`click <x> <y>`, `type <text>`, `press <chord>`, `scroll down 3`{focus_hint}, or `done`) with integer coords normalized to 0..1000 (0=left/top, 1000=right/bottom). No prose, no Japanese, and no backticks on Line 1.{focus_rule} Polite requests phrased as questions (e.g. '〜開けますか', '〜してもらえますか') ARE action requests. Only pure greetings/checks/backchannels with no UI target (e.g. '聞こえますか?', 'うん', 'ありがとう') should reply `done` on Line 1. If a named UI target is not visible, reply Line 1 exactly `not found` instead of guessing coordinates.\n\
              Line 2: A very short explanation (<= 40 chars) in {lang_hint} of what you see or will do."
         )
     };
@@ -1757,12 +1790,14 @@ fn run_vision_turn(
                 Ok(project_exact(x, y, "Matched accessible control")),
             ),
             Lookup::Vision => {
-                if let Some(ref url) = ocr_url_env {
-                    if let Lookup::Exact(x, y) = targeting::lookup_ocr(pass_bounds, &user_text, url) {
-                        return (
-                            Some((ExactSource::Ocr, (x, y))),
-                            Ok(project_exact(x, y, "Matched OCR label")),
-                        );
+                if !mentions_other_window {
+                    if let Some(ref url) = ocr_url_env {
+                        if let Lookup::Exact(x, y) = targeting::lookup_ocr(pass_bounds, &user_text, url) {
+                            return (
+                                Some((ExactSource::Ocr, (x, y))),
+                                Ok(project_exact(x, y, "Matched OCR label")),
+                            );
+                        }
                     }
                 }
                 let prompt = make_prompt(pass_mode, is_explicit_private, &voice_lang);
@@ -1870,6 +1905,7 @@ fn run_vision_turn(
                 Type(String),
                 Press(String),
                 Scroll(i32),
+                FocusWindow(crate::os_actions::WindowSnapshot),
             }
             // The worker retains the immutable action. HTTP can only decide its one-shot token.
             let candidate = match &verdict {
@@ -2157,6 +2193,43 @@ fn run_vision_turn(
                                     schedule_idle_reset(Arc::clone(&state), gen, Duration::from_secs(4));
                                 }
                             }
+                            Command::FocusWindow { target } => {
+                                if !allow_focus_window {
+                                    st.phase = "error".into();
+                                    st.label_text = "Focus blocked".into();
+                                    st.safety_status = "blocked".into();
+                                    st.safety_reason = "focus_window disabled in app mode or limit reached".into();
+                                    st.bubble_text = st.safety_reason.clone();
+                                    st.ai_reply = st.bubble_text.clone();
+                                    schedule_idle_reset(Arc::clone(&state), gen, Duration::from_secs(4));
+                                } else if let Some(snap) =
+                                    window_inventory.iter().find(|w| w.id == target).cloned()
+                                {
+                                    if allow_live {
+                                        live_action = LiveAction::FocusWindow(snap);
+                                        st.phase = "working".into();
+                                        st.label_text = cmd_line.clone();
+                                        should_continue = true;
+                                    } else {
+                                        st.phase = "done".into();
+                                        st.label_text = "Preview".into();
+                                        st.bubble_text = format!(
+                                            "{} (Preview: focus {} [{}]; switch to LIVE to execute)",
+                                            reply_line, snap.class, snap.id
+                                        );
+                                        st.ai_reply = st.bubble_text.clone();
+                                        schedule_idle_reset(Arc::clone(&state), gen, Duration::from_secs(5));
+                                    }
+                                } else {
+                                    st.phase = "error".into();
+                                    st.label_text = "Unknown window".into();
+                                    st.safety_status = "blocked".into();
+                                    st.safety_reason = format!("unknown window id '{target}'");
+                                    st.bubble_text = st.safety_reason.clone();
+                                    st.ai_reply = st.bubble_text.clone();
+                                    schedule_idle_reset(Arc::clone(&state), gen, Duration::from_secs(4));
+                                }
+                            }
                             Command::Done => {
                                 st.phase = "done".into();
                                 st.label_text = "Done".into();
@@ -2175,7 +2248,10 @@ fn run_vision_turn(
                     }
                 }
                 let preview = !allow_live && st.safety_status == "safe" && !cmd_line.eq_ignore_ascii_case("done");
-                guiding = preview && st.guiding && st.config.mode == "guide";
+                guiding = preview
+                    && st.guiding
+                    && st.config.mode == "guide"
+                    && !matches!(candidate, Some(Command::FocusWindow { .. }));
                 if guiding {
                     st.phase = "working".into();
                     st.label_text = if st.config.voice_lang == "ja" {
@@ -2227,6 +2303,7 @@ fn run_vision_turn(
             if !guiding {
                 timer.enter(Stage::Dispatch);
             }
+            let is_focus_action = matches!(live_action, LiveAction::FocusWindow(_));
             let dispatched = !guiding
                 && (|| {
                     // Serialize admission and dispatch with abort. Recheck after cursor travel.
@@ -2388,19 +2465,26 @@ fn run_vision_turn(
                             };
                             return res.is_ok();
                         }
+                        LiveAction::FocusWindow(snap) => {
+                            drop(guard);
+                            return crate::os_actions::dispatch_focus_window(&snap).is_ok();
+                        }
                     }
                     true
                 })();
             timer.enter(Stage::Verify);
             // Never repeat an input just because a frame changed. Even the last
             // step must show independent evidence of the intended effect.
-            let mut outcome = if dispatched || guiding {
+            // FocusWindow is verified deterministically via two consecutive Hyprland activewindow reads.
+            let mut outcome = if is_focus_action && dispatched {
+                Outcome::Progress
+            } else if dispatched || guiding {
                 Outcome::Uncertain
             } else {
                 Outcome::Failed
             };
             let mut observed = None;
-            if dispatched || guiding {
+            if !is_focus_action && (dispatched || guiding) {
                 let still_allowed = || {
                     let st = state.lock().unwrap();
                     (if guiding {
@@ -2528,16 +2612,40 @@ fn run_event_driven_loop(
     max_steps: usize,
     force_dry: bool,
 ) {
+    let window_inventory = {
+        let st = state.lock().unwrap();
+        if st.config.capture_mode == "screen" {
+            crate::os_actions::query_window_inventory()
+        } else {
+            Vec::new()
+        }
+    };
     drive_steps(id, &state, goal, max_steps, force_dry, |prompt, dry| {
         let mut timer = StepTimer::new();
-        let more = run_vision_turn(&mut timer, id, state.clone(), vmouse.clone(), prompt, dry);
+        let focus_switches_used = state
+            .lock()
+            .unwrap()
+            .verified_actions
+            .iter()
+            .filter(|c| matches!(c, Command::FocusWindow { .. }))
+            .count();
+        let more = run_vision_turn(
+            &mut timer,
+            id,
+            state.clone(),
+            vmouse.clone(),
+            prompt,
+            dry,
+            &window_inventory,
+            focus_switches_used,
+        );
         let mut st = state.lock().unwrap();
         if st.owns(id) {
             let record = timer.finish(id, st.step);
             if st.step == 1 {
                 st.step_timings.clear();
             }
-            if st.step_timings.len() >= 5 {
+            if st.step_timings.len() >= 8 {
                 st.step_timings.remove(0);
             }
             st.step_timings.push(record);
@@ -2573,7 +2681,7 @@ fn drive_steps(
             return;
         }
         st.goal = goal.clone();
-        st.limit = max_steps.clamp(1, 5);
+        st.limit = max_steps.clamp(1, 8);
         st.preview_only |= force_dry || !st.can_dispatch(id);
         let prompt = if st.prior.is_empty() {
             goal
@@ -2585,7 +2693,7 @@ fn drive_steps(
         };
         (prompt, st.preview_only)
     };
-    for step in 0..max_steps.clamp(1, 5) {
+    for step in 0..max_steps.clamp(1, 8) {
         {
             let mut st = state.lock().unwrap();
             if !st.owns(id) {
@@ -2611,7 +2719,7 @@ fn drive_steps(
         } else {
             return;
         }
-        if history.len() == max_steps.clamp(1, 5) {
+        if history.len() == max_steps.clamp(1, 8) {
             st.phase = "error".into();
             st.label_text = "Step limit reached".into();
             st.bubble_text = "Task incomplete".into();
@@ -2820,7 +2928,7 @@ fn stop_voice_and_run(
     let vm = Arc::clone(vmouse);
     thread::spawn(move || {
         if let Some(txt) = transcribe_pcm(&pcm_snapshot, &stt_url, &stt_model, &voice_lang, false) {
-            run_event_driven_loop(id, Arc::clone(&st), vm, txt, 5, false);
+            run_event_driven_loop(id, Arc::clone(&st), vm, txt, 8, false);
             finish_worker(st, id);
         } else {
             let gen = {
@@ -3834,5 +3942,7 @@ mod tests {
         );
         assert_eq!(extract_command_line("click the button"), "click the button");
         assert_eq!(extract_command_line("見つかりません not found click 100 100"), "見つかりません not found click 100 100");
+        assert_eq!(extract_command_line("focus_window w2"), "focus_window w2");
+        assert_eq!(extract_command_line("`focus_window w2`"), "focus_window w2");
     }
 }

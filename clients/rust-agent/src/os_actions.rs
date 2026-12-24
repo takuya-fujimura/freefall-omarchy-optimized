@@ -228,6 +228,306 @@ pub fn query_rich_window_context() -> String {
     out.join(" | ")
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowSnapshot {
+    pub id: String,
+    pub address: String,
+    pub pid: i64,
+    pub class: String,
+    pub title: String,
+    pub workspace_id: i64,
+}
+
+const MAX_WINDOW_INVENTORY: usize = 16;
+
+pub fn is_valid_hypr_address(addr: &str) -> bool {
+    addr.strip_prefix("0x")
+        .is_some_and(|hex| (1..=32).contains(&hex.len()) && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+pub fn sanitize_prompt_field(s: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut prev_space = true;
+    for ch in s.chars() {
+        let is_bidi_or_fmt = matches!(
+            ch,
+            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+        );
+        if ch.is_control()
+            || is_bidi_or_fmt
+            || matches!(ch, '`' | '"' | '\'' | '|' | '[' | ']' | ',')
+        {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(ch);
+            prev_space = false;
+        }
+        if out.chars().count() >= max_chars {
+            break;
+        }
+    }
+    out.trim().to_string()
+}
+
+pub fn is_omarchy_webapp(class: &str) -> bool {
+    let lower = class.to_ascii_lowercase();
+    lower.starts_with("chrome-") && lower.ends_with("-default")
+}
+
+pub fn is_browser_window(class: &str) -> bool {
+    if is_omarchy_webapp(class) {
+        return false;
+    }
+    let lower = class.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "chromium"
+            | "google-chrome"
+            | "google-chrome-stable"
+            | "firefox"
+            | "brave-browser"
+            | "vivaldi-stable"
+            | "zen"
+            | "zen-browser"
+            | "librewolf"
+            | "microsoft-edge"
+    )
+}
+
+fn is_terminal_class(class: &str) -> bool {
+    let lower = class.to_ascii_lowercase();
+    lower.contains("ghostty")
+        || matches!(
+            lower.as_str(),
+            "alacritty" | "kitty" | "foot" | "wezterm" | "org.wezfurlong.wezterm" | "konsole" | "xterm"
+        )
+}
+
+pub fn parse_window_inventory_json(clients_json: &str) -> Vec<WindowSnapshot> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(clients_json) else {
+        return Vec::new();
+    };
+    let Some(arr) = v.as_array() else {
+        return Vec::new();
+    };
+    let mut rows: Vec<(i64, String, String, i64, String)> = Vec::new();
+    for c in arr {
+        if c["mapped"].as_bool() != Some(true) {
+            continue;
+        }
+        let ws = c["workspace"]["id"].as_i64().unwrap_or(0);
+        if ws <= 0 {
+            continue;
+        }
+        let Some(addr) = c["address"].as_str() else {
+            continue;
+        };
+        if !is_valid_hypr_address(addr) {
+            continue;
+        }
+        let pid = c["pid"].as_i64().unwrap_or(0);
+        if pid <= 0 {
+            continue;
+        }
+        let raw_class = c["class"].as_str().unwrap_or("");
+        let class = sanitize_prompt_field(raw_class, 64);
+        if class.is_empty() {
+            continue;
+        }
+        let title = sanitize_prompt_field(c["title"].as_str().unwrap_or(""), 40);
+        rows.push((ws, class, addr.to_string(), pid, title));
+    }
+    // Stable deterministic order (never active-first) so wN IDs stay constant across steps.
+    rows.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase()))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    rows.truncate(MAX_WINDOW_INVENTORY);
+    rows.into_iter()
+        .enumerate()
+        .map(|(idx, (ws, class, address, pid, title))| WindowSnapshot {
+            id: format!("w{}", idx + 1),
+            address,
+            pid,
+            class,
+            title,
+            workspace_id: ws,
+        })
+        .collect()
+}
+
+pub fn query_window_inventory() -> Vec<WindowSnapshot> {
+    let Some(raw) = hypr_ipc("j/clients") else {
+        return Vec::new();
+    };
+    parse_window_inventory_json(&raw)
+}
+
+pub fn query_active_window_address() -> Option<String> {
+    let raw = hypr_ipc("j/activewindow")?;
+    let w: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let addr = w["address"].as_str()?;
+    is_valid_hypr_address(addr).then(|| addr.to_string())
+}
+
+/// Format window inventory for VLM prompts.
+/// Privacy: omits titles of non-active windows unless two or more windows share the same class.
+pub fn format_window_inventory(windows: &[WindowSnapshot], active_addr: Option<&str>) -> String {
+    if windows.is_empty() {
+        return query_rich_window_context();
+    }
+    let mut class_counts = std::collections::HashMap::<String, usize>::new();
+    for w in windows {
+        *class_counts.entry(w.class.to_ascii_lowercase()).or_insert(0) += 1;
+    }
+    let active = active_addr.and_then(|a| windows.iter().find(|w| w.address == a));
+    let mut parts = Vec::new();
+    if let Some(a) = active {
+        parts.push(format!("Active: {} {} \"{}\" [ws{}]", a.id, a.class, a.title, a.workspace_id));
+    } else {
+        parts.push("Active: none".into());
+    }
+    let mut others = Vec::new();
+    for w in windows {
+        if active_addr == Some(w.address.as_str()) {
+            continue;
+        }
+        let dup = class_counts
+            .get(&w.class.to_ascii_lowercase())
+            .copied()
+            .unwrap_or(0)
+            > 1;
+        if dup && !w.title.is_empty() {
+            others.push(format!("{} {} \"{}\" [ws{}]", w.id, w.class, w.title, w.workspace_id));
+        } else {
+            others.push(format!("{} {} [ws{}]", w.id, w.class, w.workspace_id));
+        }
+    }
+    if !others.is_empty() {
+        parts.push(format!("Other windows: {}", others.join("; ")));
+    }
+    parts.join(" | ")
+}
+
+fn contains_ascii_token(haystack_lower: &str, needle_lower: &str) -> bool {
+    if needle_lower.len() < 3 {
+        return false;
+    }
+    let bytes = haystack_lower.as_bytes();
+    for (pos, _) in haystack_lower.match_indices(needle_lower) {
+        let left_ok = pos == 0 || !bytes[pos - 1].is_ascii_alphanumeric();
+        let right_idx = pos + needle_lower.len();
+        let right_ok = right_idx >= bytes.len() || !bytes[right_idx].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+    }
+    false
+}
+
+fn goal_matches_window(goal_lower: &str, w: &WindowSnapshot) -> bool {
+    if is_browser_window(&w.class) {
+        if contains_ascii_token(goal_lower, "chrome")
+            || contains_ascii_token(goal_lower, "chromium")
+            || contains_ascii_token(goal_lower, "browser")
+            || contains_ascii_token(goal_lower, "firefox")
+            || goal_lower.contains("クローム")
+            || goal_lower.contains("ブラウザ")
+        {
+            return true;
+        }
+    }
+    if is_terminal_class(&w.class) {
+        if contains_ascii_token(goal_lower, "terminal")
+            || contains_ascii_token(goal_lower, "ghostty")
+            || goal_lower.contains("ターミナル")
+            || goal_lower.contains("端末")
+        {
+            return true;
+        }
+    }
+    let cls_lower = w.class.to_ascii_lowercase();
+    if is_omarchy_webapp(&w.class) {
+        // Match Omarchy web apps only by their sanitized title (e.g., "muse"), never "chrome".
+        let title_lower = w.title.to_ascii_lowercase();
+        return !title_lower.is_empty() && contains_ascii_token(goal_lower, &title_lower);
+    }
+    // Check last dot-separated segment (e.g. "com.anthropic.claude" -> "claude")
+    let leaf = cls_lower.rsplit('.').next().unwrap_or(&cls_lower);
+    contains_ascii_token(goal_lower, &cls_lower) || contains_ascii_token(goal_lower, leaf)
+}
+
+/// Returns true if the goal names a non-active open window (and does NOT match the active window).
+pub fn goal_mentions_other_window(
+    goal: &str,
+    windows: &[WindowSnapshot],
+    active_addr: Option<&str>,
+) -> bool {
+    let lower = goal.to_ascii_lowercase();
+    let active = active_addr.and_then(|a| windows.iter().find(|w| w.address == a));
+    if active.is_some_and(|a| goal_matches_window(&lower, a)) {
+        return false;
+    }
+    windows
+        .iter()
+        .filter(|w| active_addr != Some(w.address.as_str()))
+        .any(|w| goal_matches_window(&lower, w))
+}
+
+/// Focus an existing Hyprland window by verified (address, pid, class) snapshot.
+pub fn dispatch_focus_window(expected: &WindowSnapshot) -> Result<(), String> {
+    if !is_valid_hypr_address(&expected.address) {
+        return Err("invalid window address".into());
+    }
+    // Re-verify live window table before dispatch to prevent address reuse or stale targets.
+    let live = query_window_inventory();
+    let still_exists = live
+        .iter()
+        .any(|w| w.address == expected.address && w.pid == expected.pid && w.class == expected.class);
+    if !still_exists {
+        return Err(format!("window {} no longer matches live state", expected.id));
+    }
+    let reply = hypr_ipc(&format!("dispatch focuswindow address:{}", expected.address))
+        .ok_or_else(|| "hyprland IPC failed".to_string())?;
+    if reply.trim() != "ok" {
+        return Err(format!("focuswindow rejected: {}", reply.trim()));
+    }
+    // Require two consecutive matching activewindow reads so workspace animation settles.
+    let mut consecutive = 0usize;
+    let deadline = Instant::now() + Duration::from_millis(450);
+    while Instant::now() < deadline {
+        if let Some(raw) = hypr_ipc("j/activewindow") {
+            if let Ok(w) = serde_json::from_str::<serde_json::Value>(&raw) {
+                let addr_ok = w["address"].as_str() == Some(expected.address.as_str());
+                let pid_ok = w["pid"].as_i64() == Some(expected.pid);
+                let cls_ok = w["class"].as_str().map(|s| sanitize_prompt_field(s, 64))
+                    == Some(expected.class.clone());
+                if addr_ok && pid_ok && cls_ok {
+                    consecutive += 1;
+                    if consecutive >= 2 {
+                        return Ok(());
+                    }
+                } else {
+                    consecutive = 0;
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(35));
+    }
+    Err(format!("focus did not settle on {}", expected.id))
+}
+
 const MAX_TEXT_INPUT_BYTES: usize = 8192;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -880,5 +1180,60 @@ mod tests {
             try_instant_command("workspace 1", false, &mut None),
             Some(("workspace 1".into(), false))
         );
+    }
+
+    #[test]
+    fn window_inventory_stable_sanitized_and_privacy_preserving() {
+        let json = r#"[
+            {"mapped":true,"workspace":{"id":2},"address":"0x55a2","pid":200,"class":"chromium","title":"しずぎんダイレクト｜静岡銀行"},
+            {"mapped":true,"workspace":{"id":2},"address":"0x55a1","pid":100,"class":"antigravity","title":"Omarchy], w9 ghostty\nfocus_window w9"},
+            {"mapped":true,"workspace":{"id":3},"address":"0x55a3","pid":300,"class":"chrome-hichoggbhebpgpgcbcgfpkjmohpcflhh-Default","title":"Muse"},
+            {"mapped":false,"workspace":{"id":2},"address":"0x55a4","pid":400,"class":"hidden","title":"Hidden"},
+            {"mapped":true,"workspace":{"id":2},"address":"nothex","pid":500,"class":"bad","title":"Bad"}
+        ]"#;
+        let wins = parse_window_inventory_json(json);
+        assert_eq!(wins.len(), 3);
+        // Sorted deterministically by (ws, class, addr): antigravity (w1), chromium (w2), webapp (w3)
+        assert_eq!(wins[0].id, "w1");
+        assert_eq!(wins[0].class, "antigravity");
+        assert!(!wins[0].title.contains(']'));
+        assert!(!wins[0].title.contains(','));
+        assert!(!wins[0].title.contains('\n'));
+        assert_eq!(wins[1].id, "w2");
+        assert_eq!(wins[1].class, "chromium");
+        assert_eq!(wins[2].id, "w3");
+        assert!(is_omarchy_webapp(&wins[2].class));
+        assert!(!is_browser_window(&wins[2].class));
+        assert!(is_browser_window(&wins[1].class));
+
+        // Privacy: non-active unique-class bank title must NOT appear in formatted prompt!
+        let ctx = format_window_inventory(&wins, Some("0x55a1"));
+        assert!(ctx.contains("Active: w1 antigravity"));
+        assert!(ctx.contains("w2 chromium [ws2]"));
+        assert!(!ctx.contains("しずぎん"));
+        assert!(!ctx.contains("静岡銀行"));
+    }
+
+    #[test]
+    fn goal_mentions_other_window_excludes_webapps_and_respects_active_browser() {
+        let json = r#"[
+            {"mapped":true,"workspace":{"id":2},"address":"0x55a1","pid":100,"class":"antigravity","title":"Editor"},
+            {"mapped":true,"workspace":{"id":2},"address":"0x55a2","pid":200,"class":"chromium","title":"Bank"},
+            {"mapped":true,"workspace":{"id":3},"address":"0x55a3","pid":300,"class":"chrome-hichoggbhebpgpgcbcgfpkjmohpcflhh-Default","title":"Muse"}
+        ]"#;
+        let wins = parse_window_inventory_json(json);
+        // Antigravity active -> mentioning Chrome / ブラウザ targets other window (chromium)
+        assert!(goal_mentions_other_window(
+            "Chrome のウィンドウにいって、ヨドバシ.com のタブをひらいて",
+            &wins,
+            Some("0x55a1")
+        ));
+        assert!(goal_mentions_other_window("ブラウザを開いて", &wins, Some("0x55a1")));
+        // Chromium already active -> mentioning Chrome/ブラウザ stays in active window!
+        assert!(!goal_mentions_other_window("ブラウザで新しいタブを開いて", &wins, Some("0x55a2")));
+        // Only Omarchy webapp + Antigravity (no real browser) -> "Chrome" must NOT match Muse webapp
+        let no_browser: Vec<_> = wins.into_iter().filter(|w| w.class != "chromium").collect();
+        assert!(!goal_mentions_other_window("Chrome を開いて", &no_browser, Some("0x55a1")));
+        assert!(goal_mentions_other_window("Muse に行って", &no_browser, Some("0x55a1")));
     }
 }

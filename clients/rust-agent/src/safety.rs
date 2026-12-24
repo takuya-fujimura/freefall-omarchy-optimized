@@ -9,6 +9,7 @@ pub enum Command {
     Type { text: String },
     Press { chord: String },
     Scroll { dir: String, amount: i32 },
+    FocusWindow { target: String },
     Done,
 }
 
@@ -20,7 +21,10 @@ pub enum Verdict {
 
 impl Command {
     pub fn requires_confirmation(&self) -> bool {
-        !matches!(self, Self::Move { .. } | Self::Scroll { .. } | Self::Done)
+        !matches!(
+            self,
+            Self::Move { .. } | Self::Scroll { .. } | Self::FocusWindow { .. } | Self::Done
+        )
     }
 }
 
@@ -126,6 +130,28 @@ pub fn parse_and_check(raw_line: &str, screen_w: i32, screen_h: i32) -> Verdict 
             }
             Verdict::Allow(Command::Scroll { dir: dir_l, amount })
         }
+        "focus_window" => {
+            let Some(raw_target) = parts.next() else {
+                return Verdict::Block("focus_window: missing target id".into());
+            };
+            if parts.next().is_some() {
+                return Verdict::Block("focus_window: unexpected trailing arguments".into());
+            }
+            let target = raw_target.to_ascii_lowercase();
+            let valid = target
+                .strip_prefix('w')
+                .is_some_and(|num| {
+                    (1..=2).contains(&num.len())
+                        && num.bytes().all(|b| b.is_ascii_digit())
+                        && !num.starts_with('0')
+                });
+            if !valid {
+                return Verdict::Block(format!(
+                    "focus_window: invalid target '{raw_target}' (expected w1..w99)"
+                ));
+            }
+            Verdict::Allow(Command::FocusWindow { target })
+        }
         "done" => Verdict::Allow(Command::Done),
         other => Verdict::Block(format!("unknown verb '{other}' (fail-closed)")),
     }
@@ -186,5 +212,34 @@ mod tests {
         );
         assert!(matches!(parse_and_check("click 1001 500", 1001, 1001), Verdict::Block(_)));
         assert!(matches!(parse_and_check("click -1 500", 1001, 1001), Verdict::Block(_)));
+    }
+
+    #[test]
+    fn focus_window_accepts_only_strict_wn_ids() {
+        assert_eq!(
+            parse_and_check("focus_window w1", 1001, 1001),
+            Verdict::Allow(Command::FocusWindow { target: "w1".into() })
+        );
+        assert_eq!(
+            parse_and_check("focus_window W12", 1001, 1001),
+            Verdict::Allow(Command::FocusWindow { target: "w12".into() })
+        );
+        assert!(!Command::FocusWindow { target: "w1".into() }.requires_confirmation());
+        for bad in [
+            "focus_window",
+            "focus_window w0",
+            "focus_window w01",
+            "focus_window w100",
+            "focus_window chromium",
+            "focus_window 0x557051b32840",
+            "focus_window w1,exec",
+            "focus_window w1;exec",
+            "focus_window w1 extra",
+        ] {
+            assert!(
+                matches!(parse_and_check(bad, 1001, 1001), Verdict::Block(_)),
+                "expected block for: {bad}"
+            );
+        }
     }
 }
