@@ -1669,19 +1669,42 @@ fn run_vision_turn(
     };
     const NORM_COORD_SPACE: usize = 1001;
 
-    let mut resolve_pass = |pass_bounds: Rect, pass_jpeg: &[u8], pass_mode: &str, is_explicit_private: bool| -> (Option<(i32, i32)>, Result<String, String>) {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum ExactSource {
+        AtSpi,
+        Ocr,
+    }
+
+    let ocr_url_env = std::env::var("FREEFALL_OCR_URL").ok();
+    let mut resolve_pass = |pass_bounds: Rect,
+                            pass_jpeg: &[u8],
+                            pass_mode: &str,
+                            is_explicit_private: bool|
+     -> (Option<(ExactSource, (i32, i32))>, Result<String, String>) {
+        let project_exact = |x: i32, y: i32, tag: &str| -> String {
+            let bw = usize::try_from(pass_bounds.w).unwrap_or(1).max(1);
+            let bh = usize::try_from(pass_bounds.h).unwrap_or(1).max(1);
+            let dx = usize::try_from(x.saturating_sub(pass_bounds.x)).unwrap_or(0);
+            let dy = usize::try_from(y.saturating_sub(pass_bounds.y)).unwrap_or(0);
+            let nx = (dx * 1000 / bw).min(1000);
+            let ny = (dy * 1000 / bh).min(1000);
+            format!("click {nx} {ny}\n{tag}")
+        };
         match targeting::lookup(pass_bounds, &user_text) {
             Lookup::Ambiguous => (None, Err("Multiple matches. Specify a more precise target.".to_string())),
-            Lookup::Exact(x, y) => {
-                let bw = usize::try_from(pass_bounds.w).unwrap_or(1).max(1);
-                let bh = usize::try_from(pass_bounds.h).unwrap_or(1).max(1);
-                let dx = usize::try_from(x.saturating_sub(pass_bounds.x)).unwrap_or(0);
-                let dy = usize::try_from(y.saturating_sub(pass_bounds.y)).unwrap_or(0);
-                let nx = (dx * 1000 / bw).min(1000);
-                let ny = (dy * 1000 / bh).min(1000);
-                (Some((x, y)), Ok(format!("click {nx} {ny}\nMatched accessible control")))
-            }
+            Lookup::Exact(x, y) => (
+                Some((ExactSource::AtSpi, (x, y))),
+                Ok(project_exact(x, y, "Matched accessible control")),
+            ),
             Lookup::Vision => {
+                if let Some(ref url) = ocr_url_env {
+                    if let Lookup::Exact(x, y) = targeting::lookup_ocr(pass_bounds, &user_text, url) {
+                        return (
+                            Some((ExactSource::Ocr, (x, y))),
+                            Ok(project_exact(x, y, "Matched OCR label")),
+                        );
+                    }
+                }
                 let prompt = make_prompt(pass_mode, is_explicit_private, &voice_lang);
                 timer.vision_calls += 1;
                 (
@@ -1818,7 +1841,9 @@ fn run_vision_turn(
             let mut point = match &verdict {
                 Verdict::Allow(
                     Command::Click { x, y } | Command::DoubleClick { x, y } | Command::RightClick { x, y },
-                ) => exact.or_else(|| bounds.point(*x, *y, NORM_COORD_SPACE, NORM_COORD_SPACE)),
+                ) => exact
+                    .map(|(_, pt)| pt)
+                    .or_else(|| bounds.point(*x, *y, NORM_COORD_SPACE, NORM_COORD_SPACE)),
                 _ => None,
             };
             let refine_env = std::env::var("FREEFALL_REFINE").ok();
@@ -1966,7 +1991,10 @@ fn run_vision_turn(
                     break;
                 }
             }
-            if let Some(expected) = exact {
+            // AT-SPI matches re-verify live control geometry via `still_at`; OCR matches follow the
+            // same pre-dispatch guarantees as Vision (`target_matches()` focus+bounds re-check plus
+            // `target_patch` pixel change detection on risky confirmations).
+            if let Some((ExactSource::AtSpi, expected)) = exact {
                 if !targeting::lookup(bounds, &user_text).still_at(expected) {
                     let mut st = state.lock().unwrap();
                     if st.owns(id) {
