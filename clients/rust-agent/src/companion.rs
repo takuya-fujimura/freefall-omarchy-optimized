@@ -1432,6 +1432,47 @@ fn should_try_active_window_first(
         && downscale_ratio(win, ww, wh) <= AUTO_REFINE_DOWNSCALE_THRESHOLD
 }
 
+/// Extract a Freefall command from Line 1 even if a model prepends brief Japanese prose or backticks
+/// (e.g. `"ブラウザを開きます。click 815 113"` -> `"click 815 113"`).
+/// Safety still relies strictly on `parse_and_check` / `absence_reported` downstream.
+fn extract_command_line(line: &str) -> String {
+    let cleaned = line.trim().trim_matches('`').trim();
+    if cleaned.is_empty() || absence_reported(cleaned) {
+        return cleaned.to_string();
+    }
+    const VERBS: &[&str] = &[
+        "double_click ",
+        "right_click ",
+        "click ",
+        "move ",
+        "type ",
+        "press ",
+        "scroll ",
+    ];
+    let lower = cleaned.to_ascii_lowercase();
+    if VERBS.iter().any(|v| lower.starts_with(v)) || lower == "done" {
+        return cleaned.to_string();
+    }
+    // Find the earliest valid Freefall verb preceded by non-ASCII-alphanumeric separator (e.g. '。', ':', ' ').
+    let mut best: Option<usize> = None;
+    for verb in VERBS {
+        if let Some(pos) = lower.find(verb) {
+            let boundary_ok = pos == 0
+                || cleaned[..pos]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| !c.is_ascii_alphanumeric() && c != '_');
+            if boundary_ok && best.is_none_or(|b| pos < b) {
+                best = Some(pos);
+            }
+        }
+    }
+    if let Some(pos) = best {
+        return cleaned[pos..].trim().trim_matches('`').trim().to_string();
+    }
+    cleaned.to_string()
+}
+
 fn run_vision_turn(
     timer: &mut StepTimer,
     id: Id,
@@ -1663,7 +1704,7 @@ fn run_vision_turn(
         format!(
             "You are a fast, friendly desktop companion viewing a desktop screenshot ({win_ctx}). \
              Reply in EXACTLY two lines:\n\
-             Line 1: One Freefall command (`click <x> <y>`, `type <text>`, `press <chord>`, `scroll down 3`, or `done`) with integer coords normalized to 0..1000 (0=left/top, 1000=right/bottom). If the named target is not visible, reply Line 1 exactly `not found` instead of guessing coordinates.\n\
+             Line 1: MUST start with ONLY the English Freefall command (`click <x> <y>`, `type <text>`, `press <chord>`, `scroll down 3`, or `done`) with integer coords normalized to 0..1000 (0=left/top, 1000=right/bottom). No prose, no Japanese, and no backticks on Line 1. If the named target is not visible, reply Line 1 exactly `not found` instead of guessing coordinates.\n\
              Line 2: A very short explanation (<= 40 chars) in {lang_hint} of what you see or will do."
         )
     };
@@ -1775,7 +1816,8 @@ fn run_vision_turn(
     match res {
         Ok(r) => {
             let mut lines = r.lines().map(|l| l.trim()).filter(|l| !l.is_empty());
-            let cmd_line = lines.next().unwrap_or("done").to_string();
+            let raw_first = lines.next().unwrap_or("done");
+            let cmd_line = extract_command_line(raw_first);
             let reply_line = lines
                 .next()
                 .map(|s| s.to_string())
@@ -2584,7 +2626,7 @@ fn start_voice(
         let sid = r.session_id;
         let pcm = Arc::new(Mutex::new(Vec::<u8>::with_capacity(16000 * 2 * 10)));
         let child = Proc::new("pw-record")
-            .args(["--format", "s16", "--rate", "16000", "--channels", "1", "-"])
+            .args(["--raw", "--format", "s16", "--rate", "16000", "--channels", "1", "-"])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn();
@@ -3752,5 +3794,16 @@ mod tests {
         let (ww, wh) = capture_dimensions_window_first(Rect { x: 0, y: 0, w: 1410, h: 1665 }, "fast");
         assert_eq!((ww, wh), (764, 902));
         assert!(downscale_ratio(Rect { x: 0, y: 0, w: 1410, h: 1665 }, ww, wh) <= 2.5);
+    }
+
+    #[test]
+    fn extract_command_line_strips_japanese_prefix_and_backticks() {
+        assert_eq!(extract_command_line("ブラウザを開きます。click 815 113"), "click 815 113");
+        assert_eq!(extract_command_line("`click 500 500`"), "click 500 500");
+        assert_eq!(extract_command_line("クリックします: double_click 120 340"), "double_click 120 340");
+        assert_eq!(extract_command_line("done"), "done");
+        assert_eq!(extract_command_line("not found"), "not found");
+        // Must not extract embedded substring inside another identifier.
+        assert_eq!(extract_command_line("overclick 10 20"), "overclick 10 20");
     }
 }
