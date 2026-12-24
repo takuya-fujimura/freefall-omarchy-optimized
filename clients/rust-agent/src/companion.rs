@@ -1991,6 +1991,9 @@ fn run_vision_turn(
                     break;
                 }
             }
+            // AT-SPI matches re-verify live control geometry via `still_at`; OCR matches follow the
+            // same pre-dispatch guarantees as Vision (`target_matches()` focus+bounds re-check plus
+            // `target_patch` pixel change detection on risky confirmations).
             if let Some((ExactSource::AtSpi, expected)) = exact {
                 if !targeting::lookup(bounds, &user_text).still_at(expected) {
                     let mut st = state.lock().unwrap();

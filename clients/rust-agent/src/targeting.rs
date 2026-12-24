@@ -7,7 +7,7 @@ use std::{
 };
 
 const OCR_MIN_SCORE: f64 = 0.85;
-const OCR_TOTAL_TIMEOUT_MS: u64 = 800;
+const OCR_TOTAL_TIMEOUT_MS: u64 = 1500;
 const OCR_MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -156,14 +156,17 @@ fn normalize_ocr_label(raw: &str) -> String {
         .collect()
 }
 
-fn strip_leading_symbol(s: &str) -> &str {
-    s.trim_start_matches(|c: char| !c.is_alphanumeric() && !c.is_whitespace())
+fn strip_leading_ui_icon(s: &str) -> &str {
+    const UI_ICONS: &[char] = &[
+        '+', '•', '·', '›', '»', '▸', '▶', '✓', '✔', '★', '☆', '○', '●', '◎', '◇', '◆', '□', '■', '✕', '×',
+    ];
+    s.trim_start_matches(|c: char| UI_ICONS.contains(&c))
 }
 
 /// Match OCR boxes against `label`.
-/// Uniqueness is counted across ALL valid candidates (including low-score ones) so a low-score duplicate
-/// cannot be silently dropped to fabricate a unique match. Only a single match with `score >= min_score`
-/// returns `Lookup::Exact`.
+/// Uniqueness is counted across the union of exact and leading-UI-icon matches (including low-score
+/// candidates) so neither a low-score duplicate nor a decorated duplicate (`Save` vs `+ Save`) can
+/// fabricate a unique match. Only a single match with `score >= min_score` returns `Lookup::Exact`.
 pub fn match_ocr_boxes(
     boxes: &[OcrBox],
     img_w: usize,
@@ -179,7 +182,7 @@ pub fn match_ocr_boxes(
     if want.is_empty() {
         return Lookup::Vision;
     }
-    let valid: Vec<&OcrBox> = boxes
+    let matched: Vec<&OcrBox> = boxes
         .iter()
         .filter(|b| {
             b.score.is_finite()
@@ -191,26 +194,15 @@ pub fn match_ocr_boxes(
                 && (b.x as usize).saturating_add(b.w as usize) <= img_w
                 && (b.y as usize).saturating_add(b.h as usize) <= img_h
         })
+        .filter(|b| {
+            let norm = normalize_ocr_label(&b.text);
+            if norm == want {
+                return true;
+            }
+            let stripped = strip_leading_ui_icon(&norm);
+            !stripped.is_empty() && stripped == want
+        })
         .collect();
-
-    let stage1: Vec<&OcrBox> = valid
-        .iter()
-        .copied()
-        .filter(|b| normalize_ocr_label(&b.text) == want)
-        .collect();
-    let matched = if !stage1.is_empty() {
-        stage1
-    } else {
-        valid
-            .iter()
-            .copied()
-            .filter(|b| {
-                let norm = normalize_ocr_label(&b.text);
-                let stripped = strip_leading_symbol(&norm);
-                !stripped.is_empty() && stripped == want
-            })
-            .collect()
-    };
 
     if matched.len() != 1 {
         return Lookup::Vision;
@@ -375,11 +367,13 @@ mod tests {
             h,
             score,
         };
-        // Unique high-score match projects accurately into negative-origin logical space.
+        // Unique high-score match projects accurately into negative-origin logical space (±1px).
+        // cx = 800 + 81 = 881 -> -200 + round(881 * 1410 / 1762) = -200 + 705 = 505
+        // cy = 1000 + 40 = 1040 -> 50 + round(1040 * 1665 / 2081) = 50 + 832 = 882
         let hit = match_ocr_boxes(&[b("Terminal", 800, 1000, 162, 81, 0.95)], 1762, 2081, win, "\"Terminal\"", 0.85);
-        assert!(matches!(hit, Lookup::Exact(lx, ly) if (-200..1210).contains(&lx) && (50..1715).contains(&ly)));
+        assert!(matches!(hit, Lookup::Exact(lx, ly) if (lx - 505).abs() <= 1 && (ly - 882).abs() <= 1));
 
-        // Low-score duplicate MUST make it ambiguous -> fallback to Vision.
+        // Low-score duplicate and decorated duplicate ("Save" + "+ Save") MUST be ambiguous -> Vision.
         let dup = match_ocr_boxes(
             &[b("Save", 100, 100, 60, 20, 0.96), b("Save", 300, 300, 60, 20, 0.40)],
             1762,
@@ -389,8 +383,17 @@ mod tests {
             0.85,
         );
         assert!(matches!(dup, Lookup::Vision));
+        let dec_dup = match_ocr_boxes(
+            &[b("Save", 100, 100, 60, 20, 0.96), b("+ Save", 300, 300, 80, 20, 0.95)],
+            1762,
+            2081,
+            win,
+            "Save",
+            0.85,
+        );
+        assert!(matches!(dec_dup, Lookup::Vision));
 
-        // Leading symbol "+ NewConversation" matches "New Conversation"; trailing "C++" does NOT match "C".
+        // Leading UI icon "+ NewConversation" matches "New Conversation"; ".env" / "-5" / "C++" do NOT falsely match.
         let sym = match_ocr_boxes(
             &[b("+ NewConversation", 100, 100, 200, 30, 0.92)],
             1762,
@@ -400,8 +403,9 @@ mod tests {
             0.85,
         );
         assert!(matches!(sym, Lookup::Exact(_, _)));
-        let cpp = match_ocr_boxes(&[b("C++", 100, 100, 40, 20, 0.98)], 1762, 2081, win, "C", 0.85);
-        assert!(matches!(cpp, Lookup::Vision));
+        assert!(matches!(match_ocr_boxes(&[b("C++", 100, 100, 40, 20, 0.98)], 1762, 2081, win, "C", 0.85), Lookup::Vision));
+        assert!(matches!(match_ocr_boxes(&[b(".env", 100, 100, 40, 20, 0.98)], 1762, 2081, win, "env", 0.85), Lookup::Vision));
+        assert!(matches!(match_ocr_boxes(&[b("-5", 100, 100, 40, 20, 0.98)], 1762, 2081, win, "5", 0.85), Lookup::Vision));
 
         // Out-of-bounds or NaN box is ignored safely.
         let bad = match_ocr_boxes(

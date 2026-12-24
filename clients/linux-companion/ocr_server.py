@@ -143,6 +143,8 @@ def make_handler(ocr, providers: dict, infer_lock: threading.Lock, allowed_port:
     allowed_host_headers = {f"127.0.0.1:{allowed_port}", f"localhost:{allowed_port}"}
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 5
+
         def log_message(self, fmt, *args):
             # Never log OCR text or image payloads.
             pass
