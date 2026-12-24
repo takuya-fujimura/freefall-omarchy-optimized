@@ -2478,7 +2478,7 @@ fn run_vision_turn(
                                 return false;
                             }
                             {
-                                let live_guard = state.lock().unwrap();
+                                let mut live_guard = state.lock().unwrap();
                                 let live_focus_count = live_guard
                                     .verified_actions
                                     .iter()
@@ -2491,8 +2491,19 @@ fn run_vision_turn(
                                 {
                                     return false;
                                 }
+                                let pre_cursor = (live_guard.cursor_x, live_guard.cursor_y);
                                 if crate::os_actions::send_focus_window_ipc(&snap).is_err() {
                                     return false;
+                                }
+                                // Hyprland's focuswindow warps the cursor to the target window center;
+                                // re-baseline cursor tracking under lock so our own focus switch does not
+                                // trip the human-takeover cursor_changed pause.
+                                if let Some((cx, cy)) = query_cursor_pos() {
+                                    live_guard.cursor_x = cx;
+                                    live_guard.cursor_y = cy;
+                                    live_guard.cursor_known = (cx, cy) != pre_cursor;
+                                } else {
+                                    live_guard.cursor_known = false;
                                 }
                             }
                             let can_continue = || {
