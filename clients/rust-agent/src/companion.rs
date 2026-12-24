@@ -1432,6 +1432,66 @@ fn should_try_active_window_first(
         && downscale_ratio(win, ww, wh) <= AUTO_REFINE_DOWNSCALE_THRESHOLD
 }
 
+fn strip_paired_backticks(s: &str) -> &str {
+    let t = s.trim();
+    t.strip_prefix('`').and_then(|u| u.strip_suffix('`')).map(str::trim).unwrap_or(t)
+}
+
+/// Extract a Freefall command from Line 1 when a model prepends brief Japanese prose or paired backticks
+/// (e.g. `"ブラウザを開きます。click 815 113"` -> `"click 815 113"`).
+/// Mid-line extraction is strictly limited to coordinate commands (`click`/`double_click`/`right_click`/`move`)
+/// followed by exactly two integers at end-of-line, and is disabled whenever `not found` appears anywhere
+/// on the line. `type`/`press`/`scroll` are only accepted at start-of-line so prose like
+/// `"Do not press enter"` or `"This type of file"` is never turned into a command.
+fn extract_command_line(line: &str) -> String {
+    let cleaned = strip_paired_backticks(line);
+    if cleaned.is_empty() || absence_reported(cleaned) {
+        return cleaned.to_string();
+    }
+    const ALL_VERBS: &[&str] = &[
+        "double_click ",
+        "right_click ",
+        "click ",
+        "move ",
+        "type ",
+        "press ",
+        "scroll ",
+    ];
+    let lower = cleaned.to_ascii_lowercase();
+    if ALL_VERBS.iter().any(|v| lower.starts_with(v)) || lower == "done" {
+        return cleaned.to_string();
+    }
+    // Never override an absence statement anywhere in the line.
+    if lower.contains("not found") {
+        return cleaned.to_string();
+    }
+    const COORD_VERBS: &[&str] = &["double_click ", "right_click ", "click ", "move "];
+    let mut best: Option<(usize, &str)> = None;
+    for verb in COORD_VERBS {
+        for (pos, _) in lower.match_indices(verb) {
+            let boundary_ok = pos == 0
+                || cleaned[..pos]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| !c.is_ascii_alphanumeric() && c != '_');
+            if !boundary_ok {
+                continue;
+            }
+            let tail = strip_paired_backticks(&cleaned[pos..]);
+            let parts: Vec<&str> = tail.split_whitespace().collect();
+            if parts.len() == 3 && parts[1].parse::<i32>().is_ok() && parts[2].parse::<i32>().is_ok() {
+                if best.is_none_or(|(b, _)| pos < b) {
+                    best = Some((pos, tail));
+                }
+            }
+        }
+    }
+    if let Some((_, tail)) = best {
+        return tail.to_string();
+    }
+    cleaned.to_string()
+}
+
 fn run_vision_turn(
     timer: &mut StepTimer,
     id: Id,
@@ -1663,7 +1723,7 @@ fn run_vision_turn(
         format!(
             "You are a fast, friendly desktop companion viewing a desktop screenshot ({win_ctx}). \
              Reply in EXACTLY two lines:\n\
-             Line 1: One Freefall command (`click <x> <y>`, `type <text>`, `press <chord>`, `scroll down 3`, or `done`) with integer coords normalized to 0..1000 (0=left/top, 1000=right/bottom). If the named target is not visible, reply Line 1 exactly `not found` instead of guessing coordinates.\n\
+             Line 1: MUST start with ONLY the English Freefall command (`click <x> <y>`, `type <text>`, `press <chord>`, `scroll down 3`, or `done`) with integer coords normalized to 0..1000 (0=left/top, 1000=right/bottom). No prose, no Japanese, and no backticks on Line 1. If the named target is not visible, reply Line 1 exactly `not found` instead of guessing coordinates.\n\
              Line 2: A very short explanation (<= 40 chars) in {lang_hint} of what you see or will do."
         )
     };
@@ -1775,7 +1835,8 @@ fn run_vision_turn(
     match res {
         Ok(r) => {
             let mut lines = r.lines().map(|l| l.trim()).filter(|l| !l.is_empty());
-            let cmd_line = lines.next().unwrap_or("done").to_string();
+            let raw_first = lines.next().unwrap_or("done");
+            let cmd_line = extract_command_line(raw_first);
             let reply_line = lines
                 .next()
                 .map(|s| s.to_string())
@@ -2584,7 +2645,7 @@ fn start_voice(
         let sid = r.session_id;
         let pcm = Arc::new(Mutex::new(Vec::<u8>::with_capacity(16000 * 2 * 10)));
         let child = Proc::new("pw-record")
-            .args(["--format", "s16", "--rate", "16000", "--channels", "1", "-"])
+            .args(["--raw", "--format", "s16", "--rate", "16000", "--channels", "1", "-"])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn();
@@ -3752,5 +3813,26 @@ mod tests {
         let (ww, wh) = capture_dimensions_window_first(Rect { x: 0, y: 0, w: 1410, h: 1665 }, "fast");
         assert_eq!((ww, wh), (764, 902));
         assert!(downscale_ratio(Rect { x: 0, y: 0, w: 1410, h: 1665 }, ww, wh) <= 2.5);
+    }
+
+    #[test]
+    fn extract_command_line_strips_japanese_prefix_and_backticks() {
+        assert_eq!(extract_command_line("ブラウザを開きます。click 815 113"), "click 815 113");
+        assert_eq!(extract_command_line("`click 500 500`"), "click 500 500");
+        assert_eq!(extract_command_line("クリックします: double_click 120 340"), "double_click 120 340");
+        assert_eq!(extract_command_line("overclick, click 10 20"), "click 10 20");
+        assert_eq!(extract_command_line("done"), "done");
+        assert_eq!(extract_command_line("not found"), "not found");
+        // Preserve backticks inside `type` payload.
+        assert_eq!(extract_command_line("type `foo`"), "type `foo`");
+        // Adversarial prose / negation / absence overrides must NEVER be extracted as commands.
+        assert_eq!(extract_command_line("overclick 10 20"), "overclick 10 20");
+        assert_eq!(extract_command_line("Do not press enter"), "Do not press enter");
+        assert_eq!(
+            extract_command_line("This type of file is not supported"),
+            "This type of file is not supported"
+        );
+        assert_eq!(extract_command_line("click the button"), "click the button");
+        assert_eq!(extract_command_line("見つかりません not found click 100 100"), "見つかりません not found click 100 100");
     }
 }
