@@ -1432,15 +1432,23 @@ fn should_try_active_window_first(
         && downscale_ratio(win, ww, wh) <= AUTO_REFINE_DOWNSCALE_THRESHOLD
 }
 
-/// Extract a Freefall command from Line 1 even if a model prepends brief Japanese prose or backticks
+fn strip_paired_backticks(s: &str) -> &str {
+    let t = s.trim();
+    t.strip_prefix('`').and_then(|u| u.strip_suffix('`')).map(str::trim).unwrap_or(t)
+}
+
+/// Extract a Freefall command from Line 1 when a model prepends brief Japanese prose or paired backticks
 /// (e.g. `"ブラウザを開きます。click 815 113"` -> `"click 815 113"`).
-/// Safety still relies strictly on `parse_and_check` / `absence_reported` downstream.
+/// Mid-line extraction is strictly limited to coordinate commands (`click`/`double_click`/`right_click`/`move`)
+/// followed by exactly two integers at end-of-line, and is disabled whenever `not found` appears anywhere
+/// on the line. `type`/`press`/`scroll` are only accepted at start-of-line so prose like
+/// `"Do not press enter"` or `"This type of file"` is never turned into a command.
 fn extract_command_line(line: &str) -> String {
-    let cleaned = line.trim().trim_matches('`').trim();
+    let cleaned = strip_paired_backticks(line);
     if cleaned.is_empty() || absence_reported(cleaned) {
         return cleaned.to_string();
     }
-    const VERBS: &[&str] = &[
+    const ALL_VERBS: &[&str] = &[
         "double_click ",
         "right_click ",
         "click ",
@@ -1450,25 +1458,36 @@ fn extract_command_line(line: &str) -> String {
         "scroll ",
     ];
     let lower = cleaned.to_ascii_lowercase();
-    if VERBS.iter().any(|v| lower.starts_with(v)) || lower == "done" {
+    if ALL_VERBS.iter().any(|v| lower.starts_with(v)) || lower == "done" {
         return cleaned.to_string();
     }
-    // Find the earliest valid Freefall verb preceded by non-ASCII-alphanumeric separator (e.g. '。', ':', ' ').
-    let mut best: Option<usize> = None;
-    for verb in VERBS {
-        if let Some(pos) = lower.find(verb) {
+    // Never override an absence statement anywhere in the line.
+    if lower.contains("not found") {
+        return cleaned.to_string();
+    }
+    const COORD_VERBS: &[&str] = &["double_click ", "right_click ", "click ", "move "];
+    let mut best: Option<(usize, &str)> = None;
+    for verb in COORD_VERBS {
+        for (pos, _) in lower.match_indices(verb) {
             let boundary_ok = pos == 0
                 || cleaned[..pos]
                     .chars()
                     .next_back()
                     .is_some_and(|c| !c.is_ascii_alphanumeric() && c != '_');
-            if boundary_ok && best.is_none_or(|b| pos < b) {
-                best = Some(pos);
+            if !boundary_ok {
+                continue;
+            }
+            let tail = strip_paired_backticks(&cleaned[pos..]);
+            let parts: Vec<&str> = tail.split_whitespace().collect();
+            if parts.len() == 3 && parts[1].parse::<i32>().is_ok() && parts[2].parse::<i32>().is_ok() {
+                if best.is_none_or(|(b, _)| pos < b) {
+                    best = Some((pos, tail));
+                }
             }
         }
     }
-    if let Some(pos) = best {
-        return cleaned[pos..].trim().trim_matches('`').trim().to_string();
+    if let Some((_, tail)) = best {
+        return tail.to_string();
     }
     cleaned.to_string()
 }
@@ -3801,9 +3820,19 @@ mod tests {
         assert_eq!(extract_command_line("ブラウザを開きます。click 815 113"), "click 815 113");
         assert_eq!(extract_command_line("`click 500 500`"), "click 500 500");
         assert_eq!(extract_command_line("クリックします: double_click 120 340"), "double_click 120 340");
+        assert_eq!(extract_command_line("overclick, click 10 20"), "click 10 20");
         assert_eq!(extract_command_line("done"), "done");
         assert_eq!(extract_command_line("not found"), "not found");
-        // Must not extract embedded substring inside another identifier.
+        // Preserve backticks inside `type` payload.
+        assert_eq!(extract_command_line("type `foo`"), "type `foo`");
+        // Adversarial prose / negation / absence overrides must NEVER be extracted as commands.
         assert_eq!(extract_command_line("overclick 10 20"), "overclick 10 20");
+        assert_eq!(extract_command_line("Do not press enter"), "Do not press enter");
+        assert_eq!(
+            extract_command_line("This type of file is not supported"),
+            "This type of file is not supported"
+        );
+        assert_eq!(extract_command_line("click the button"), "click the button");
+        assert_eq!(extract_command_line("見つかりません not found click 100 100"), "見つかりません not found click 100 100");
     }
 }
