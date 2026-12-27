@@ -1,0 +1,61 @@
+{
+  "id": "notes-013-list-stops-after-failure",
+  "goal": "1. Open the note called Does Not Exist and add the word late\n2. Make a note titled After that says should not exist",
+  "app": "Notes",
+  "tags": [
+    "notes",
+    "queue"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Notes"
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "note_absent": {
+          "title": "After"
+        }
+      },
+      {
+        "answer_has": {
+          "text": "should not exist"
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "agent_fail": {
+        "text": "I could not find the note Does Not Exist, so the note that says should not exist was not made."
+      }
+    },
+    {
+      "note_create": {
+        "title": "After",
+        "body": "should not exist"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null,
+  "task_checks": [
+    {
+      "note_exists": {
+        "title": "Does Not Exist",
+        "contains": "late"
+      }
+    },
+    {
+      "note_exists": {
+        "title": "After"
+      }
+    }
+  ]
+}

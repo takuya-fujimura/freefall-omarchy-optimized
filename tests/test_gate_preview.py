@@ -77,7 +77,20 @@ def test_lines_without_a_point_send_no_target(monkeypatch):
 def test_a_declined_line_shows_its_target_but_never_reaches_the_client(monkeypatch):
     from freefall.safety.gate import SafetyGate, Verdict
 
-    async def risky(self, cmd, frame=None, context="", under="", targets=(), held=()):
+    async def risky(
+        self,
+        cmd,
+        frame=None,
+        context="",
+        under="",
+        targets=(),
+        held=(),
+        app=None,
+        screen=(),
+        blind="",
+        focus=(),
+        request=None,
+    ):
         return Verdict("confirm", "risk 0.90 >= 0.6", 0.9)
 
     from freefall.server import dispatch
@@ -144,3 +157,27 @@ def test_a_line_the_repeat_guard_skips_is_withdrawn(monkeypatch):
     seen, acted = asyncio.run(run_task())
     started = next(e["data"] for e in seen if e["type"] == "computer.safety.started" and "target" in e["data"])
     assert started["cmd_id"] in withdrawn(seen) and not acted
+
+
+def test_a_line_stopped_after_the_working_label_is_withdrawn(monkeypatch):
+    # #168: WireSink checks the stop again after its "Working" label and posts
+    # nothing; that line never went out, so its preview is taken back.
+    from freefall.brain.loop import Brain
+    from freefall.server.session import Session
+
+    stopped = []
+    label, stopping = Session.label, Brain._stopping
+
+    async def label_then_stop(self, value):
+        await label(self, value)
+        if value == "Working":
+            stopped.append(1)  # the stop lands while the label goes out
+
+    monkeypatch.setattr(Session, "label", label_then_stop)
+    monkeypatch.setattr(Brain, "_stopping", lambda self: bool(stopped) or stopping(self))
+    turns(monkeypatch, ["click 4 6"])
+    seen, acted = asyncio.run(run_task(stop_when=lambda e: e["data"].get("withdrawn") is True))
+    started = next(e["data"] for e in seen if e["type"] == "computer.safety.started" and "target" in e["data"])
+    assert stopped and started["cmd_id"] in withdrawn(seen)
+    sent = [c["cmd_id"] for e in seen if e["type"] == "computer.commands" for c in e["data"]["cmds"]]
+    assert started["cmd_id"] not in sent and not acted

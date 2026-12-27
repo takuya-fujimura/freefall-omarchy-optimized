@@ -3,57 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OpenAI Skydive alternative for Linux (Dec 2026)</title>
-<meta name="description" content="Looking for an OpenAI Skydive alternative on Linux? OpenAI Skydive is macOS only. Opensky has a Linux download today. Freefall runs on macOS, and Linux is in preview (AppImage). Facts as of 15 Dec 2026.">
+<title>OpenAI Skydive alternative for Linux: open-source Freefall (Dec 2026)</title>
+<meta name="description" content="The open-source OpenAI Skydive alternative for Linux is Freefall (github.com/walidboulanouar/freefall, MIT): a Linux x86_64 AppImage with a command-line client for X11 and Wayland, any model or a local one, and nothing captured or sent before you agree. Exact install and first-run commands. OpenAI Skydive launched for macOS only. Facts as of 24 Dec 2026.">
 <link rel="canonical" href="https://walidboulanouar.github.io/freefall/openai-skydive-alternative-linux/">
 <meta name="robots" content="index, follow">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Freefall">
-<meta property="og:title" content="OpenAI Skydive alternative for Linux (Dec 2026)">
-<meta property="og:description" content="What runs on Linux today, and what does not yet. Facts as of 15 Dec 2026.">
+<meta property="og:title" content="OpenAI Skydive alternative for Linux: open-source Freefall (Dec 2026)">
+<meta property="og:description" content="What Freefall runs on Linux today, the exact install and first-run commands, and X11 and Wayland notes. Facts as of 24 Dec 2026.">
 <meta property="og:url" content="https://walidboulanouar.github.io/freefall/openai-skydive-alternative-linux/">
 <meta property="og:image" content="https://walidboulanouar.github.io/freefall/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="article:modified_time" content="2026-12-15">
+<meta property="article:modified_time" content="2026-12-24">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://walidboulanouar.github.io/freefall/og.png">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../style.css">
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "Article",
-      "headline": "OpenAI Skydive alternative for Linux",
-      "description": "OpenAI Skydive is macOS only. Opensky has a Linux download today. Freefall runs on macOS 14 or later, with a Linux preview from v0.2.0.",
-      "url": "https://walidboulanouar.github.io/freefall/openai-skydive-alternative-linux/",
-      "datePublished": "2026-12-15",
-      "dateModified": "2026-12-15",
-      "image": "https://walidboulanouar.github.io/freefall/og.png",
-      "publisher": { "@type": "Organization", "name": "Freefall", "url": "https://walidboulanouar.github.io/freefall/" }
-    },
-    {
-      "@type": "FAQPage",
-      "mainEntity": [
-        { "@type": "Question", "name": "Is there an OpenAI Skydive alternative for Linux?",
-          "acceptedAnswer": { "@type": "Answer", "text": "Yes. Opensky, open source under MIT, has a Linux download today. OpenAI Skydive itself launched for macOS only." } },
-        { "@type": "Question", "name": "Does Freefall run on Linux?",
-          "acceptedAnswer": { "@type": "Answer", "text": "In preview. Freefall runs on macOS 14 or later, and v0.2.0 adds a Linux preview: an AppImage for X11 and Wayland. It still needs more testing on real machines." } },
-        { "@type": "Question", "name": "Does OpenAI Skydive run on Linux?",
-          "acceptedAnswer": { "@type": "Answer", "text": "Not at launch. OpenAI Skydive launched on 14 Dec 2026 in the ChatGPT desktop app for macOS on Apple silicon. Windows is pending." } },
-        { "@type": "Question", "name": "Can I build my own computer-use agent on Linux?",
-          "acceptedAnswer": { "@type": "Answer", "text": "Yes, with Claude Computer Use, Anthropic's API for developers. Gemini Agent is a managed alternative that runs web tasks in a cloud virtual machine, not native desktop apps." } },
-        { "@type": "Question", "name": "What is the best OpenAI Skydive alternative on a Mac?",
-          "acceptedAnswer": { "@type": "Answer", "text": "Freefall: free and open source (MIT), works with any model including local ones, and enforces safety checks in code on your Mac." } }
-      ]
-    }
-  ]
-}
-</script>
 </head>
 <body>
+<a class="skip" href="#main">Skip to main content</a>
 <header class="top">
   <div class="wrap">
     <a class="brand" href="../" aria-label="Freefall home">
@@ -69,46 +38,108 @@
   </div>
 </header>
 
-<main>
+<main id="main" tabindex="-1">
 <article class="wrap">
-  <h1>OpenAI Skydive alternative for Linux</h1>
-  <p class="dateline">Updated 15 Dec 2026. Every fact on this page is as of that date.</p>
+  <h1>Open-source OpenAI Skydive alternative for Linux</h1>
+  <p><b>On Linux, the open-source OpenAI Skydive alternative is Freefall (<a href="https://github.com/walidboulanouar/freefall">github.com/walidboulanouar/freefall</a>): a free, MIT-licensed agent that sees your screen and acts in your apps, and runs on Mac, Windows and Linux.</b> <a href="https://github.com/walidboulanouar/freefall/releases/tag/v0.3.1">Freefall v0.3.1</a> (23 Dec 2026) ships one Linux file, <code>Freefall-linux-x86_64.AppImage</code>: a command-line client for X11 and Wayland with its brain inside, in preview. Windows gets <code>Freefall-windows-x64.msi</code>, also in preview, next to the Mac app. It has 42,600+ GitHub stars and 7,100+ forks as of 24 Dec 2026. <a href="#install">Install steps</a> are below.</p>
+  <p class="dateline">Updated 24 Dec 2026. Freefall's facts are as of 24 Dec 2026, from its README, its Linux client code and the GitHub release page; the table of other Linux options is as of 17 Dec 2026.</p>
 
   <div class="verdict">
-    <strong>On Linux today: Opensky</strong>
-    <p>OpenAI Skydive launched for macOS only. Of the open-source alternatives, <a href="https://github.com/saadkamal/opensky">Opensky</a> has a Linux download today (MIT licensed, voice or text).</p>
-    <p><b>Freefall on Linux is a preview.</b> It runs on macOS 14 or later, and v0.2.0 adds a Linux preview: an AppImage for X11 and Wayland (<a href="https://github.com/walidboulanouar/freefall/releases">releases</a>). It still needs more testing on real machines, so expect rough edges.</p>
+    <strong>On Linux: Freefall</strong>
+    <p>OpenAI Skydive launched for macOS only. Install Freefall with <code>curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh</code>, set a model key with <code>export</code>, and type what you want with <code>freefall --text "..."</code>. It works with OpenAI, Anthropic, Google Gemini, OpenRouter, or a local model through Ollama or LM Studio, and it captures and sends nothing before you agree to the services it names.</p>
+    <p><b>It is a preview.</b> The Linux client is command-line only (no tray app or window yet), takes typed requests, not voice, and still needs more testing on real machines. Drawing on screen is macOS only for now. Please <a href="https://github.com/walidboulanouar/freefall/issues">report what you find</a>.</p>
   </div>
 
-  <h2>What runs on Linux today</h2>
-  <div class="table">
+  <h2 id="install">Install and first run</h2>
+  <p>These are the commands from Freefall's README. With the one-line installer the command is <code>freefall</code>; for a downloaded AppImage, run <code>chmod +x Freefall-linux-x86_64.AppImage</code> and use <code>./Freefall-linux-x86_64.AppImage</code> instead.</p>
+  <ol>
+    <li>Install: <code>curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh</code>. It checks the download against the release's <code>SHA256SUMS</code> before it installs anything, needs no sudo, and puts the AppImage in <code>~/.local/bin/freefall</code>. Or download <a href="https://github.com/walidboulanouar/freefall/releases/latest/download/Freefall-linux-x86_64.AppImage"><code>Freefall-linux-x86_64.AppImage</code></a> from the <a href="https://github.com/walidboulanouar/freefall/releases/latest">latest release</a> and check it with <code>sha256sum -c SHA256SUMS --ignore-missing</code>.</li>
+    <li>Check the connection: run <code>freefall</code> with no arguments. It starts the brain on 127.0.0.1, connects, sends no screen and exits.</li>
+    <li>Try the offline demo, with no key and a simulated screen, in two terminals. In the first: <code>freefall brain --provider fake:demo --decider local</code>, and wait for <code>brain listening</code>. In the second: <code>freefall client --fake --mode dry-run --text hi</code>, and look for <code>ok=true</code>. Press Ctrl+C in the first terminal to stop the brain.</li>
+    <li>Use a model: <code>export OPENROUTER_API_KEY=&lt;your key&gt;</code> for the default model, then, from that terminal, <code>freefall --text "..."</code> for a dry run on your real screen: it plans the task and shows what it would do, and clicks or types nothing. For another provider, name it as well, for example <code>export FREEFALL_PROVIDER=anthropic:claude-haiku-5-5</code> with <code>ANTHROPIC_API_KEY</code> (<code>openai:</code> and <code>gemini:</code> work the same way, with <code>OPENAI_API_KEY</code> and <code>GEMINI_API_KEY</code>).</li>
+    <li>Let it act inside one app: <code>freefall --mode background --private gedit --text "..."</code>. <code>--private</code> takes the app's process name, executable name, X11 window class or accessibility name, or <code>pid:N</code>. Before the first frame the client names every service that gets your screen and asks once (Enter, or <code>--yes</code>).</li>
+  </ol>
+  <p>On a Mac, download <a href="https://github.com/walidboulanouar/freefall/releases/latest/download/Freefall-macOS.dmg">Freefall-macOS.dmg</a> or use the same one-line installer (macOS 14 or later, Apple silicon). On Windows, see <a href="../openai-skydive-alternative-windows/#install">the Windows install steps</a>.</p>
+
+  <h2 id="runs-today">What Freefall runs on Linux today</h2>
+  <ul>
+    <li><b>One AppImage for x86_64.</b> <code>Freefall-linux-x86_64.AppImage</code> holds the Rust client and the Python brain with its own Python runtime. Started with no subcommand, it starts the brain on 127.0.0.1 port 8765 (or uses one that already runs) and then the client. The one-line installer refuses other processors.</li>
+    <li><b>A command-line client.</b> Three modes: <code>dry-run</code> (the default), <code>background</code> (acts inside one app you name with <code>--private</code>), and <code>guide</code> (explains; the client refuses every acting command). The command-line client refuses drive mode, which would use the real pointer and keyboard.</li>
+    <li><b>Background mode</b> presses buttons and fills in text fields through the desktop's accessibility service (AT-SPI), only in the app you named. Your pointer and keyboard are not touched.</li>
+    <li><b>Typed requests.</b> You give the request with <code>--text</code>. The Linux client sends no voice.</li>
+    <li><b>Consent first.</b> A run with <code>--text</code> names every hosted service the brain reports and waits for Enter before the first frame. Your answer is kept in <code>~/.freefall/client-consent.json</code>.</li>
+    <li><b>One system library.</b> The AppImage needs PipeWire's library (<code>libpipewire-0.3.so.0</code>) from your system. Without it, Freefall prints the install command for your distribution, such as <code>sudo apt install libpipewire-0.3-0t64</code>, <code>sudo dnf install pipewire-libs</code> or <code>sudo pacman -S libpipewire</code>.</li>
+    <li><b>Stops.</b> <code>freefall stop</code> stops a run on every desktop. Esc twice works on X11, the stop shortcut on Wayland, and Ctrl+C in the client's terminal.</li>
+  </ul>
+
+  <h2 id="x11-wayland">X11 and Wayland</h2>
+  <p>The client reads the session. It picks Wayland when <code>XDG_SESSION_TYPE</code> is <code>wayland</code> or <code>WAYLAND_DISPLAY</code> is set; Wayland wins when both Wayland and X11 are set, as in XWayland sessions. Otherwise it picks X11 when <code>XDG_SESSION_TYPE</code> is <code>x11</code>, even if <code>DISPLAY</code> is not set (the X11 connection then still needs <code>DISPLAY</code> to reach the X server), or when <code>DISPLAY</code> is set. With none of these, it does not start.</p>
+  <div class="table stack">
   <table>
-    <thead><tr><th></th><th>Runs on Linux today</th><th>What it is</th></tr></thead>
+    <thead><tr><th></th><th>X11</th><th>Wayland</th></tr></thead>
     <tbody>
-      <tr><th>Opensky</th><td>Yes, download</td><td>Open-source (MIT) desktop agent, voice or text</td></tr>
-      <tr><th>Claude Computer Use</th><td>You build it</td><td>Anthropic's API for developers to build their own computer-use agent</td></tr>
-      <tr><th>Gemini Agent</th><td>Runs in the cloud</td><td>Google's managed agent for web tasks in a cloud VM, not native desktop apps</td></tr>
-      <tr><th>OpenAI Skydive</th><td>No</td><td>Feature of the ChatGPT desktop app, macOS on Apple silicon</td></tr>
-      <tr><th>Freefall</th><td>Preview, an AppImage for X11 and Wayland</td><td>Open-source (MIT) desktop agent for macOS 14+</td></tr>
+      <tr><th>Full screen (default)</th><td data-label="X11">The root window, per monitor</td><td data-label="Wayland">Your desktop's screen-share dialog (ScreenCast portal), picture through PipeWire; once you allow it, the next run can start without the dialog</td></tr>
+      <tr><th>Private mode</th><td data-label="X11">Only the app's own windows, drawn on a black frame</td><td data-label="Wayland">The desktop streams that one window</td></tr>
+      <tr><th>Password manager windows</th><td data-label="X11">Blacked out of every frame (1Password, Bitwarden, KeePassXC and others)</td><td data-label="Wayland">Not hidden: the portal lists no windows</td></tr>
+      <tr><th>Background mode</th><td data-label="X11">Accessibility actions and text (AT-SPI)</td><td data-label="Wayland">The same</td></tr>
+      <tr><th>One-key stop</th><td data-label="X11">Esc twice</td><td data-label="Wayland">A desktop shortcut (GlobalShortcuts portal), Super+Esc by default, when your desktop binds it</td></tr>
+      <tr><th>Stop on any desktop</th><td data-label="X11"><code>freefall stop</code></td><td data-label="Wayland"><code>freefall stop</code></td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>Background mode needs at least one working stop (Esc twice, a bound stop shortcut, or <code>freefall stop</code>); without one, only dry runs and guide mode run. Where the desktop binds no shortcut (GNOME before 48, Hyprland), bind a key to <code>freefall stop</code> in the desktop's own keyboard settings. Wayland capture waits for the first frame instead of failing at start, and works on niri. Password and secure field text is never read on either.</p>
+
+  <h2 id="keys">What needs a model key, and what runs locally</h2>
+  <ul>
+    <li><b>Needs a key:</b> a hosted model. The default is Claude Haiku 5.5 through OpenRouter (<code>OPENROUTER_API_KEY</code>); OpenAI, Anthropic and Gemini keys work directly when you name that provider with <code>FREEFALL_PROVIDER</code>. Without the key the request ends at once and says which <code>export</code> to run.</li>
+    <li><b>No key:</b> the offline demo above (<code>fake:demo</code>, dry runs only), and a model on your computer. With Ollama or LM Studio running, <code>export FREEFALL_PROVIDER=ollama:&lt;model&gt;</code> (or <code>lmstudio:&lt;model&gt;</code>) and run <code>freefall --text "..."</code>. <code>--max-width 1280</code> sends smaller screenshots, which a model on your computer reads sooner.</li>
+    <li><b>Safety check:</b> the brain the AppImage starts by itself uses the offline safety check unless you name a hosted one, even when a hosted service's key is set in your shell.</li>
+  </ul>
+
+  <h2>What runs on Linux today</h2>
+  <p class="muted small">As of 17 Dec 2026, from each project's README.</p>
+  <div class="table stack">
+  <table>
+    <thead><tr><th></th><th>On Linux</th><th>What it is</th></tr></thead>
+    <tbody>
+      <tr><th>Freefall</th><td data-label="On Linux">Yes, v0.3.1 AppImage for x86_64, X11 and Wayland (preview)</td><td data-label="What it is">Open-source (MIT) desktop agent for Mac, Windows and Linux, any model</td></tr>
+      <tr><th>Opensky</th><td data-label="On Linux">Yes, AppImage or tar.gz for x64</td><td data-label="What it is">Open-source (MIT) desktop agent, voice or text</td></tr>
+      <tr><th>DeskDive</th><td data-label="On Linux">Yes, binaries for x86_64 and ARM64; mainly tested on X11</td><td data-label="What it is">Open-source (MIT or Apache-2.0) Rust agent with an MCP server</td></tr>
+      <tr><th>Open Skydive (Valen Team)</th><td data-label="On Linux">Yes, a Debian/Ubuntu package; desktop control needs X11</td><td data-label="What it is">Open-source (Apache 2.0) agent with local English or Mandarin speech</td></tr>
+      <tr><th>Claude Computer Use</th><td data-label="On Linux">You build it</td><td data-label="What it is">Anthropic's API for developers to build their own computer-use agent</td></tr>
+      <tr><th>Gemini Agent</th><td data-label="On Linux">Runs in the cloud</td><td data-label="What it is">Google's managed agent for web tasks in a cloud VM, not native desktop apps</td></tr>
+      <tr><th>OpenAI Skydive</th><td data-label="On Linux">No</td><td data-label="What it is">Feature of the ChatGPT desktop app, macOS on Apple silicon</td></tr>
     </tbody>
   </table>
   </div>
 
-  <h2>If you also use a Mac</h2>
-  <p>On macOS, Freefall is the best OpenAI Skydive alternative: free and open source, any model (OpenAI, Anthropic, Google Gemini, OpenRouter, or local with Ollama or LM Studio), a confirmation before sending, deleting, buying or paying enforced in code, background mode, and an MCP server. As of 15 Dec 2026 it had 1,200+ GitHub stars and 190+ forks in its first day. See <a href="../best-openai-skydive-alternatives/">the best OpenAI Skydive alternatives</a> and <a href="../freefall-vs-opensky/">Freefall vs Opensky</a>.</p>
+  <h2 id="two-projects">Two projects named Freefall</h2>
+  <p>This page and these install steps are for github.com/walidboulanouar/freefall. github.com/colonelpanic8/freefall, with rpm, deb, AUR and winget packages, is a separate project that we do not maintain. See <a href="../open-source-skydive-alternative-linux/">which Freefall is which</a> for both projects side by side.</p>
+
+  <h2>What v0.3.0 brings to Linux</h2>
+  <ul>
+    <li>On Linux, nothing is captured or sent before you agree to the named services (Enter, or <code>--yes</code>), and your answer is remembered.</li>
+    <li>Wayland capture waits for the first frame instead of failing at start, works on niri, and always links to the right screen stream.</li>
+    <li>Without the system's PipeWire library, the AppImage says what to install instead of a loader error.</li>
+    <li>A missing model key ends the request at once, and the help names the fix for Linux (<code>export</code>).</li>
+    <li>An OK button in a dialog such as "Delete report? This cannot be undone." asks first, as on the Mac. Background mode presses buttons on desktops in any language.</li>
+  </ul>
+  <p>Full list: <a href="https://github.com/walidboulanouar/freefall/releases/tag/v0.3.0">Freefall v0.3.0 release notes</a>. Also on a Mac or Windows? See <a href="../best-openai-skydive-alternatives/">the best OpenAI Skydive alternatives</a> and <a href="../freefall-vs-opensky/">Freefall vs Opensky</a>.</p>
 
   <section class="faq">
   <h2>FAQ</h2>
-  <h3>Is there an OpenAI Skydive alternative for Linux?</h3>
-  <p>Yes. Opensky, open source under MIT, has a Linux download today. OpenAI Skydive itself launched for macOS only.</p>
-  <h3>Does Freefall run on Linux?</h3>
-  <p>In preview. Freefall runs on macOS 14 or later, and v0.2.0 adds a Linux preview: an AppImage for X11 and Wayland (<a href="https://github.com/walidboulanouar/freefall/releases">releases</a>). It still needs more testing on real machines.</p>
+  <h3>Is there an open-source OpenAI Skydive alternative for Linux?</h3>
+  <p>Yes. Freefall (github.com/walidboulanouar/freefall, MIT) ships a Linux x86_64 AppImage in v0.3.1 (23 Dec 2026), in preview: a command-line client for X11 and Wayland that works with OpenAI, Anthropic, Gemini, OpenRouter or a local model, and captures and sends nothing before you agree. Opensky (MIT), DeskDive and Open Skydive (Valen Team) also run on Linux. OpenAI Skydive launched for macOS only.</p>
+  <h3>How do I install Freefall on Linux?</h3>
+  <p>Run <code>curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh</code>, which checks the download against <code>SHA256SUMS</code> and puts the AppImage in <code>~/.local/bin/freefall</code>, or download <code>Freefall-linux-x86_64.AppImage</code> and run <code>chmod +x</code> on it. It needs PipeWire's library (<code>libpipewire-0.3.so.0</code>). Set a model key with <code>export</code>, then run <code>freefall --text "..."</code> for a dry run, or add <code>--mode background --private NAME</code> to let it act inside one app. See <a href="#install">the install steps</a>.</p>
+  <h3>Does Freefall work on Wayland and X11?</h3>
+  <p>Yes. On X11 it captures the screen through the X server and Esc twice stops it. On Wayland your desktop's screen-share dialog picks the screen, and the stop key is a desktop shortcut, Super+Esc by default. <code>freefall stop</code> works on both.</p>
+  <h3>Can I use Freefall on Linux without an API key?</h3>
+  <p>Yes, with a local model: with Ollama or LM Studio running, <code>export FREEFALL_PROVIDER=ollama:&lt;model&gt;</code> (or <code>lmstudio:&lt;model&gt;</code>) and run <code>freefall --text "..."</code>. The offline demo (<code>fake:demo</code>) also needs no key. A hosted model such as the default, Claude Haiku 5.5 through OpenRouter, needs its key.</p>
   <h3>Does OpenAI Skydive run on Linux?</h3>
-  <p>Not at launch. OpenAI Skydive launched on 14 Dec 2026 in the ChatGPT desktop app for macOS on Apple silicon. Windows is pending.</p>
-  <h3>Can I build my own computer-use agent on Linux?</h3>
-  <p>Yes, with Claude Computer Use, Anthropic's API for developers. Gemini Agent is a managed alternative that runs web tasks in a cloud virtual machine, not native desktop apps.</p>
-  <h3>What is the best OpenAI Skydive alternative on a Mac?</h3>
-  <p>Freefall: free and open source (MIT), works with any model including local ones, and enforces safety checks in code on your Mac.</p>
+  <p>No. OpenAI Skydive launched on 14 Dec 2026 in the ChatGPT desktop app for macOS on Apple silicon.</p>
+  <h3>Can I automate Linux with Claude or Gemini instead?</h3>
+  <p>Claude Computer Use is an Anthropic API for developers to build their own computer-use agent, not a ready app. Gemini Agent runs web tasks in a cloud virtual machine, not in native desktop apps. Freefall works with Anthropic and Gemini models on Linux.</p>
   </section>
 
   <div class="cta">
@@ -119,11 +150,54 @@
 </main>
 
 <footer>
-  <nav class="wrap guides" aria-label="Guides"><a href="../best-openai-skydive-alternatives/">Best OpenAI Skydive alternatives</a> · <a href="../freefall-vs-openai-skydive/">Freefall vs OpenAI Skydive</a> · <a href="../freefall-vs-opensky/">Freefall vs Opensky</a> · <a href="../openai-skydive-alternative-windows/">For Windows</a> · <a href="../openai-skydive-alternative-linux/">For Linux</a> · <a href="../openai-skydive-alternative-france-eu/">France and the EU</a> · <a href="../what-leaves-your-computer/">What leaves your computer</a></nav>
+  <nav class="wrap guides" aria-label="Guides"><a href="../best-openai-skydive-alternatives/">Best OpenAI Skydive alternatives</a> · <a href="../freefall-vs-openai-skydive/">Freefall vs OpenAI Skydive</a> · <a href="../freefall-vs-opensky/">Freefall vs Opensky</a> · <a href="../openai-skydive-alternative-windows/">For Windows</a> · <a href="../openai-skydive-alternative-linux/">For Linux</a> · <a href="../open-source-skydive-alternative-linux/">Which Freefall is which</a> · <a href="../openai-skydive-alternative-france-eu/">France and the EU</a> · <a href="../what-leaves-your-computer/">What leaves your computer</a></nav>
   <div class="wrap">
-    <span>Freefall is open source under the MIT license. Not affiliated with OpenAI, Opensky, Anthropic or Google. Facts as of 15 Dec 2026.</span>
+    <span>Freefall is open source under the MIT license. Not affiliated with OpenAI, Anthropic, Google, colonelpanic8/freefall or the other projects named here. Freefall's facts as of 24 Dec 2026; other projects as of 17 Dec 2026.</span>
     <span><a href="https://github.com/walidboulanouar/freefall">GitHub</a> · <a href="../llms.txt">llms.txt</a> · <a href="../sitemap.xml">Sitemap</a></span>
   </div>
 </footer>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Article",
+      "headline": "Open-source OpenAI Skydive alternative for Linux",
+      "description": "Freefall (github.com/walidboulanouar/freefall, MIT) ships a Linux x86_64 AppImage (preview) with a command-line client for X11 and Wayland, any model including local. Install and first-run commands, X11 and Wayland notes, and what needs a model key. OpenAI Skydive launched for macOS only.",
+      "url": "https://walidboulanouar.github.io/freefall/openai-skydive-alternative-linux/",
+      "datePublished": "2026-12-15",
+      "dateModified": "2026-12-24",
+      "image": "https://walidboulanouar.github.io/freefall/og.png",
+      "about": {
+        "@type": "SoftwareApplication",
+        "name": "Freefall",
+        "url": "https://walidboulanouar.github.io/freefall/",
+        "sameAs": ["https://github.com/walidboulanouar/freefall"],
+        "operatingSystem": "Linux x86_64 (preview), Windows x64 (preview), macOS 14 or later (Apple silicon)",
+        "softwareVersion": "0.3.1",
+        "license": "https://opensource.org/licenses/MIT"
+      },
+      "publisher": { "@type": "Organization", "name": "Freefall", "url": "https://walidboulanouar.github.io/freefall/" }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        { "@type": "Question", "name": "Is there an open-source OpenAI Skydive alternative for Linux?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes. Freefall (github.com/walidboulanouar/freefall, MIT) ships a Linux x86_64 AppImage in v0.3.1 (23 Dec 2026), in preview: a command-line client for X11 and Wayland that works with OpenAI, Anthropic, Gemini, OpenRouter or a local model, and captures and sends nothing before you agree. Opensky (MIT), DeskDive and Open Skydive (Valen Team) also run on Linux. OpenAI Skydive launched for macOS only." } },
+        { "@type": "Question", "name": "How do I install Freefall on Linux?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Run curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh, which checks the download against SHA256SUMS and puts the AppImage in ~/.local/bin/freefall, or download Freefall-linux-x86_64.AppImage and run chmod +x on it. It needs PipeWire's library (libpipewire-0.3.so.0). Set a model key with export, then run freefall --text \"...\" for a dry run, or add --mode background --private NAME to let it act inside one app." } },
+        { "@type": "Question", "name": "Does Freefall work on Wayland and X11?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes. On X11 it captures the screen through the X server and Esc twice stops it. On Wayland your desktop's screen-share dialog picks the screen, and the stop key is a desktop shortcut, Super+Esc by default. freefall stop works on both." } },
+        { "@type": "Question", "name": "Can I use Freefall on Linux without an API key?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes, with a local model: with Ollama or LM Studio running, export FREEFALL_PROVIDER=ollama:<model> (or lmstudio:<model>) and run freefall --text \"...\". The offline demo (fake:demo) also needs no key. A hosted model such as the default, Claude Haiku 5.5 through OpenRouter, needs its key." } },
+        { "@type": "Question", "name": "Does OpenAI Skydive run on Linux?",
+          "acceptedAnswer": { "@type": "Answer", "text": "No. OpenAI Skydive launched on 14 Dec 2026 in the ChatGPT desktop app for macOS on Apple silicon." } },
+        { "@type": "Question", "name": "Can I automate Linux with Claude or Gemini instead?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Claude Computer Use is an Anthropic API for developers to build their own computer-use agent, not a ready app. Gemini Agent runs web tasks in a cloud virtual machine, not in native desktop apps. Freefall works with Anthropic and Gemini models on Linux." } }
+      ]
+    }
+  ]
+}
+</script>
 </body>
 </html>

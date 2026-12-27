@@ -4,13 +4,14 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 from io import BytesIO
+from unittest.mock import AsyncMock
 
 import pytest
 from PIL import Image
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from brain_host import as_brain_host
-from ws_test_server import socket_dir, ws_connection
+from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connection
 
 from freefall.config import Config
 from freefall.mcp import build
@@ -18,7 +19,7 @@ from freefall.decide.fake import FakeDecider
 from freefall.providers.fake import FakeProvider
 from freefall.server import Hub
 from freefall.server.session import HEADER, Session
-from freefall.server.dispatch import WireGate, stale
+from freefall.server.dispatch import WireGate, WireSink, stale
 from freefall.commands import parse_line
 
 # Use a shortcut that triggers the real platform's confirmation rule.
@@ -27,9 +28,9 @@ from freefall.commands import parse_line
 DELETE = "press cmd+delete"
 
 
-def frame(seq=17, color="white"):
+def frame(seq=17, color="white", size=(128, 96)):
     buf = BytesIO()
-    Image.new("RGB", (128, 96), color).save(buf, "JPEG")
+    Image.new("RGB", size, color).save(buf, "JPEG")
     return HEADER.pack(1, 0.5, seq) + buf.getvalue()
 
 
@@ -50,7 +51,16 @@ async def until(ws, kind, **fields):
 
 @asynccontextmanager
 async def client(mode="dry-run", **create):
-    hub = Hub(Config(provider="fake", decider="fake", stt="fake:search"))
+    """A session from the app that started the brain (it proves the owner
+    token); owner_token=None: any client of a brain started by hand (no
+    owner token), which serves every local client."""
+    token = create.pop("owner_token", APP_OWNER_TOKEN)
+    hub = Hub(
+        Config(provider="fake", decider="fake", stt="fake:search"),
+        owner_token=None if token is None else APP_OWNER_TOKEN,
+    )
+    if token is not None:
+        create.update(owner_fields(token))
     with socket_dir() as tmp:
         async with ws_connection(hub.websocket, tmp + "/ws") as ws:
             await send(
@@ -135,7 +145,7 @@ def test_held_modifier_runs_without_confirmation_but_delete_asks(monkeypatch):
         async with client("background") as (ws, s):
             # Holding keys is not irreversible: no prompt (a prompt would
             # stall here until the 3 s timeout).
-            lines = ["hold cmd", "press q", "release cmd"]
+            lines = ["hold cmd", "press t", "release cmd"]  # cmd+t: cmd+q would ask (it quits)
             work = asyncio.create_task(s.call("act", lines=lines))
             for line in lines:
                 command = (await until(ws, "computer.commands"))["cmds"][0]
@@ -257,6 +267,172 @@ def test_wire_gate_still_asks_in_live_modes_with_risk_check_off(mode):
         assert verdict.action == "deny" and "not confirmed" in verdict.reason
     finally:
         s.tasks.close()
+
+
+@pytest.mark.parametrize(
+    "size, meta",
+    [
+        ((160, 96), {}),
+        ((128, 80), {}),
+        ((128, 96), {"display": 2}),
+        ((128, 96), {"scale": 2}),
+        ((128, 96), {"region": [300, 40, 128, 96]}),
+        ((128, 96), {"region": [0, 0, 256, 192]}),
+        ((128, 96), {"region": None}),
+    ],
+)
+def test_pointer_geometry_has_no_grace_period(size, meta):
+    s = Session(Config())
+    try:
+        s.media(frame())
+        old = s.ring.newest()
+        old.meta.update(scale=1, region=[0, 0, 128, 96])
+        s.media(frame(18, size=size))
+        latest = s.ring.newest()
+        latest.meta.update({**old.meta, **meta})
+        for age in (0.1, 2):
+            assert stale(parse_line("drag 5 5 10 10"), old, latest, old.t + age)
+            assert not stale(parse_line("press enter"), old, latest, old.t + age)
+    finally:
+        s.tasks.close()
+
+
+@pytest.mark.parametrize("pending", [17, 18])
+@pytest.mark.parametrize("outcome", ["same", "moved", "missing", "superseded"])
+def test_pointer_waits_for_matching_frame_metadata(pending, outcome):
+    async def run():
+        s = Session(Config(decider="fake"), ws=AsyncMock())
+        s.cmd_id = "test"
+        s.request = AsyncMock(return_value={"ok": True})
+
+        async def meta(seq, left=20):
+            data = dict(seq=seq, display=7, scale=1, region=[left, 0, 128, 96])
+            await s.receive(json.dumps(dict(type="media.frame.meta", data=data)))
+
+        try:
+            s.media(frame(17))
+            old = s.ring.newest()
+            s.media(frame(18))
+            await meta(18 if pending == 17 else 17)
+            job = asyncio.create_task(WireSink(s).execute(parse_line("click 5 5"), old))
+            await asyncio.sleep(0)  # dispatch between the JPEG and its metadata
+            s.request.assert_not_awaited()
+            if outcome == "superseded":
+                s.media(frame(19))
+                await meta(19, 400)
+            if outcome != "missing":
+                await meta(pending, 400 if outcome == "moved" else 20)
+            result = await job
+            if outcome == "same":
+                assert result.error is None
+                s.request.assert_awaited_once()
+                cmd = s.request.await_args.kwargs["cmds"][0]
+                assert cmd["frame_seq"] == 17 and cmd["target"]["display"] == 7
+            else:
+                assert result.error == "stale_target"
+                s.request.assert_not_awaited()
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+def test_pointer_from_a_client_without_frame_metadata_does_not_wait():
+    """Older clients send only JPEGs: nothing to wait for, the pixel check stands."""
+
+    async def run():
+        s = Session(Config(decider="fake"), ws=AsyncMock())
+        s.cmd_id = "test"
+        s.request = AsyncMock(return_value={"ok": True})
+        s.wait_for_frame_meta = AsyncMock(return_value=False)
+        try:
+            s.media(frame(17))
+            old = s.ring.newest()
+            s.media(frame(18))
+            result = await WireSink(s).execute(parse_line("click 5 5"), old)
+            assert result.error is None
+            s.wait_for_frame_meta.assert_not_awaited()
+            assert s.request.await_args.kwargs["cmds"][0]["frame_seq"] == 17
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("outcome", ["match", "stop", "missing"])
+def test_instant_click_waits_for_the_crop_before_mapping_the_pointer(outcome):
+    async def run():
+        s = Session(Config(decider="fake"), ws=AsyncMock())
+        s.request = AsyncMock(return_value={"ok": True})
+        try:
+            display = dict(id=7, origin=[0, 0], width_pt=1280, height_pt=960)
+            await s.create(dict(mode="dry-run", modes=["dry-run"], target_app="Fixture", displays=[display]))
+            s.media(frame(17))
+            click = dict(text="click", pointer=dict(x=405, y=5))
+            await s.receive(json.dumps(dict(type="input.text.append", data=click)))
+            await asyncio.sleep(0)
+            s.request.assert_not_awaited()
+            if outcome == "stop":
+                await s.stop()
+                assert s.job.cancelled()
+            elif outcome == "missing":
+                await asyncio.wait_for(s.job, 1)
+            else:
+                # A rejected follow-up must not change which point is mapped.
+                other = dict(text="click", pointer=dict(x=415, y=8))
+                with pytest.raises(ValueError, match="busy"):
+                    await s.receive(json.dumps(dict(type="input.text.append", data=other)))
+            data = dict(seq=17, display=7, scale=1, region=[400, 0, 128, 96])
+            await s.receive(json.dumps(dict(type="media.frame.meta", data=data)))
+            if outcome != "match":
+                s.request.assert_not_awaited()
+                return
+            await s.job
+            s.request.assert_awaited_once()
+            assert s.request.await_args.kwargs["cmds"][0]["line"] == "click 5 5"
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+def test_instant_click_rejects_a_crop_that_moves_during_task_update():
+    async def run():
+        s = Session(Config(decider="fake"), ws=AsyncMock())
+        s.request = AsyncMock(return_value={"ok": True})
+
+        async def capture(seq, x):
+            s.media(frame(seq))
+            data = dict(seq=seq, display=7, scale=1, region=[x, 0, 128, 96])
+            await s.receive(json.dumps(dict(type="media.frame.meta", data=data)))
+
+        async def click(x):
+            data = dict(text="click", pointer=dict(x=x, y=5))
+            await s.receive(json.dumps(dict(type="input.text.append", data=data)))
+            await s.job
+
+        async def publish():
+            if s.current:
+                # Same JPEG, first after moving, then at the same position.
+                await capture(s.ring.seq + 1, 400)
+
+        s.publish_tasks = publish
+        try:
+            await capture(17, 20)
+            await click(25)
+            s.request.assert_not_awaited()
+            assert (await s.call("tasks"))[0]["state"] == "stopped"
+            events = [json.loads(call.args[0]) for call in s.ws.send.await_args_list]
+            error = next(e["data"] for e in events if e["type"] == "error")
+            assert error["code"] == "instant" and "screen changed" in error["message"]
+            await click(405)
+            s.request.assert_awaited_once()
+            cmd = s.request.await_args.kwargs["cmds"][0]
+            assert cmd["frame_seq"] == 18 and cmd["line"] == "click 5 5"
+        finally:
+            s.tasks.close()
+
+    asyncio.run(run())
 
 
 def test_region_freshness():
@@ -591,9 +767,39 @@ def test_missing_speech_key_names_the_configured_vendor(monkeypatch, stt, label)
             await ws.send(HEADER.pack(2, 0, 1) + b"\x00\x10\x00\xf0" * 40)
             await send(ws, "input.audio.end")
             message = (await until(ws, "error", code="audio"))["message"]
-            assert message.startswith(f"No key for {label} speech to text.") and message.endswith("You can still type.")
+            assert label in message and message.endswith("See Settings.") and len(message) <= 40
 
     asyncio.run(run())
+
+
+def test_failed_transcription_is_logged_with_keys_scrubbed(monkeypatch, capsys):
+    """The app shows a short line (it fits the overlay); the full reason must
+    reach brain.log (the brain's stderr), without the key."""
+    from freefall.audio import stt as stt_mod
+
+    secret = "sk-test-" + "9" * 24
+
+    class Failing:
+        name = "openai:gpt-4o-mini-transcribe"
+
+        async def transcribe(self, pcm, rate):
+            raise RuntimeError(f"STT HTTP 500: upstream echoed {secret}")
+
+    monkeypatch.setattr(stt_mod, "make_stt", lambda *_a, **_k: Failing())
+    monkeypatch.setattr("freefall.server.session.make_stt", lambda *_a, **_k: Failing())
+    monkeypatch.setenv("OPENAI_API_KEY", secret)
+
+    async def run():
+        async with client() as (ws, s):
+            await ws.send(HEADER.pack(2, 0, 1) + b"\x00\x10\x00\xf0" * 40)
+            await send(ws, "input.audio.end")
+            message = (await until(ws, "error", code="audio"))["message"]
+            assert message == "Transcription failed (HTTP 500)." and secret not in message
+
+    asyncio.run(run())
+    err = capsys.readouterr().err
+    assert "push to talk: Transcription failed (HTTP 500). RuntimeError: STT HTTP 500" in err
+    assert secret not in err
 
 
 def test_push_to_talk_over_the_cap_says_so_and_sends_nothing(monkeypatch):
@@ -616,10 +822,7 @@ def test_push_to_talk_over_the_cap_says_so_and_sends_nothing(monkeypatch):
                 await ws.send(HEADER.pack(2, i * 1000, i + 1) + chunk)
             await send(ws, "input.audio.end")
             message = (await until(ws, "error", code="audio"))["message"]
-            assert message == (
-                "That push to talk ran past 120 s, the most Freefall transcribes at a time. "
-                "Nothing was sent. Say it in shorter parts, or type it."
-            )
+            assert message == "Over 120 s. Say it in parts."  # the detail is in brain.log
             # The next push to talk works again.
             assert not s.audio_overflow and not s.audio
 
@@ -636,5 +839,272 @@ def test_session_create_rejects_malformed_displays(display):
                 await session.create({"modes": ["dry-run"], "displays": [display]})
         finally:
             await session.close()
+
+    asyncio.run(run())
+
+
+def test_serve_says_listening_only_after_the_bind(monkeypatch):
+    """#1048: the listening word comes after the port and the control channel are up."""
+    from pathlib import Path
+
+    from freefall import server
+
+    async def run(directory):
+        monkeypatch.setattr(server, "socket_path", lambda port: Path(directory) / "t.sock")
+        said = []
+        task = asyncio.create_task(server.serve("127.0.0.1", 0, Config(), on_listening=lambda: said.append(True)))
+        try:
+            for _ in range(100):
+                if said:
+                    break
+                await asyncio.sleep(0.05)
+            assert said == [True]
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    with socket_dir() as directory:
+        asyncio.run(run(directory))
+
+
+def test_live_without_a_key_keeps_the_socket_and_says_which_key(monkeypatch):
+    # Public #119: live.start without a Gemini key closed the WebSocket and
+    # the app saw only a disconnect. The app now gets live.state with a reason
+    # it can show, no error event, and the same socket starts Live on retry.
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+
+    async def run():
+        async with client() as (ws, s):
+            await send(ws, "live.start", provider="gemini-live:gemini-4-live")
+            async with asyncio.timeout(3):
+                while True:
+                    event = json.loads(await ws.recv())
+                    assert event["type"] != "error", event
+                    if event["type"] == "live.state":
+                        off = event["data"]
+                        break
+            await send(ws, "live.start", provider="fake:demo")
+            on = await until(ws, "live.state")
+            await send(ws, "live.stop")
+            return off, on
+
+    off, on = asyncio.run(run())
+    assert off["on"] is False
+    assert off["error"] == (
+        "Live needs a Gemini API key: add one in Settings > Models (GEMINI_API_KEY), then turn Live on again"
+    )
+    assert on["on"] is True
+
+
+def test_serve_disables_keepalive_pings_on_loopback(monkeypatch):
+    """Loopback sessions must survive a paused client (e.g. macOS App Nap) without ping timeouts (public #3291)."""
+    from pathlib import Path
+
+    from websockets.asyncio.client import connect
+
+    from freefall import server
+
+    monkeypatch.delenv("FREEFALL_OWNER_TOKEN", raising=False)
+    real_listen = server.listen
+    bound_port: list[int] = []
+    seen_kwargs: list[dict] = []
+
+    @asynccontextmanager
+    async def fast_ping_listen(*args, **kwargs):
+        seen_kwargs.append(dict(kwargs))
+        # websockets' default keepalive, with short timers so the test runs fast.
+        kwargs.setdefault("ping_interval", 0.05)
+        kwargs.setdefault("ping_timeout", 0.05)
+        async with real_listen(*args, **kwargs) as srv:
+            bound_port.append(srv.sockets[0].getsockname()[1])
+            yield srv
+
+    async def run(directory):
+        monkeypatch.setattr(server, "socket_path", lambda port: Path(directory) / "t.sock")
+        monkeypatch.setattr(server, "listen", fast_ping_listen)
+        ready = asyncio.Event()
+        task = asyncio.create_task(
+            server.serve(
+                "127.0.0.1",
+                0,
+                Config(provider="fake", decider="fake", stt="fake:search"),
+                on_listening=ready.set,
+            )
+        )
+        try:
+            await asyncio.wait_for(ready.wait(), timeout=5)
+            async with connect(
+                f"ws://127.0.0.1:{bound_port[0]}/v1/session",
+                ping_interval=None,
+                ping_timeout=None,
+                proxy=None,
+            ) as ws:
+                await send(ws, "session.create", mode="dry-run", modes=["dry-run"])
+                await until(ws, "session.created", brain="freefall/0.2")
+                await until(ws, "computer.label.updated", label="Listening")
+                await ws.send(frame())
+                await send(ws, "media.frame.meta", seq=17, display=7)
+                # The client stops reading, as App Nap stalls its pongs.
+                ws.transport.pause_reading()
+                try:
+                    await asyncio.sleep(0.25)
+                finally:
+                    ws.transport.resume_reading()
+                await ws.send(frame(18))
+                await send(ws, "media.frame.meta", seq=18, display=7)
+                await send(ws, "input.text.append", text="after pause")
+                cmds = await until(ws, "computer.commands")
+                assert ws.close_code is None
+                return cmds
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    with socket_dir() as directory:
+        cmds = asyncio.run(run(directory))
+    assert seen_kwargs[0]["ping_interval"] is None
+    assert seen_kwargs[0]["ping_timeout"] is None
+    assert len(cmds["cmds"]) >= 1
+
+
+@pytest.mark.parametrize(
+    "host,loopback",
+    [
+        ("127.0.0.1", True),
+        ("::1", True),
+        ("localhost", True),
+        ("0.0.0.0", False),
+        ("192.168.1.5", False),
+    ],
+)
+def test_serve_keeps_keepalive_pings_off_loopback(monkeypatch, host, loopback):
+    """Only loopback turns keepalive pings off; --allow-remote hosts keep websockets' default ones
+    to notice a dead network peer (public #3291)."""
+    from pathlib import Path
+
+    from freefall import server
+
+    monkeypatch.delenv("FREEFALL_OWNER_TOKEN", raising=False)
+    # Off loopback, serve may also require the MCP token; a valid one keeps this test about pings.
+    monkeypatch.setenv("FREEFALL_MCP_TOKEN", "k" * 40)
+    seen_kwargs: list[dict] = []
+
+    @asynccontextmanager
+    async def stub_listen(*args, **kwargs):
+        seen_kwargs.append(dict(kwargs))
+        yield object()
+
+    @asynccontextmanager
+    async def noop_control():
+        yield
+
+    async def noop_start(*args, **kwargs):
+        return noop_control()
+
+    async def run(directory):
+        monkeypatch.setattr(server, "socket_path", lambda port: Path(directory) / "t.sock")
+        monkeypatch.setattr(server, "listen", stub_listen)
+        monkeypatch.setattr(server.asyncio, "start_unix_server", noop_start, raising=False)
+        monkeypatch.setattr(server, "_start_windows_control", noop_start)
+        ready = asyncio.Event()
+        task = asyncio.create_task(server.serve(host, 0, Config(), on_listening=ready.set, allow_remote=True))
+        try:
+            await asyncio.wait_for(ready.wait(), timeout=5)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    with socket_dir() as directory:
+        asyncio.run(run(directory))
+    if loopback:
+        assert seen_kwargs[0]["ping_interval"] is None
+        assert seen_kwargs[0]["ping_timeout"] is None
+    else:
+        assert "ping_interval" not in seen_kwargs[0]
+        assert "ping_timeout" not in seen_kwargs[0]
+
+
+def test_in_session_timeout_emits_timeout_error_and_keeps_session_connected(monkeypatch):
+    """In-session TimeoutError emits code='timeout' (redacted), not bad_event, and keeps the socket open
+    (public #3292)."""
+    fake_secret = "sk-" + "ant-" + "A1b2C3d4" * 5
+
+    async def run():
+        async with client() as (ws, s):
+            real_receive = s.receive
+            raised = False
+
+            async def flaky_receive(msg):
+                nonlocal raised
+                if not raised:
+                    raised = True
+                    raise TimeoutError(f"backend timed out ({fake_secret})")
+                await real_receive(msg)
+
+            monkeypatch.setattr(s, "receive", flaky_receive)
+            await send(ws, "input.text.append", text="slow")
+            err = await until(ws, "error")
+            assert err["code"] == "timeout", err
+            assert ws.close_code is None
+            await send(ws, "input.text.append", text="after timeout")
+            cmds = await until(ws, "computer.commands")
+            return err, cmds
+
+    err, cmds = asyncio.run(run())
+    assert "timed out" in err["message"]
+    assert fake_secret not in err["message"]
+    assert "sk-ant-" not in err["message"]
+    assert len(cmds["cmds"]) >= 1
+
+
+def test_in_session_index_error_emits_bad_event_without_closing_session(monkeypatch):
+    """An IndexError after session.create is a bad event, not the handshake's 1008 close (public #3292)."""
+
+    async def run():
+        async with client() as (ws, s):
+            real_receive = s.receive
+            raised = False
+
+            async def flaky_receive(msg):
+                nonlocal raised
+                if not raised:
+                    raised = True
+                    raise IndexError("empty payload")
+                await real_receive(msg)
+
+            monkeypatch.setattr(s, "receive", flaky_receive)
+            await send(ws, "input.text.append", text="bad index")
+            err = await until(ws, "error", code="bad_event")
+            assert ws.close_code is None
+            await send(ws, "input.text.append", text="after index error")
+            cmds = await until(ws, "computer.commands")
+            return err, cmds
+
+    err, cmds = asyncio.run(run())
+    assert err["message"] == "Invalid event or busy session"
+    assert len(cmds["cmds"]) >= 1
+
+
+@pytest.mark.parametrize("error", [TimeoutError, IndexError])
+def test_handshake_timeout_and_index_error_still_close_1008(monkeypatch, error):
+    """Inside session.create the same errors still refuse the session with 1008 (public #3292)."""
+    from websockets.exceptions import ConnectionClosedError
+
+    async def failing_create(self, data):
+        raise error("during session.create")
+
+    monkeypatch.setattr(Session, "create", failing_create)
+
+    async def run():
+        hub = Hub(Config(provider="fake", decider="fake", stt="fake:search"))
+        with socket_dir() as tmp:
+            async with ws_connection(hub.websocket, tmp + "/ws") as ws:
+                await send(ws, "session.create", mode="dry-run", modes=["dry-run"])
+                with pytest.raises(ConnectionClosedError):
+                    await ws.recv()
+                assert ws.close_code == 1008
+                assert ws.close_reason == "invalid session.create or missing consent"
+        assert not hub.sessions
 
     asyncio.run(run())

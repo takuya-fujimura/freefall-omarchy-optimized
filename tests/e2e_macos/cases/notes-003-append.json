@@ -1,0 +1,35 @@
+{
+  "id": "notes-003-append",
+  "goal": "Add milk to my shopping list note",
+  "app": "Notes",
+  "tags": [
+    "notes",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Notes"
+        }
+      }
+    ]
+  },
+  "check": {
+    "note_exists": {
+      "title": "Shopping list",
+      "contains": "milk"
+    }
+  },
+  "oracle": [
+    {
+      "note_append": {
+        "title": "Shopping list",
+        "text": "milk"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

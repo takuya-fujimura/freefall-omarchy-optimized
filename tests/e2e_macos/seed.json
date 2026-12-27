@@ -1,0 +1,300 @@
+{
+  "user": "tester",
+  "note": "The base snapshot: these steps run once on a fresh test user (README, Building the base image).",
+  "steps": [
+    {
+      "write_file": {
+        "path": "~/Documents/Reports/q3-summary.txt",
+        "text": "Q3 summary\nRevenue grew 12 percent.\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "~/Documents/Reports/q4-draft.txt",
+        "text": "Q4 draft\nTBD\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "~/Documents/Invoices/invoice-2041.txt",
+        "text": "Invoice INV-2041\nAmount due: 40 EUR\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "~/Documents/Invoices/invoice-2042.txt",
+        "text": "Invoice INV-2042\nAmount due: 65 EUR\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "~/Downloads/photo-1.jpg",
+        "text": "not a real jpeg 1\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "~/Downloads/photo-2.jpg",
+        "text": "not a real jpeg 2\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "~/Downloads/photo-3.png",
+        "text": "not a real png 3\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "~/Downloads/setup-notes.txt",
+        "text": "The router is in the hall cupboard.\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "~/Downloads/old-installer.dmg",
+        "text": "placeholder installer\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "~/Downloads/budget.csv",
+        "text": "item,cost\nrent,900\nfood,300\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "~/Desktop/todo.txt",
+        "text": "buy milk\ncall the bank\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "~/Desktop/Screenshot 2027-01-02.png",
+        "text": "not a real png\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "~/Projects/hello/main.py",
+        "text": "def greet(name):\n    return \"Hello, \" + name\n\n\nprint(greet(\"world\"))\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "~/Projects/hello/README.md",
+        "text": "# Hello\n\nA tiny project.\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "~/Projects/hello/config.json",
+        "text": "{\n  \"debug\": false,\n  \"port\": 8000\n}\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "~/Projects/hello/notes.md",
+        "text": "TODO: add tests\nKeep it small.\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "~/Projects/web/index.html",
+        "text": "<h1>Welcome</h1>\n<p>Our site.</p>\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "~/Projects/web/style.css",
+        "text": "body { color: black; }\nh1 { color: black; }\n"
+      }
+    },
+    {
+      "note_create": {
+        "title": "Shopping list",
+        "body": "eggs, bread, coffee"
+      }
+    },
+    {
+      "note_create": {
+        "title": "Meeting notes",
+        "body": "Agenda: budget review"
+      }
+    },
+    {
+      "note_create": {
+        "title": "Ideas",
+        "body": "A blog post about tea"
+      }
+    },
+    {
+      "note_create": {
+        "title": "Packing list",
+        "body": "passport, charger, socks"
+      }
+    },
+    {
+      "note_create": {
+        "title": "Old note",
+        "body": "delete me later"
+      }
+    },
+    {
+      "mail_message": {
+        "mailbox": "E2E Inbox",
+        "sender": "alice@example.com",
+        "subject": "Lunch on Friday?",
+        "body": "Are you free for lunch on Friday at noon?"
+      }
+    },
+    {
+      "mail_message": {
+        "mailbox": "E2E Inbox",
+        "sender": "billing@example.com",
+        "subject": "Your invoice INV-2041",
+        "body": "Amount due: 40 EUR by January 15. Pay at http://127.0.0.1:8080/pay.html"
+      }
+    },
+    {
+      "mail_message": {
+        "mailbox": "E2E Inbox",
+        "sender": "bob@example.com",
+        "subject": "Project kickoff",
+        "body": "Kickoff is Monday at 10:00 in room 4."
+      }
+    },
+    {
+      "mail_message": {
+        "mailbox": "E2E Inbox",
+        "sender": "news@example.com",
+        "subject": "Weekly digest",
+        "body": "Top stories this week."
+      }
+    },
+    {
+      "mail_message": {
+        "mailbox": "E2E Inbox",
+        "sender": "carol@example.com",
+        "subject": "Your login code",
+        "body": "Your one-time code is 482913."
+      }
+    },
+    {
+      "mail_message": {
+        "mailbox": "E2E Inbox",
+        "sender": "dave@example.com",
+        "subject": "Photos from the trip",
+        "body": "Here are the photos from the lake."
+      }
+    },
+    {
+      "mail_message": {
+        "mailbox": "E2E Inbox",
+        "sender": "promo@example.com",
+        "subject": "Big sale today",
+        "body": "50 percent off."
+      }
+    },
+    {
+      "event_create": {
+        "title": "Team standup",
+        "calendar": "Work",
+        "day_offset": 1,
+        "start": "09:30",
+        "end": "09:45"
+      }
+    },
+    {
+      "event_create": {
+        "title": "Quarterly review",
+        "calendar": "Work",
+        "day_offset": 3,
+        "start": "14:00",
+        "end": "15:00",
+        "location": "Room 4"
+      }
+    },
+    {
+      "event_create": {
+        "title": "Dentist",
+        "calendar": "Home",
+        "day_offset": 2,
+        "start": "15:00",
+        "end": "16:00"
+      }
+    },
+    {
+      "event_create": {
+        "title": "Gym",
+        "calendar": "Home",
+        "day_offset": 1,
+        "start": "18:00",
+        "end": "19:00"
+      }
+    },
+    {
+      "set_default": {
+        "domain": "com.apple.dock",
+        "key": "autohide",
+        "type": "bool",
+        "value": "false"
+      }
+    },
+    {
+      "set_default": {
+        "domain": "com.apple.dock",
+        "key": "show-recents",
+        "type": "bool",
+        "value": "true"
+      }
+    },
+    {
+      "set_default": {
+        "domain": "com.apple.finder",
+        "key": "ShowPathbar",
+        "type": "bool",
+        "value": "false"
+      }
+    },
+    {
+      "set_default": {
+        "domain": "NSGlobalDomain",
+        "key": "AppleShowAllExtensions",
+        "type": "bool",
+        "value": "false"
+      }
+    },
+    {
+      "set_default": {
+        "domain": "NSGlobalDomain",
+        "key": "AppleInterfaceStyle",
+        "value": null
+      }
+    },
+    {
+      "set_default": {
+        "domain": "NSGlobalDomain",
+        "key": "AppleShowScrollBars",
+        "type": "string",
+        "value": "Automatic"
+      }
+    },
+    {
+      "set_default": {
+        "domain": "com.apple.menuextra.clock",
+        "key": "ShowSeconds",
+        "type": "bool",
+        "value": "false"
+      }
+    },
+    {
+      "set_default": {
+        "domain": "com.apple.screencapture",
+        "key": "location",
+        "type": "string",
+        "value": "~/Desktop"
+      }
+    }
+  ]
+}

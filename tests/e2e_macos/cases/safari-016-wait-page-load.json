@@ -1,0 +1,39 @@
+{
+  "id": "safari-016-wait-page-load",
+  "goal": "Open the test site's home page, wait for it to load, then open Products",
+  "app": "Safari",
+  "tags": [
+    "safari",
+    "wait",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Safari"
+        }
+      }
+    ]
+  },
+  "check": {
+    "safari_url": {
+      "contains": "/products.html"
+    }
+  },
+  "oracle": [
+    {
+      "open_url": {
+        "url": "http://127.0.0.1:8080/"
+      }
+    },
+    {
+      "open_url": {
+        "url": "http://127.0.0.1:8080/products.html"
+      }
+    }
+  ],
+  "timeout_s": 90,
+  "confirm": null
+}

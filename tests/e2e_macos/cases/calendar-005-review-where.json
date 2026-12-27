@@ -1,0 +1,33 @@
+{
+  "id": "calendar-005-review-where",
+  "goal": "Where is the quarterly review?",
+  "app": "Calendar",
+  "tags": [
+    "calendar",
+    "read-only"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Calendar"
+        }
+      }
+    ]
+  },
+  "check": {
+    "answer_has": {
+      "text": "Room 4"
+    }
+  },
+  "oracle": [
+    {
+      "agent_answer": {
+        "text": "The quarterly review is in Room 4."
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

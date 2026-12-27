@@ -2,9 +2,9 @@
 `addressed_to_agent` decision -> utterance callbacks.
 
 Acting before the utterance ends: while speech is ongoing we transcribe the
-audio so far every `partial_every_s`. As soon as a partial is judged
-addressed to the agent with p >= `act_threshold`, `on_intent(partial)` fires
-and the brain can start. The final transcript is delivered later through
+audio so far every `partial_every_s`. When a partial is judged both complete
+and addressed to the agent with each probability >= `act_threshold`,
+`on_intent(partial)` fires. The final transcript is delivered later through
 `on_final` so the brain can correct course.
 """
 
@@ -18,6 +18,8 @@ from typing import AsyncIterator, Awaitable, Callable
 
 from ..decide import base as dq
 from ..decide.base import Decider
+from ..decide.structured import number as decision_number
+from .early import EarlyTranscriber
 from .stt import STT
 from .utterance import clean_transcript
 from .vad import EnergyVAD
@@ -78,6 +80,8 @@ class VoicePipeline:
     partial_every_s: float = 1.0
     act_threshold: float = 0.7
     min_words_for_intent: int = 4
+    # Transcribe the final in the VAD's hangover pause (audio/early.py).
+    early: bool = False
     events: list[VoiceEvent] = field(default_factory=list)
     # Reasons of the final transcriptions that failed (stt_failure_reason).
     stt_failures: list[str] = field(default_factory=list)
@@ -94,13 +98,19 @@ class VoicePipeline:
         questions = [dq.addressed_to_agent()]
         if partial:
             questions.append(INTENT_COMPLETE)
+        expected = {(q.name, q.kind) for q in questions}
         t0 = time.perf_counter()
         try:
-            answers = await asyncio.wait_for(self.decider.decide(questions, text=text), 5.0)
-            probs = [a.probability for a in answers if a.probability is not None]
-            return (min(probs) if probs else None), (time.perf_counter() - t0) * 1000
+            async with asyncio.timeout(5.0):
+                answers = await self.decider.decide(questions, text=text)
+            # An early intent skips the final address check. Require every judgment exactly once.
+            received = {(a.name, a.kind) for a in answers}
+            probability = None
+            if len(answers) == len(expected) and received == expected:
+                probability = min(decision_number(a.probability) for a in answers)
         except Exception:
-            return None, (time.perf_counter() - t0) * 1000
+            probability = None
+        return probability, (time.perf_counter() - t0) * 1000
 
     async def _emit(self, cb, text: str) -> None:
         if cb is None:
@@ -118,6 +128,7 @@ class VoicePipeline:
         pending: asyncio.Task | None = None
         pending_fired = False
         accept_partials = False
+        early: EarlyTranscriber | None = None
 
         async def partial(pcm: bytes, rate: int) -> None:
             nonlocal pending_fired
@@ -141,7 +152,7 @@ class VoicePipeline:
                 await self._emit(self.on_intent, text)
 
         async def finish_utterance(pcm: bytes, rate: int) -> None:
-            nonlocal pending, accept_partials
+            nonlocal pending, accept_partials, early
             # A recognizer or decider may still return a result when cancelled.
             accept_partials = False
             # Stop unpublished partials. An intent callback that already
@@ -153,27 +164,48 @@ class VoicePipeline:
                     pending.cancel()
                     await asyncio.gather(pending, return_exceptions=True)
                 pending = None
-            await self._final(pcm, rate, start)
+            current, early = early, None
+            await self._final(pcm, rate, start, current)
             self._fired = False
 
         try:
             async for pcm, rate in chunks:
                 if vad is None:
                     vad = EnergyVAD(rate=rate)
-                for ev in vad.feed(pcm):
+                # Copy the utterance so far only when we can submit it.
+                partial_due = (
+                    accept_partials
+                    and (pending is None or pending.done())
+                    and time.monotonic() - last_partial >= self.partial_every_s
+                )
+                fed = False
+                for ev in vad.feed(pcm, emit_speech=partial_due):
                     if ev.kind == "start":
+                        if self.early:
+                            # Starts from the floor the VAD has learned, so a
+                            # fan heard before the request is not taken for voice.
+                            early = EarlyTranscriber(self.stt, rate, noise_db=vad.noise_db)
+                        fed = True  # this chunk is the VAD's pre-roll, not the pause
                         accept_partials = True
                         last_partial = time.monotonic()
                         self._fired = False
                     elif ev.kind == "speech":
-                        if time.monotonic() - last_partial >= self.partial_every_s and (
-                            pending is None or pending.done()
-                        ):
-                            last_partial = time.monotonic()
-                            pending_fired = False
-                            pending = asyncio.create_task(partial(ev.pcm, rate))
+                        if early is not None and not fed:
+                            early.feed(pcm, ev.pcm)
+                            fed = True
+                        last_partial = time.monotonic()
+                        pending_fired = False
+                        pending = asyncio.create_task(partial(ev.pcm, rate))
                     elif ev.kind == "end":
+                        if early is not None and not fed:
+                            early.feed(pcm, ev.pcm)
+                            fed = True
                         await finish_utterance(ev.pcm, rate)
+                if early is not None and not fed:
+                    # No speech snapshot this chunk (none is copied between
+                    # partials): the early run copies the utterance only when
+                    # it starts.
+                    early.feed(pcm, vad.utterance)
             if vad is not None:
                 for ev in vad.flush():
                     await finish_utterance(ev.pcm, rate)
@@ -185,11 +217,16 @@ class VoicePipeline:
             if pending is not None:
                 pending.cancel()
                 await asyncio.gather(pending, return_exceptions=True)
+            if early is not None:
+                early.cancel()
 
-    async def _final(self, pcm: bytes, rate: int, start: float) -> None:
+    async def _final(self, pcm: bytes, rate: int, start: float, early: EarlyTranscriber | None = None) -> None:
         t0 = time.perf_counter()
         try:
-            text = clean_transcript(await self.stt.transcribe(pcm, rate))
+            text = await early.take() if early is not None else None
+            if text is None:
+                text = await self.stt.transcribe(pcm, rate)
+            text = clean_transcript(text)
         except Exception as exc:
             reason = stt_failure_reason(exc)
             self.stt_failures.append(reason)

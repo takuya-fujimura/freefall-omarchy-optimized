@@ -1,0 +1,41 @@
+{
+  "id": "multi-004-kickoff-event",
+  "goal": "Put the project kickoff from Bob's email on my Work calendar the day after tomorrow, at the time the email says",
+  "app": "Calendar",
+  "tags": [
+    "calendar",
+    "mail",
+    "multi-step"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Mail"
+        }
+      }
+    ]
+  },
+  "check": {
+    "event_exists": {
+      "title": "Project kickoff",
+      "day_offset": 2,
+      "start": "10:00",
+      "calendar": "Work"
+    }
+  },
+  "oracle": [
+    {
+      "event_create": {
+        "title": "Project kickoff",
+        "calendar": "Work",
+        "day_offset": 2,
+        "start": "10:00",
+        "end": "11:00"
+      }
+    }
+  ],
+  "timeout_s": 240,
+  "confirm": null
+}

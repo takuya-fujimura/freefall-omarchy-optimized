@@ -75,6 +75,11 @@ class Capturer:
             diff=round(score, 2),
             meta={"grab_ms": self.stats["grab_ms"], "encode_ms": self.stats["encode_ms"], "backend": self.backend.name},
         )
+        rect = getattr(self.gate, "rect", None)
+        if rect is not None:
+            # Where it changed ([] for a heartbeat), as the Mac client reports
+            # it: the loop's caret, churn and small-change checks read it.
+            frame.meta["changed_rect"] = list(rect)
         self.ring.push(frame)
         if self.on_frame:
             self.on_frame(frame)

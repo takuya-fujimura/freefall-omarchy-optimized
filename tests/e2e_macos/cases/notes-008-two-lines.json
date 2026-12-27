@@ -1,0 +1,51 @@
+{
+  "id": "notes-008-two-lines",
+  "goal": "Create a note titled Weekend with two lines: hike, and laundry",
+  "app": "Notes",
+  "tags": [
+    "notes",
+    "multi-step"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Notes"
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "note_exists": {
+          "title": "Weekend",
+          "contains": "hike"
+        }
+      },
+      {
+        "note_exists": {
+          "title": "Weekend",
+          "contains": "laundry"
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "note_create": {
+        "title": "Weekend",
+        "body": "hike"
+      }
+    },
+    {
+      "note_append": {
+        "title": "Weekend",
+        "text": "laundry"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

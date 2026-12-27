@@ -1,0 +1,35 @@
+{
+  "id": "multi-003-quit-textedit",
+  "goal": "Quit TextEdit",
+  "app": "TextEdit",
+  "tags": [
+    "textedit",
+    "shortcut"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "TextEdit"
+        }
+      }
+    ]
+  },
+  "check": {
+    "not": {
+      "app_running": {
+        "app": "TextEdit"
+      }
+    }
+  },
+  "oracle": [
+    {
+      "quit_app": {
+        "app": "TextEdit"
+      }
+    }
+  ],
+  "timeout_s": 60,
+  "confirm": null
+}

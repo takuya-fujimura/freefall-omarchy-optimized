@@ -1,0 +1,46 @@
+{
+  "id": "editor-003-greeting",
+  "goal": "In main.py, change the greeting from Hello to Hi and save",
+  "app": "Code editor",
+  "tags": [
+    "editor",
+    "multi-step"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_file": {
+          "path": "~/Projects/hello/main.py",
+          "app": "Code editor"
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "file_contains": {
+          "path": "~/Projects/hello/main.py",
+          "text": "\"Hi, \""
+        }
+      },
+      {
+        "file_lacks": {
+          "path": "~/Projects/hello/main.py",
+          "text": "\"Hello, \""
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "write_file": {
+        "path": "~/Projects/hello/main.py",
+        "text": "def greet(name):\n    return \"Hi, \" + name\n\n\nprint(greet(\"world\"))\n"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

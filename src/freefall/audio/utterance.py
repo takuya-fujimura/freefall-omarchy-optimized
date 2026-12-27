@@ -31,16 +31,90 @@ def heard_speech(pcm: bytes, rate: int) -> bool:
     return any(rms_dbfs(pcm[i : i + step]) > SILENCE_DBFS for i in range(0, len(pcm), step))
 
 
-# [BLANK_AUDIO], [ Silence ], (coughs), (music), *laughs*, ♪ ... ♪
-_TAGS = re.compile(r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|[♪♫]+")
+# A recognizer writes what it did not hear as words in brackets: [BLANK_AUDIO],
+# [ Silence ], (coughs), (upbeat music), *laughs*, ♪ ... ♪, and the fullwidth
+# brackets Japanese and Chinese engines use.
+_TAGS = re.compile(r"\[[^\]]*\]|\([^)]*\)|（[^）]*）|［[^］]*］|【[^】]*】|\*[^*]*\*|[♪♫]+")
+
+# The words those annotations are made of. Everything else in brackets is
+# something the user said: "search for (2024) revenue" and "translate (hello)"
+# used to lose the bracketed part, which changes the request the planner gets.
+# A group is dropped only when it names non-speech, and a group with a digit
+# ("(2)", "(2024)") is kept whatever else it says. Anything this list does not
+# know is kept: an annotation the planner reads is noise it can ignore, a word
+# dropped here is a word the user said.
+_TAG_WORDS = frozenset(
+    {
+        "blank",
+        "audio",
+        "silence",
+        "silent",
+        "pause",
+        "noise",
+        "noises",
+        "music",
+        "laughs",
+        "laughing",
+        "laughter",
+        "cough",
+        "coughs",
+        "coughing",
+        "sigh",
+        "sighs",
+        "sighing",
+        "applause",
+        "clapping",
+        "claps",
+        "beep",
+        "beeps",
+        "static",
+        "gunshot",
+        "gunshots",
+        "rustling",
+        "shuffling",
+        "unintelligible",
+        "inaudible",
+        "indistinct",
+        "mumbling",
+        "humming",
+        "singing",
+        "breathing",
+        "typing",
+        "ringing",
+        "barking",
+        # the fullwidth forms (the same tags in Japanese and Chinese engines)
+        "音楽",
+        "雑音",
+        "拍手",
+        "無音",
+        "咳",
+        "笑い",
+    }
+)
+_WORD = re.compile(r"[^\W_]+")  # a word, and BLANK_AUDIO as two
+
+
+def _drop_tag(m: re.Match) -> str:
+    """What a bracketed group becomes: " " when it is an annotation, else itself."""
+    text = m.group(0)
+    words = _WORD.findall(text)
+    if not words or any(ch.isdigit() for ch in text):
+        return " " if not words else text
+    return " " if any(w.lower() in _TAG_WORDS for w in words) else text
 
 
 def clean_transcript(text: str) -> str:
-    """The spoken words only; "" when the transcript holds nothing but noise tags."""
-    words = _TAGS.sub(" ", text or "")
-    if not any(unicodedata.category(ch)[0] in "LN" for ch in words):
+    """The spoken words only; "" when the transcript holds nothing but noise tags.
+
+    Whether there is speech at all is decided with every bracketed group
+    removed, as before: "(chuckles)", "[SOUND]" or "(2)" alone is not a
+    request, whatever the group says. Only when there are spoken words outside
+    the groups are the dictated groups kept beside them ("translate (hello)").
+    """
+    text = text or ""
+    if not any(unicodedata.category(ch)[0] in "LN" for ch in _TAGS.sub(" ", text)):
         return ""
-    return " ".join(words.split())
+    return " ".join(_TAGS.sub(_drop_tag, text).split())
 
 
 def _norm(text: str) -> str:
@@ -131,12 +205,32 @@ _POLITE = r"hey|ok|okay|please|freefall|s'il te plait|por favor|bitte|من فض�
 _LEAD = re.compile(rf"^(?:(?:{_POLITE})\s+)+")
 _TRAIL = re.compile(rf"(?:\s+(?:{_POLITE}))+$")
 
+# The ASCII-only brackets the stop check removed before the fullwidth ones were
+# added to _TAGS. A fullwidth group such as "（停止）" or "【停止】" is a stop under
+# this clean, and a stop must never be lost by a wider tag list.
+_ASCII_TAGS = re.compile(r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|[♪♫]+")
 
-def is_stop(text: str) -> bool:
-    s = _norm(clean_transcript(text))
+
+def _ascii_clean(text: str) -> str:
+    words = _ASCII_TAGS.sub(" ", text or "")
+    if not any(unicodedata.category(ch)[0] in "LN" for ch in words):
+        return ""
+    return " ".join(words.split())
+
+
+def _is_stop_words(cleaned: str) -> bool:
+    s = _norm(cleaned)
     s = _TRAIL.sub("", _LEAD.sub("", s)).strip()
     if s in _STOP_WORDS:
         return True
     # "stop, stop" / "arrête arrête"
     parts = s.split()
     return len(parts) in (2, 3) and len(set(parts)) == 1 and parts[0] in _STOP_WORDS
+
+
+def is_stop(text: str) -> bool:
+    # Every bracketed group is removed before matching, dictated or not:
+    # "(clears throat) Stop." and "stop (2)" are a stop, and a running task
+    # must not go on acting after the person said it. The text is also checked
+    # with only ASCII brackets removed, so a fullwidth "（停止）" still stops.
+    return _is_stop_words(_TAGS.sub(" ", clean_transcript(text))) or _is_stop_words(_ascii_clean(text))

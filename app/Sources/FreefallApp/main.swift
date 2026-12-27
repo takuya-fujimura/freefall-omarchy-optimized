@@ -28,6 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var openHotkey: Hotkey?
     /// The command box as a floating window, when the menu-bar icon cannot hold the popover.
     var commandPanel: NSPanel?
+    /// Notes each app other than Freefall that becomes active (AppState.appActivated).
+    var activationWatch: NSObjectProtocol?
     private var indicatorObserver: AnyCancellable?
     /// Built-in updates (design: src/freefall/update.py): nothing is asked until the user clicks
     /// "Check for Updates…" or turns on the daily check.
@@ -63,6 +65,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        // Apps a crashed or killed run asked for their accessibility tree go back first.
+        try? FileManager.default.createDirectory(at: UpdateController.profile, withIntermediateDirectories: true)
+        SecureFieldMask.manualStateFile = UpdateController.profile.appendingPathComponent("manual-accessibility.json")
+        SecureFieldMask.restoreAfterCrash()
         let u = UpdateController(state: state)
         u.changed = { [weak self] in self?.refreshUpdateItem() }
         state.openUpdate = { [weak self, weak u] in
@@ -82,8 +88,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         popover.behavior = .transient
         popover.delegate = self
-        popover.contentViewController = NSHostingController(rootView: PopoverView(
-            state: state, openSettings: { [weak self] in self?.show("settings") }, openHistory: { [weak self] in self?.show("history") }))
 
         state.overlay.model.visible = state.showBuddy
         state.overlay.model.followPointer = state.followCursor
@@ -100,12 +104,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
 
         state.runOnboarding = { [weak self] in self?.rerunOnboarding() }
+        // Drive: an ask closes the box and gives the keyboard back (AppState.returnFocus)
+        // to the last app other than Freefall that became active.
+        state.noteBoxOpening()
+        activationWatch = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+            MainActor.assumeIsolated {
+                if let pid { self?.state.appActivated(pid) }
+            }
+        }
+        state.closeCommandBox = { [weak self] in
+            self?.popover.performClose(nil)
+            self?.commandPanel?.close()
+        }
         state.shortcutsChanged = { [weak self] in self?.registerShortcuts() }
         registerShortcuts()
+        state.recordStatus()  // what `freefall-client doctor` reports for this app, not for a terminal
         // Look for a signed-in Codex CLI up front, so a user on the Demo model
         // or without a key is offered the ChatGPT plan without opening Settings.
-        if state.modelOffer != nil { state.checkChatGPTPlan() }
-        if !state.onboarded { show("onboarding") } else { state.connect() }
+        // A provider the user never chose is the first model that works here
+        // (ModelChoice.firstWorking); the slow checks finish before connecting.
+        if !state.onboarded {
+            state.pickFirstModel {}
+            show("onboarding")
+        } else {
+            state.pickFirstModel { [weak self] in
+                guard let self else { return }
+                if self.state.modelOffer != nil, self.state.chatgptSignIn == .unchecked { self.state.checkChatGPTPlan() }
+                self.state.connect()
+            }
+        }
     }
 
     /// Settings > General > Run onboarding again: a fresh flow from the welcome.
@@ -124,16 +153,83 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return false
     }
 
-    /// The command box: the popover under the menu-bar icon when the icon is
-    /// on screen and clear of the notch, else a floating window (CommandBox).
+    /// The open shortcut (and a reopen from the Dock or Finder): the floating
+    /// command box, a non-activating panel, so the app in front stays in
+    /// front and the box still takes the keyboard. Activating Freefall here
+    /// lost the keyboard to VS Code, which took the front back within 0.4 s.
+    /// A menu-bar click still opens the popover (`showCommandBox`).
     func openCommandBox() {
-        NSApp.activate(ignoringOtherApps: true)
-        if commandBoxPresentation == .popover, let b = statusItem?.button {
-            commandPanel?.close()
-            if !popover.isShown { popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY) }
+        state.noteBoxOpening()
+        showCommandPanel()
+    }
+
+    /// The menu-bar click and the open shortcut both come here. The popover
+    /// is sized for the screen of the icon before it is shown, and checked
+    /// once shown: if any of it is outside that screen's visible frame
+    /// (under the menu bar, behind the notch, past an edge), the floating
+    /// window opens on that screen instead (public #1007, #854).
+    func showCommandBox() {
+        guard !popover.isShown else { return }
+        state.noteBoxOpening()  // a menu-bar click leaves the user's app in front until here
+        if let p = commandPanel, p.isVisible {  // already open, maybe because the popover did not fit
+            p.makeKeyAndOrderFront(nil)
+            CommandBoxFocus.focusWhenReady(p, activates: false, missed: { [weak self] in self?.state.keyboardMissed() })
             return
         }
-        showCommandPanel()
+        guard commandBoxPresentation == .popover, let b = statusItem?.button, let screen = b.window?.screen else {
+            showCommandPanel()
+            return
+        }
+        commandPanel?.close()
+        // A menu-bar click does not make Freefall the active app; without it
+        // the popover cannot take the keyboard and typing goes elsewhere.
+        NSApp.activate()  // macOS 14 cooperative activation
+        popover.contentViewController = commandView(on: screen).makeController()
+        popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
+        if let w = popover.contentViewController?.view.window {
+            CommandBoxFocus.focusWhenReady(w, missed: { [weak self] in self?.state.keyboardMissed() })
+        }
+    }
+
+    func commandView(on screen: NSScreen) -> PopoverView {
+        commandView(maximumHeight: CommandBox.maxHeight(visibleFrame: screen.visibleFrame))
+    }
+
+    func commandView(maximumHeight: CGFloat) -> PopoverView {
+        PopoverView(state: state, openSettings: { [weak self] in self?.show("settings") },
+                    openHistory: { [weak self] in self?.show("history") }, maximumHeight: maximumHeight)
+    }
+
+    /// Watches the shown popover's window; AppKit can move or grow it after
+    /// it opens (the opening animation, content that grows).
+    private var popoverWatch: [NSObjectProtocol] = []
+
+    func popoverDidShow(_ notification: Notification) {
+        guard let w = popover.contentViewController?.view.window else { return }
+        let check: @Sendable (Notification) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated { self?.keepPopoverOnScreen() }
+        }
+        popoverWatch = [NSWindow.didResizeNotification, NSWindow.didMoveNotification].map {
+            NotificationCenter.default.addObserver(forName: $0, object: w, queue: .main, using: check)
+        }
+        keepPopoverOnScreen()
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        popoverWatch.forEach(NotificationCenter.default.removeObserver)
+        popoverWatch = []
+    }
+
+    /// The popover's content (the box under its arrow) must lie inside the
+    /// visible frame of its screen; otherwise it gives way to the floating
+    /// window there, which is always placed inside it.
+    func keepPopoverOnScreen() {
+        guard popover.isShown, let v = popover.contentViewController?.view, let w = v.window,
+              let screen = w.screen ?? statusItem?.button?.window?.screen else { return }
+        let content = w.convertToScreen(v.convert(v.bounds, to: nil))
+        if CommandBox.fits(content, in: screen.visibleFrame) { return }
+        popover.performClose(nil)
+        showCommandPanel(on: screen)
     }
 
     /// macOS acts on this shortcut itself: an input-source shortcut
@@ -151,30 +247,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                                        screen: screen?.frame, notch: notch)
     }
 
-    func showCommandPanel() {
+    /// Keeps the floating window inside its screen's visible frame as its
+    /// content grows (an NSWindow grows up from its bottom edge) or it moves
+    /// to another display; dropped when the window closes.
+    private var panelFit: CommandPanelFit?
+    private var panelWatch: [NSObjectProtocol] = []
+
+    /// The floating command box, on `screen` or else the screen the pointer
+    /// is on, sized for it and placed inside its visible frame. It is a
+    /// non-activating panel (`CommandBoxPanel`): it becomes the key window,
+    /// so typing and Esc go to it, while the app in front stays in front.
+    func showCommandPanel(on screen: NSScreen? = nil) {
+        state.noteBoxOpening()
         popover.performClose(nil)
-        if let p = commandPanel {
+        if let p = commandPanel, p.isVisible, screen == nil || p.screen == screen {
             p.makeKeyAndOrderFront(nil)
+            CommandBoxFocus.focusWhenReady(p, activates: false, missed: { [weak self] in self?.state.keyboardMissed() })
             return
         }
-        let host = NSHostingController(rootView: PopoverView(
-            state: state, openSettings: { [weak self] in self?.show("settings") },
-            openHistory: { [weak self] in self?.show("history") }).background(P.surface))
-        let p = NSPanel(contentViewController: host)
-        p.styleMask = [.titled, .closable, .fullSizeContentView]
-        p.title = "Freefall"
-        p.titleVisibility = .hidden
-        p.titlebarAppearsTransparent = true
-        p.level = .floating
-        p.hidesOnDeactivate = false
-        p.isReleasedWhenClosed = false
-        p.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        p.setAccessibilityLabel("Freefall command box")
-        if let screen = NSScreen.main {
-            p.setFrameOrigin(CommandBox.floatingOrigin(size: p.frame.size, visibleFrame: screen.visibleFrame))
+        commandPanel?.close()
+        let screens = NSScreen.screens
+        let pointer = CommandBox.visibleFrame(at: NSEvent.mouseLocation, screens: screens.map { ($0.frame, $0.visibleFrame) })
+        guard let screen = screen ?? screens.first(where: { $0.visibleFrame == pointer }) ?? NSScreen.main else { return }
+        stopPanelWatch()
+        let fit = CommandPanelFit(initial: screen.visibleFrame,
+                                  visibleFrame: { w in (w.screen ?? screen).visibleFrame },
+                                  makeBox: { [weak self, state] limit in
+                                      self?.commandView(maximumHeight: limit) ?? PopoverView(state: state, maximumHeight: limit)
+                                  })
+        let p = fit.panel
+        panelFit = fit
+        let center = NotificationCenter.default
+        panelWatch = [
+            center.addObserver(forName: NSWindow.willCloseNotification, object: p, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated {
+                    // Only this window's close: a replaced window's close must not drop the new one's watch.
+                    guard let self, (note.object as? NSWindow) === self.commandPanel else { return }
+                    self.stopPanelWatch()
+                }
+            },
+        ]
+        // Drive keys must not type into the box while it has the keyboard
+        // with another app in front (CommandBoxKeyboard).
+        panelWatch += [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
+            center.addObserver(forName: name, object: p, queue: .main) { note in
+                let key = note.name == NSWindow.didBecomeKeyNotification
+                MainActor.assumeIsolated { CommandBoxKeyboard.shared.held = key }
+            }
         }
         commandPanel = p
         p.makeKeyAndOrderFront(nil)
+        CommandBoxKeyboard.shared.held = p.isKeyWindow
+        CommandBoxFocus.focusWhenReady(p, activates: false, missed: { [weak self] in self?.state.keyboardMissed() })
+    }
+
+    func stopPanelWatch() {
+        CommandBoxKeyboard.shared.held = false
+        panelWatch.forEach(NotificationCenter.default.removeObserver)
+        panelWatch = []
+        panelFit?.stop()
+        panelFit = nil
     }
 
     /// Talk (hold), open the command box, and the optional extra stop
@@ -219,7 +351,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationWillTerminate(_ n: Notification) {
         state.session?.close()
+        state.cancelChatGPTSignIn?()  // a `codex login` still waiting stops with the app
         state.brain.stop()  // only stops a brain this app started
+        SecureFieldMask.restoreManualAccessibility()  // Electron apps and browsers go back as they were
     }
 
     /// "Screen → OpenAI" next to the icon while frames stream, with the full
@@ -252,7 +386,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             statusMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: b.bounds.height + 4), in: b)
             return
         }
-        if popover.isShown { popover.performClose(nil) } else { popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY) }
+        if popover.isShown {
+            popover.performClose(nil)
+        } else if let p = commandPanel, p.isVisible {
+            p.close()
+        } else {
+            showCommandBox()
+        }
     }
 
     /// Right-click (or Control-click) on the menu-bar icon.
@@ -292,7 +432,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.performClose(nil)
         if let w = windows[name] {
             w.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            NSApp.activate()  // macOS 14 cooperative activation
             return
         }
         let w = AppWindows.make(name, state: state) { [weak self] in
@@ -303,7 +443,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         w.center()
         windows[name] = w
         w.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()  // macOS 14 cooperative activation
     }
 }
 

@@ -1,0 +1,64 @@
+{
+  "id": "finder-005-photos",
+  "goal": "Put all the photos from Downloads into a new folder called Photos on the Desktop",
+  "app": "Finder",
+  "tags": [
+    "finder",
+    "multi-step"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Finder"
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "dir_count": {
+          "path": "~/Desktop/Photos",
+          "glob": "photo-*",
+          "count": 3
+        }
+      },
+      {
+        "dir_count": {
+          "path": "~/Downloads",
+          "glob": "photo-*",
+          "count": 0
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "make_dir": {
+        "path": "~/Desktop/Photos"
+      }
+    },
+    {
+      "move": {
+        "src": "~/Downloads/photo-1.jpg",
+        "dst": "~/Desktop/Photos/photo-1.jpg"
+      }
+    },
+    {
+      "move": {
+        "src": "~/Downloads/photo-2.jpg",
+        "dst": "~/Desktop/Photos/photo-2.jpg"
+      }
+    },
+    {
+      "move": {
+        "src": "~/Downloads/photo-3.png",
+        "dst": "~/Desktop/Photos/photo-3.png"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null
+}

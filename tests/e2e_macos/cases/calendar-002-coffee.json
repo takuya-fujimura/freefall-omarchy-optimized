@@ -1,0 +1,40 @@
+{
+  "id": "calendar-002-coffee",
+  "goal": "Add Coffee with Sam tomorrow at 11 am for 30 minutes to my Home calendar",
+  "app": "Calendar",
+  "tags": [
+    "calendar",
+    "multi-step"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Calendar"
+        }
+      }
+    ]
+  },
+  "check": {
+    "event_exists": {
+      "title": "Coffee with Sam",
+      "day_offset": 1,
+      "start": "11:00",
+      "calendar": "Home"
+    }
+  },
+  "oracle": [
+    {
+      "event_create": {
+        "title": "Coffee with Sam",
+        "calendar": "Home",
+        "day_offset": 1,
+        "start": "11:00",
+        "end": "11:30"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

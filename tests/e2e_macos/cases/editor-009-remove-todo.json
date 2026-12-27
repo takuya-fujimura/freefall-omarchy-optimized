@@ -1,0 +1,45 @@
+{
+  "id": "editor-009-remove-todo",
+  "goal": "Remove the TODO line from notes.md and save",
+  "app": "Code editor",
+  "tags": [
+    "editor"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_file": {
+          "path": "~/Projects/hello/notes.md",
+          "app": "Code editor"
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "file_lacks": {
+          "path": "~/Projects/hello/notes.md",
+          "text": "TODO"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "~/Projects/hello/notes.md",
+          "text": "Keep it small."
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "write_file": {
+        "path": "~/Projects/hello/notes.md",
+        "text": "Keep it small.\n"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

@@ -1,0 +1,39 @@
+{
+  "id": "multi-002-app-switch",
+  "goal": "Switch to Notes with Command Tab",
+  "app": "Notes",
+  "tags": [
+    "notes",
+    "shortcut",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Notes"
+        }
+      },
+      {
+        "open_app": {
+          "app": "Safari"
+        }
+      }
+    ]
+  },
+  "check": {
+    "front_app": {
+      "app": "Notes"
+    }
+  },
+  "oracle": [
+    {
+      "open_app": {
+        "app": "Notes"
+      }
+    }
+  ],
+  "timeout_s": 60,
+  "confirm": null
+}

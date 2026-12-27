@@ -28,6 +28,23 @@ public enum OwnWindows {
         takingClicks[source] = rects
     }
 
+    private static var yieldUntil = 0.0
+
+    /// Freefall is about to click: for a moment the status pill lets clicks
+    /// through, so it never blocks or takes Freefall's own. A confirmation
+    /// pill does not yield.
+    public static func yieldPill(for seconds: Double = 0.4) {
+        lock.lock()
+        defer { lock.unlock() }
+        yieldUntil = ProcessInfo.processInfo.systemUptime + seconds
+    }
+
+    public static var pillYields: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return ProcessInfo.processInfo.systemUptime < yieldUntil
+    }
+
     public static func snapshot() -> (clickThrough: Set<Int>, takingClicks: [CGRect]) {
         lock.lock()
         defer { lock.unlock() }

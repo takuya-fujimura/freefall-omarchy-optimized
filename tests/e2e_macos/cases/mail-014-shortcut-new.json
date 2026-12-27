@@ -1,0 +1,37 @@
+{
+  "id": "mail-014-shortcut-new",
+  "goal": "In Mail, press Command N, address it to frank@example.com with the subject Hello, and save it as a draft",
+  "app": "Mail",
+  "tags": [
+    "mail",
+    "shortcut",
+    "multi-step"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Mail"
+        }
+      }
+    ]
+  },
+  "check": {
+    "mail_draft": {
+      "subject": "Hello",
+      "to": "frank@example.com"
+    }
+  },
+  "oracle": [
+    {
+      "mail_draft_create": {
+        "to": "frank@example.com",
+        "subject": "Hello",
+        "body": ""
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

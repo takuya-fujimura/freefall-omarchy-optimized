@@ -1,6 +1,13 @@
-//! Client <-> brain wire contract, v1. The source of truth is
-//! `protocol/freefall-protocol.v1.json`; `clients/core/tests/spec.rs` checks this file
-//! against it.
+//! Client <-> brain wire contract, v1, shared by the Rust clients and the
+//! Rust brain. The source of truth is `protocol/freefall-protocol.v1.json`;
+//! `clients/core/tests/spec.rs` checks the client side of this file against
+//! it and `clients/protocol/tests/spec.rs` the brain side ([`brain`]).
+//!
+//! The client payload types below are what the Windows and Linux clients
+//! send (a subset of each schema). [`brain`] holds what the brain receives:
+//! every field of every client-to-brain payload.
+
+pub mod brain;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -19,6 +26,8 @@ pub mod ev {
     pub const TASK_DISMISS: &str = "task.dismiss";
     pub const TASK_FINISH: &str = "task.finish";
     pub const CONFIRM_REPLY: &str = "confirm.reply";
+    /// The answer to drive.request. This client sends no drive.ask capability, so never gets one.
+    pub const DRIVE_REPLY: &str = "drive.reply";
     pub const CLIENT_STATE: &str = "client.state";
     pub const FRAME_META: &str = "media.frame.meta";
     pub const LIVE_START: &str = "live.start";
@@ -39,10 +48,22 @@ pub mod ev {
     pub const SAFETY_STARTED: &str = "computer.safety.started";
     pub const SAFETY_FINISHED: &str = "computer.safety.finished";
     pub const CONFIRM_REQUEST: &str = "confirm.request";
+    /// Drive for one task (docs/PROTOCOL.md): sent only to clients with the
+    /// drive.ask capability, so this client ignores them.
+    pub const DRIVE_REQUEST: &str = "drive.request";
+    pub const DRIVE_ANSWERED: &str = "drive.answered";
+    pub const DRIVE_TASK: &str = "drive.task";
     pub const INK_DRAW: &str = "ink.draw";
     pub const SAY: &str = "say";
+    /// The words so far of a say line still streaming: display only, and
+    /// sent only to clients with the `say.stream` capability, so this client
+    /// ignores it (the `say` that follows carries the whole line).
+    pub const SAY_PARTIAL: &str = "say.partial";
     pub const TASK_UPDATED: &str = "task.updated";
     pub const CLOCK_REPORT: &str = "clock.report";
+    /// One model request is over (activity log). Sent only to clients with
+    /// the `activity.log` capability, so this client ignores it.
+    pub const MODEL_CALL: &str = "model.call";
     pub const ERROR: &str = "error";
     pub const LIVE_STATE: &str = "live.state";
     pub const LIVE_TRANSCRIPT: &str = "live.transcript";
@@ -50,7 +71,7 @@ pub mod ev {
     pub const AX_QUERY: &str = "ax.query";
 }
 
-pub const CLIENT_TO_BRAIN: [&str; 19] = [
+pub const CLIENT_TO_BRAIN: [&str; 20] = [
     ev::SESSION_CREATE,
     ev::INPUT_TEXT_APPEND,
     ev::INPUT_AUDIO_END,
@@ -60,6 +81,7 @@ pub const CLIENT_TO_BRAIN: [&str; 19] = [
     ev::TASK_DISMISS,
     ev::TASK_FINISH,
     ev::CONFIRM_REPLY,
+    ev::DRIVE_REPLY,
     ev::CLIENT_STATE,
     ev::FRAME_META,
     ev::LIVE_START,
@@ -71,17 +93,22 @@ pub const CLIENT_TO_BRAIN: [&str; 19] = [
     ev::ANSWER_INSERT,
     ev::DRAW_EVENT,
 ];
-pub const BRAIN_TO_CLIENT: [&str; 15] = [
+pub const BRAIN_TO_CLIENT: [&str; 20] = [
     ev::SESSION_CREATED,
     ev::LABEL_UPDATED,
     ev::COMMANDS,
     ev::SAFETY_STARTED,
     ev::SAFETY_FINISHED,
     ev::CONFIRM_REQUEST,
+    ev::DRIVE_REQUEST,
+    ev::DRIVE_ANSWERED,
+    ev::DRIVE_TASK,
     ev::INK_DRAW,
     ev::SAY,
+    ev::SAY_PARTIAL,
     ev::TASK_UPDATED,
     ev::CLOCK_REPORT,
+    ev::MODEL_CALL,
     ev::ERROR,
     ev::LIVE_STATE,
     ev::LIVE_TRANSCRIPT,
@@ -186,6 +213,12 @@ pub struct SessionCreate {
     /// macos, windows or linux; absent: the brain assumes its own OS.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
+    /// The owner proof of a client whose launcher started the brain: a
+    /// fresh nonce and HMAC-SHA256(token, "freefall owner app\n" + nonce).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_nonce: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_proof: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -259,6 +292,10 @@ pub struct ClientState {
     pub pointer: Point,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drive_consent: Option<bool>,
+    /// The bound target's focused element: role, name and `after_cmd`, never
+    /// a value, never another app's. Absent: nothing focused, or unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ax_focus: Option<brain::AxFocus>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -279,6 +316,11 @@ pub struct AxElement {
     /// `Some(false)` for a disabled element; omitted when enabled.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// Title and text of the dialog, sheet or alert the element sits in
+    /// (`Delete "Report 12"? This cannot be undone.`), for the brain's
+    /// safety gate; omitted outside a dialog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialog: Option<String>,
     pub x: i64,
     pub y: i64,
     pub w: i64,
@@ -296,6 +338,10 @@ pub struct AxElements {
     pub truncated: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unchanged: Option<bool>,
+    /// Elements out of view, unnumbered: for the brain's safety gate only
+    /// (`privacy::gate_table`), never a target. Sent with `elements`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offscreen: Option<Vec<AxElement>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -313,10 +359,23 @@ pub struct AxResult {
 pub struct SessionCreated {
     pub session: String,
     pub brain: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_key_env: Option<String>,
     #[serde(default)]
     pub provider: Option<String>,
     #[serde(default)]
     pub decider: Option<String>,
+    /// The brain's speech-to-text spec. Absent from older brains.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stt: Option<String>,
+    /// Speech-to-text runs on this computer. Absent from older brains.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_local: Option<bool>,
+    /// The brain's answer to the owner proof: HMAC-SHA256(token,
+    /// "freefall owner brain\n" + nonce). Absent when no proof was asked or
+    /// the brain holds no token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_proof: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -354,6 +413,14 @@ pub struct WireCommand {
     pub target: Option<Target>,
     #[serde(default)]
     pub element: Option<ElementRef>,
+    /// The user said yes to this line (the brain asked first). The client
+    /// types into a password field only with it (`secure_field` otherwise).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmed: Option<bool>,
+    /// Background `open` of an app or folder only: bring it forward (the one
+    /// line of an open-only task). Clients that cannot activate ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activate: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -381,6 +448,10 @@ pub struct Say {
 pub struct ErrorEvent {
     pub code: String,
     pub message: String,
+    /// Push to talk only: the brain could not transcribe the recording, so a
+    /// client may transcribe its own copy on device (the Mac app does).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speech_fallback: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -494,5 +565,29 @@ mod tests {
             BrainEvent::parse(r#"{"type":"clock.report","data":{"cmd_id":"c"}}"#).unwrap(),
             BrainEvent::Other("clock.report".into())
         );
+        for kind in [ev::DRIVE_REQUEST, ev::DRIVE_ANSWERED, ev::DRIVE_TASK] {
+            let text = format!(r#"{{"type":"{kind}","data":{{}}}}"#);
+            assert_eq!(BrainEvent::parse(&text).unwrap(), BrainEvent::Other(kind.into()));
+        }
+        // Known and ignored: a brain that sends it anyway never ends the session.
+        assert_eq!(
+            BrainEvent::parse(r#"{"type":"model.call","data":{"source":"planner","images":1}}"#).unwrap(),
+            BrainEvent::Other("model.call".into())
+        );
+    }
+
+    #[test]
+    fn open_items_carry_activate_and_others_leave_it_out() {
+        let text = r#"{"type":"computer.commands","id":"e","session":"s","ts":1,
+            "data":{"cmds":[{"cmd_id":"c1","line":"open \"Calendar\"","mode":"background","activate":true},
+            {"cmd_id":"c2","line":"scroll down 3","mode":"background"}]}}"#;
+        match BrainEvent::parse(text).unwrap() {
+            BrainEvent::Commands(c) => {
+                assert_eq!(c.cmds[0].activate, Some(true));
+                assert_eq!(c.cmds[1].activate, None);
+                assert!(!serde_json::to_string(&c.cmds[1]).unwrap().contains("activate"));
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }

@@ -1,0 +1,43 @@
+{
+  "id": "calendar-007-move-standup",
+  "goal": "Move tomorrow's team standup to 10:00",
+  "app": "Calendar",
+  "tags": [
+    "calendar"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Calendar"
+        }
+      }
+    ]
+  },
+  "check": {
+    "event_exists": {
+      "title": "Team standup",
+      "day_offset": 1,
+      "start": "10:00"
+    }
+  },
+  "oracle": [
+    {
+      "event_delete": {
+        "title": "Team standup"
+      }
+    },
+    {
+      "event_create": {
+        "title": "Team standup",
+        "calendar": "Work",
+        "day_offset": 1,
+        "start": "10:00",
+        "end": "10:15"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

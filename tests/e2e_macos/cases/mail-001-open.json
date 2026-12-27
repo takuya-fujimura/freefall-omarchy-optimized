@@ -1,0 +1,38 @@
+{
+  "id": "mail-001-open",
+  "goal": "Open Mail",
+  "app": "Mail",
+  "tags": [
+    "mail",
+    "open-app"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "quit_app": {
+          "app": "Mail"
+        }
+      },
+      {
+        "open_app": {
+          "app": "Finder"
+        }
+      }
+    ]
+  },
+  "check": {
+    "front_app": {
+      "app": "Mail"
+    }
+  },
+  "oracle": [
+    {
+      "open_app": {
+        "app": "Mail"
+      }
+    }
+  ],
+  "timeout_s": 60,
+  "confirm": null
+}

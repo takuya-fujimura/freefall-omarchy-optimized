@@ -61,6 +61,16 @@ pub fn to_rgb(data: &[u8], width: u32, height: u32, stride: usize, f: PixelForma
     let mut out = Vec::with_capacity(w * h * 3);
     for y in 0..h {
         let row = &data[y * stride..y * stride + w * bytes];
+        // The common X11 and PipeWire layouts already have byte-sized channels.
+        // Drop the fourth byte without assembling a word and decoding three masks per pixel.
+        if f == PixelFormat::BGRX {
+            out.extend(row.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]));
+            continue;
+        }
+        if f == PixelFormat::RGBX {
+            out.extend(row.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]));
+            continue;
+        }
         for px in row.chunks_exact(bytes) {
             let mut v = 0u32;
             for (i, b) in px.iter().enumerate() {
@@ -177,13 +187,101 @@ pub fn to_canvas(rect: [f64; 4], region: [f64; 4], size: [u32; 2]) -> [i64; 4] {
     [x, y, (rect[2] * sx).round() as i64, (rect[3] * sy).round() as i64]
 }
 
-/// Frames wider than this are scaled down before encoding.
+/// Bytes a `width` x `height` frame of 32-bit pixels spans at `stride` bytes
+/// per row (the last row needs no padding). Returns `None` on overflow, zero
+/// dimensions, or a stride narrower than one row.
+pub fn frame_bytes(width: usize, height: usize, stride: usize) -> Option<usize> {
+    let row = width.checked_mul(4)?;
+    if width == 0 || height == 0 || stride < row {
+        return None;
+    }
+    stride.checked_mul(height - 1)?.checked_add(row)
+}
+
+/// Whether a frame of 32-bit pixels shows anything: at least one pixel inside
+/// `width` x `height` has a colour byte that is not zero. The fourth byte of a
+/// pixel (padding or alpha) is ignored, and so are the stride bytes past each
+/// row. A buffer the compositor has not drawn into yet is all zeros, so it is
+/// black here. A frame too short for its size counts as not drawn.
+///
+/// Private mode sends a window's frame only once this holds (fail closed).
+pub fn is_drawn(data: &[u8], width: u32, height: u32, stride: usize) -> bool {
+    let (w, h) = (width as usize, height as usize);
+    let Some(need) = frame_bytes(w, h, stride) else {
+        return false;
+    };
+    if data.len() < need {
+        return false;
+    }
+    (0..h).any(|y| {
+        data[y * stride..y * stride + w * 4]
+            .chunks_exact(4)
+            .any(|p| p[0] != 0 || p[1] != 0 || p[2] != 0)
+    })
+}
+
+/// The end of `len` bytes at `start` in a file of `file_len` bytes, if all
+/// bytes lie inside the file.
+pub fn span_in(start: usize, len: usize, file_len: u64) -> Option<usize> {
+    let end = start.checked_add(len)?;
+    (len > 0 && (end as u64) <= file_len).then_some(end)
+}
+
+/// The file offset of `len` bytes at `offset` inside one memfd buffer starting
+/// at `mapoffset` with `maxsize` bytes. Rejects chunks that cross `maxsize` so
+/// one buffer never reads into another.
+pub fn buffer_start(mapoffset: u32, maxsize: u32, offset: usize, len: usize) -> Option<usize> {
+    span_in(offset, len, u64::from(maxsize))?;
+    (mapoffset as usize).checked_add(offset)
+}
+
+/// Frames wider than this are scaled down before encoding, unless
+/// `--max-width` says otherwise (`set_frame_width`).
 pub const MAX_FRAME_WIDTH: u32 = 1920;
+
+/// The width cap this run uses: MAX_FRAME_WIDTH, or `--max-width N`. A slow
+/// model on this computer answers much sooner with smaller screenshots
+/// (public #1225). `Canvas::fit_width` scales by a whole factor, so 1280 on a
+/// 1920-wide screen sends 960 px.
+static FRAME_WIDTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(MAX_FRAME_WIDTH);
+
+pub fn frame_width() -> u32 {
+    FRAME_WIDTH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_frame_width(width: u32) {
+    FRAME_WIDTH.store(width, std::sync::atomic::Ordering::Relaxed);
+}
 pub const JPEG_QUALITY: u8 = 70;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn common_layouts_ignore_alpha_and_padding_between_rows() {
+        let data = [
+            1, 2, 3, 91, 4, 5, 6, 92, 81, 82, 83, // two pixels and three padding bytes
+            7, 8, 9, 93, 10, 11, 12, 94, // no padding after the last row
+        ];
+        for (format, expected) in [
+            (PixelFormat::BGRX, [3, 2, 1, 6, 5, 4, 9, 8, 7, 12, 11, 10]),
+            (PixelFormat::RGBX, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
+        ] {
+            assert_eq!(to_rgb(&data, 2, 2, 11, format).unwrap(), expected);
+            assert!(to_rgb(&data[..18], 2, 2, 11, format).is_err());
+            assert!(to_rgb(&data, 2, 2, 7, format).is_err());
+        }
+    }
+
+    #[test]
+    fn packed_bgr_keeps_its_three_byte_pixels() {
+        let bgr = PixelFormat {
+            bits_per_pixel: 24,
+            ..PixelFormat::BGRX
+        };
+        assert_eq!(to_rgb(&[1, 2, 3, 4, 5, 6], 2, 1, 6, bgr).unwrap(), [3, 2, 1, 6, 5, 4]);
+    }
 
     #[test]
     fn converts_x11_and_pipewire_layouts() {
@@ -231,6 +329,47 @@ mod tests {
         );
         assert_eq!(x11_stride(3, 32, 32), 12);
         assert_eq!(x11_stride(3, 24, 32), 12);
+    }
+
+    #[test]
+    fn frame_and_buffer_sizes() {
+        assert_eq!(frame_bytes(1920, 1080, 7680), Some(8_294_400));
+        assert_eq!(frame_bytes(4, 2, 20), Some(36), "no padding after the last row");
+        assert_eq!(frame_bytes(4, 2, 8), None, "row wider than stride");
+        assert_eq!(frame_bytes(0, 2, 8), None);
+        assert_eq!(frame_bytes(2, 0, 8), None);
+        assert_eq!(frame_bytes(usize::MAX, 2, usize::MAX), None);
+        assert_eq!(span_in(10, 5, 100), Some(15));
+        assert_eq!(span_in(95, 5, 100), Some(100));
+        assert_eq!(span_in(98, 5, 100), None, "past end of file");
+        assert_eq!(span_in(0, 0, 100), None);
+        assert_eq!(span_in(usize::MAX, 1, u64::MAX), None);
+        assert_eq!(buffer_start(4096, 100, 10, 90), Some(4106));
+        assert_eq!(buffer_start(0, 100, 0, 100), Some(0));
+        assert_eq!(buffer_start(4096, 100, 10, 91), None, "crosses buffer limit");
+        assert_eq!(buffer_start(4096, 100, 100, 1), None, "starts past buffer");
+        assert_eq!(buffer_start(0, 100, 0, 0), None);
+        assert_eq!(buffer_start(u32::MAX, u32::MAX, usize::MAX, 1), None);
+    }
+
+    #[test]
+    fn drawn_means_a_colour_byte_is_set() {
+        // 2x2, stride 12 (4 bytes of row padding).
+        let mut f = vec![0u8; 12 + 8];
+        assert!(!is_drawn(&f, 2, 2, 12), "all zeros is an undrawn buffer");
+        f[3] = 0xff;
+        f[7] = 0xff;
+        assert!(
+            !is_drawn(&f, 2, 2, 12),
+            "opaque black (alpha or padding only) is not drawn"
+        );
+        f[8] = 9;
+        assert!(!is_drawn(&f, 2, 2, 12), "row padding is ignored");
+        f[13] = 1;
+        assert!(is_drawn(&f, 2, 2, 12), "one coloured pixel in the last row");
+        assert!(!is_drawn(&f[..19], 2, 2, 12), "short buffer");
+        assert!(!is_drawn(&f, 0, 2, 12));
+        assert!(!is_drawn(&f, 4, 2, 12), "stride narrower than a row");
     }
 
     #[test]

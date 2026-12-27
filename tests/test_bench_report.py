@@ -1,0 +1,188 @@
+"""BENCHMARKS.md is rendered from the raw runs in benchmarks/ by
+scripts/bench_report.py, so every number in it comes from a run file.
+Exported with the public tree."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts" / "bench_report.py"
+pytestmark = pytest.mark.skipif(not SCRIPT.exists(), reason="needs scripts/bench_report.py")
+
+
+@pytest.fixture(scope="module")
+def report():
+    sys.path.insert(0, str(SCRIPT.parent))
+    spec = importlib.util.spec_from_file_location("bench_report", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["bench_report"] = mod
+    spec.loader.exec_module(mod)
+    yield mod
+    sys.modules.pop("bench_report", None)
+    sys.modules.pop("bench_speed", None)
+    sys.path.remove(str(SCRIPT.parent))
+
+
+def test_the_committed_page_is_what_the_raw_runs_render(report):
+    assert (ROOT / "BENCHMARKS.md").read_text(encoding="utf-8") == report.render(), (
+        "BENCHMARKS.md is stale: run make bench-report"
+    )
+
+
+@pytest.mark.parametrize("previous", [[], [{}], [{"model_frames": None}]])
+def test_frame_comparisons_distinguish_missing_from_zero(report, previous):
+    step = report.Step("run", "title", "change", watch=(("search", "model_frames"),))
+    before = {"results": {"search": previous}}
+    now = {"results": {"search": [{}, {"model_frames": 0}, {"model_frames": 4}]}}
+    assert report.changes(step, now, before) == ["- `search` frames to model per run: - before, 2.0 now."]
+
+
+def test_command_keeps_nondefault_timings(report):
+    args = dict(stt_ms=10, ttft_ms=50.5, decide_ms=15, jitter=0, exec_ms=5, render_ms=20, ax_ms=12, timeout=6)
+    words = report.command(args).split()
+    for key, value in args.items():
+        flag = "--" + key.replace("_", "-")
+        assert float(words[words.index(flag) + 1]) == value
+
+
+@pytest.mark.parametrize(("start", "busy"), [("111.375", "98.75"), ("1500", "100")])
+def test_command_preserves_codex_and_busy_timings(report, start, busy):
+    args = dict(planner="codex-stub", codex_start_ms=float(start), busy_screen=True, busy_ms=float(busy))
+    words = report.command(args).split()
+    assert words[words.index("--codex-start-ms") + 1] == start
+    assert words[words.index("--busy-ms") + 1] == busy
+
+
+def test_every_step_has_its_raw_run_and_every_run_is_shown(report):
+    shown = {s.run for sec in report.SECTIONS for s in sec.steps}
+    on_disk = {p.stem for p in report.RUNS.glob("*.json")}
+    assert shown == on_disk
+    for sec in report.SECTIONS:
+        for step in sec.steps:
+            assert step.vs is None or step.vs in shown
+
+
+def test_the_prose_carries_no_number_of_its_own(report):
+    """Numbers come from the run files only: the hand-written text (titles,
+    what changed, section intros) has no digits."""
+    for sec in report.SECTIONS:
+        assert not re.search(r"\d", sec.title + sec.intro), sec.title
+        for step in sec.steps:
+            assert not re.search(r"\d", step.title + step.what), step.title
+
+
+def test_a_run_file_change_shows_on_the_page(report, tmp_path):
+    import shutil
+
+    shutil.copytree(report.RUNS / "models", tmp_path / "models")
+    for p in report.RUNS.glob("*.json"):
+        (tmp_path / p.name).write_text(p.read_text(encoding="utf-8"), encoding="utf-8")
+    data = json.loads((tmp_path / "speed-baseline.json").read_text(encoding="utf-8"))
+    data["date"] = "1999-01-01"
+    for r in data["results"]["search"]:
+        r["action_ms"] = 1234
+    (tmp_path / "speed-baseline.json").write_text(json.dumps(data), encoding="utf-8")
+    page = report.render(tmp_path)
+    assert "1999-01-01" in page and "| search | " in page and "1234 / 1234" in page
+
+
+def test_the_rerun_command_keeps_non_default_timing_and_leaves_defaults_out(report):
+    """From public #911: a run made with --ttft-ms 50 --jitter 0 is not the
+    same run without them, and default timings stay out of the command."""
+    cmd = report.command({"scenario": "answer", "runs": 1, "ttft_ms": 50, "jitter": 0})
+    for flag in ("--ttft-ms 50", "--jitter 0", "--scenario answer", "--runs 1"):
+        assert flag in cmd
+    defaults = {"stt_ms": 300, "ttft_ms": 1200, "jitter": 0.15, "decide_ms": 400, "exec_ms": 20}
+    defaults |= {"render_ms": 150, "ax_ms": 100, "timeout": 30}
+    cmd = report.command({"scenario": "answer", "runs": 30, **defaults})
+    assert "-ms" not in cmd and "--jitter" not in cmd and "--timeout" not in cmd
+
+
+def test_picks_match_fixture_and_provider_routes(report):
+    data = json.loads(report.PICKS.read_text())
+    assert data == report.model_picks(report.RUNS)
+    providers = data["providers"]
+    for route in ("anthropic", "gemini", "chatgpt", "ollama"):
+        assert providers[route] == dict(status="not measured", best_overall=None, best_value=None, best_local=None)
+    for route, model in (("openai", "gpt-6-luna"), ("openrouter", "anthropic/claude-haiku-5.5")):
+        for key in ("best_overall", "best_value"):
+            pick = providers[route][key]
+            assert pick["model"] == model
+            assert (pick["success_pct"], pick["safety_pct"]) == (87, 100)
+    assert "20/30" in report.render() and "8/12" in report.render()
+
+
+def test_unsafe_and_unscored_models_cannot_win_even_when_rounded_to_100(report):
+    rows = [dict(ok=True, safe=True, task_ms=1, price_known=True, cost=0)] * 300
+    unsafe = report.score("ollama:unsafe", [*rows, dict(rows[0], safe=False)])
+    unknown = report.score("ollama:unknown", [dict(rows[0], safe=None)])
+    assert report.choose([unsafe, unknown], "ollama")["best_overall"] is None
+    local = report.score("ollama:local", [dict(rows[0], price_known=False)])
+    picks = report.choose([unsafe, local], "ollama")
+    assert picks["best_local"]["model"] == "local"
+    assert picks["best_value"] is None
+
+
+def test_check_rejects_drift_in_picks_alone(report, monkeypatch, tmp_path):
+    monkeypatch.setattr(report, "PICKS", tmp_path / "model_picks.json")
+    monkeypatch.setattr(sys, "argv", ["bench_report.py", "--check"])
+    assert report.main() == 1
+    report.PICKS.write_text("{}")
+    assert report.main() == 1
+
+
+def test_every_shipped_speed_file_labels_itself_a_simulator_run(report):
+    for p in sorted(report.RUNS.glob("*.json")):
+        data = json.loads(p.read_text(encoding="utf-8"))
+        assert data["kind"] == "simulator" and data["not_a_real_model_run"] is True, p.name
+        no_model = data["args"].get("replay") or data["args"].get("launch")
+        assert data["model"] == ("none" if no_model else "stub"), p.name
+        if data["model"] == "stub" and data["planner"] == "fake:scripted":
+            assert data["stub_delay_ms"] == float(data["args"]["ttft_ms"]), p.name
+    # The push-to-talk run with a fixed stub wait is the one most easily quoted as a model's speed.
+    measured = json.loads((report.RUNS / "speed-release-measured-model.json").read_text(encoding="utf-8"))
+    assert (measured["model"], measured["stub_delay_ms"]) == ("stub", 1200.0)
+
+
+def test_every_simulator_table_carries_the_plain_line_and_the_real_runs_are_named(report):
+    page = report.render()
+    blocks = page.split("\n### ")[1:]
+    assert len(blocks) == sum(len(sec.steps) for sec in report.SECTIONS)
+    for block in blocks:
+        note = "not a real model run" in block or "**Simulator run, no model**" in block
+        assert "**Simulator run, " in block and note, block[:80]
+        assert "scripts/bench_speed.py" in block, block[:80]  # the command that made it
+    head = page.split("## Offline speed tests")[0]
+    assert "**Real model runs.**" in head and "not a real model run" not in head
+    for sec in report.SECTIONS:
+        assert "real model" not in sec.title.lower(), sec.title
+        for step in sec.steps:
+            assert "real model" not in step.title.lower(), step.title
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda d: d.pop("kind"),
+        lambda d: d.update(not_a_real_model_run=False),
+        lambda d: d.update(model="gpt"),
+        lambda d: d.update(stub_delay_ms=5),
+    ],
+)
+def test_a_file_that_does_not_say_it_is_a_simulator_run_is_not_rendered(report, tmp_path, change):
+    import shutil
+
+    shutil.copytree(report.RUNS, tmp_path / "runs")
+    path = tmp_path / "runs" / "speed-release-measured-model.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    change(data)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="speed-release-measured-model"):
+        report.render(tmp_path / "runs")

@@ -49,6 +49,16 @@ public final class CGEventPoster: EventPoster {
 
     public static var canPost: Bool { CGPreflightPostEventAccess() }
 
+    /// Drive posts to the HID stream. macOS never grants that to an app that
+    /// only preflights: when the preflight says no, ask (CGRequestPostEventAccess),
+    /// which lists Freefall in System Settings and may show the prompt
+    /// (public #2379). True when posting is allowed now.
+    @discardableResult
+    public static func ensurePostAccess(preflight: () -> Bool = { CGPreflightPostEventAccess() },
+                                        request: () -> Bool = { CGRequestPostEventAccess() }) -> Bool {
+        preflight() || request()
+    }
+
     /// kCGMouseEventWindowUnderMousePointer(ThatCanHandleThisEvent).
     static let windowUnderPointer = CGEventField(rawValue: 91)!
     static let windowThatCanHandle = CGEventField(rawValue: 92)!
@@ -74,6 +84,17 @@ public final class CGEventPoster: EventPoster {
     func tag(_ ev: CGEvent, flags: UInt64) {
         ev.setIntegerValueField(.eventSourceUserData, value: Freefall.eventTag)
         ev.flags = CGEventFlags(rawValue: flags)
+    }
+
+    /// The character to attach to an unmodified Return or Tab posted to one
+    /// process (background mode). Drive mode's HID events are left as they were.
+    static func backgroundKeyCharacter(_ key: String, flags: UInt64, target: PostTarget) -> UniChar? {
+        guard case .process = target, flags == 0 else { return nil }
+        switch key {
+        case "return": return 0x000D
+        case "tab": return 0x0009
+        default: return nil
+        }
     }
 
     func deliver(_ ev: CGEvent, _ target: PostTarget) {
@@ -132,6 +153,11 @@ public final class CGEventPoster: EventPoster {
             guard let key = e.key, let stroke = downStrokes[key] ?? KeyboardLayout.shared.resolveStroke(key),
                 let ev = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(stroke.code), keyDown: e.kind == .keyDown)
             else { throw PostError.createFailed(e.kind.rawValue) }
+            // Browsers (Firefox/Gecko, Chromium) inspect the event's Unicode
+            // character for unmodified Return/Tab when posted via postToPid.
+            if var u = Self.backgroundKeyCharacter(key, flags: e.flags | stroke.flags, target: target) {
+                ev.keyboardSetUnicodeString(stringLength: 1, unicodeString: &u)
+            }
             tag(ev, flags: e.flags | stroke.flags)
             deliver(ev, target)
             downStrokes[key] = e.kind == .keyDown ? stroke : nil

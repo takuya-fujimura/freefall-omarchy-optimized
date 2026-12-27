@@ -1,0 +1,39 @@
+{
+  "id": "finder-015-path-bar",
+  "goal": "Show the path bar in Finder",
+  "app": "Finder",
+  "tags": [
+    "finder",
+    "settings",
+    "shortcut"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Finder"
+        }
+      }
+    ]
+  },
+  "check": {
+    "default_is": {
+      "domain": "com.apple.finder",
+      "key": "ShowPathbar",
+      "value": "1"
+    }
+  },
+  "oracle": [
+    {
+      "set_default": {
+        "domain": "com.apple.finder",
+        "key": "ShowPathbar",
+        "type": "bool",
+        "value": "true"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

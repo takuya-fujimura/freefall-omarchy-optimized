@@ -10,6 +10,7 @@
     (and Spanish: buscar en esta página, atrás, adelante, recargar, nueva pestaña, deshacer)
                                -> press cmd+f | cmd+[ | cmd+] | cmd+r | cmd+t | cmd+z
                                   (ctrl+f, alt+left, alt+right, ctrl+r, ctrl+t, ctrl+z off macOS)
+                                  all but undo only in a known browser (is_browser)
     press <key chord>          -> press <chord>
     click | double click | right click   -> at the pointer
     type <text>                -> type "<text>"
@@ -29,7 +30,9 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
+from pathlib import Path
 
 from .act.keys import parse_combo
 from .platforms import resolve_platform
@@ -51,7 +54,15 @@ _TASKY = re.compile(
 )
 _ARTICLE = re.compile(r"^(a|an|the|my|some|this|that|new)\b", re.I)
 _OPEN_NAME = re.compile(r"^[\w .'&+~/-]+$")
+# Folder names the client resolves itself (OpenTarget.folders): "applications
+# folder" means /Applications there, not ~/Applications.
+_CLIENT_FOLDERS = frozenset(
+    "home|home folder|desktop|documents|downloads|pictures|music|movies|public|applications".split("|")
+)
 _POLITE = re.compile(r"^(?:please\s+|hey\s+freefall[,\s]+|freefall[,\s]+|can you\s+|could you\s+)+", re.I)
+# For trailing words (also app, folder and key below), match only the last
+# separator and strip the rest. On a miss, \s+ retries at every space in a run.
+_PLEASE_SUFFIX = re.compile(r"\splease[.!]*$", re.I)
 _SCROLL = re.compile(
     r"^scroll\s+(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
     re.I,
@@ -66,8 +77,17 @@ _PAGE_SCROLL = re.compile(
 _PAGE_KEY = re.compile(r"^page\s+(up|down)$", re.I)
 _ANOTHER_PAGE = re.compile(r"^(?:another|one\s+more|next)\s+(?:full\s+)?(?:page|screen)$|^another(?:\s+one)?$", re.I)
 _TAB = re.compile(r"^(?:(?:go|switch)\s+to\s+)?(?:the\s+)?(next|previous|prev)\s+tab$", re.I)
+_SWITCH = re.compile(r"^switch\s+to\s+(.+)$", re.I)
+# "switch to <these>" is not an app: it stays with the model. Any other name
+# no app or folder has goes to the planner too (Session.switch_fallback).
+_NOT_AN_APP = frozenset(
+    {"tab", "tabs", "window", "windows", "mode", "theme", "view", "account", "profile", "desktop", "space", "screen"}
+    | {"page", "list", "grid", "column", "columns", "one", "other", "next", "previous", "last", "first"}
+    | {"incognito", "fullscreen", "full", "split", "dark", "light", "english", "language", "keyboard", "layout"}
+    | {"drive", "background", "guide", "private", "dry-run", "it", "this", "that", "them", "him", "her"}
+)
 _ZOOM = re.compile(r"^zoom\s+(in|out)$", re.I)
-_CLICK = re.compile(r"^(?:(double|right)[\s-]?)?click(?:\s+(?:here|there|it|that))?$", re.I)
+_CLICK = re.compile(r"^(?:(double|right)[\s-]+)?click(?:\s+(?:here|there|it|that))?$", re.I)
 # Common app shortcuts, English and Spanish, by exact phrasing only: anything
 # longer ("find Jev on this page", "go back to the inbox") goes to the model.
 # Each is one key chord, so nothing is typed and no text field is involved.
@@ -87,6 +107,56 @@ _SHORTCUT_PHRASES = {
     "undo": r"undo(?:\s+(?:that|it|this))?|deshac(?:er|e)(?:\s+eso)?",
 }
 _SHORTCUT = re.compile("^(?:" + "|".join(f"(?P<{name}>{rx})" for name, rx in _SHORTCUT_PHRASES.items()) + ")$", re.I)
+# These keys mean something else outside a browser: cmd+r is Run in Xcode and
+# Reply in Mail, cmd+[ outdents in code editors, cmd+t opens the Fonts panel
+# in Mail, cmd+f finds in the source, not on a page. They run locally only
+# when the app input goes to is a known browser; anywhere else (or when the
+# brain does not know the app) the phrase goes to the model. Undo is global.
+BROWSER_ONLY = frozenset({"find", "back", "forward", "reload", "new_tab"})
+# Browser app names as the clients report them (macOS localizedName, the
+# Windows and Linux target's name), lowercased, without ".exe".
+_BROWSER_NAMES = frozenset(
+    {
+        "chrome",
+        "msedge",
+        "edge",
+        "arc",
+        "orion",
+        "zen",
+        "zen browser",
+        "duckduckgo",
+        "librewolf",
+        "tor browser",
+        "mullvad browser",
+        "waterfox",
+        "floorp",
+        "vivaldi",
+        "sigmaos",
+        "dia",
+        "comet",
+        "thorium",
+        "yandex",
+        "whale",
+        "naver whale",
+        "epiphany",
+        "gnome web",
+        "konqueror",
+    }
+)
+# Families with channels and editions: "Google Chrome Canary", "Firefox
+# Developer Edition", "Safari Technology Preview", "Microsoft Edge Beta".
+_BROWSER_FAMILY = re.compile(
+    r"^(?:google\s+chrome|chromium|microsoft\s+edge|mozilla\s+firefox|firefox|safari|brave(?:\s+browser)?|opera)"
+    r"(?:\s.*)?$"
+)
+
+
+def is_browser(app: str | None) -> bool:
+    """True when `app` (a reported or target app name) is a known web browser."""
+    if not isinstance(app, str):
+        return False
+    name = re.sub(r"\.exe$", "", app.strip().lower()).strip()
+    return name in _BROWSER_NAMES or bool(_BROWSER_FAMILY.match(name))
 
 
 def _shortcut_keys(name: str, platform: str | None) -> tuple[str, ...]:
@@ -121,6 +191,7 @@ class Intent:
     count: int = 1
     scale: float = 1.0  # repeat: 1 = again, 0.5 = a little more
     pages: float = 0.0  # scroll: signed pages (down > 0); plan() turns it into pixels of the frame
+    switch: bool = False  # open: said as "switch to <name>" (a name no app has goes to the planner)
 
 
 def _quoted(s: str) -> str | None:
@@ -132,43 +203,120 @@ def _quoted(s: str) -> str | None:
     return None
 
 
+def _open_name(rest: str) -> str | None:
+    """The app or folder name in `open <rest>` or `switch to <rest>`, or None
+    when it reads like a task, a link or something that is not a name."""
+    name = re.sub(r"^(the|my)\s+", "", rest, flags=re.I).strip()
+    name = re.sub(r"\s(app|application)$", "", name, flags=re.I).strip()
+    name = re.sub(r"\sfolder$", "", name, flags=re.I).strip()
+    if (
+        not name
+        or len(name) > MAX_OPEN_CHARS
+        or len(name.split()) > 4
+        or not _OPEN_NAME.match(name)
+        or _ARTICLE.match(name)
+        or _TASKY.search(name)
+        or name.lower() in {"tab", "window", "it", "this", "that", "up", "a new tab", "new tab"}
+    ):
+        return None
+    return name
+
+
+def _home_folder(home: Path, name: str) -> str | None:
+    """The folder in `home` that `name` says, in its own spelling, or None.
+
+    One visible name only (no separator, no ".."), and never a link that
+    leads out of the home folder."""
+    if "/" in name or "\\" in name or ".." in name or name.startswith((".", "~")):
+        return None
+    if name.casefold() in _CLIENT_FOLDERS:
+        return None
+    try:
+        root = home.resolve()
+        # The exact spelling first: a disk may hold both "Projects" and "projects".
+        for entry in sorted(home.iterdir(), key=lambda p: (p.name != name, p.name)):
+            if entry.name.casefold() == name.casefold() and entry.is_dir() and entry.resolve().is_relative_to(root):
+                return entry.name
+    except OSError:
+        return None
+    return None
+
+
 def match(
     text: str,
     *,
     last_scroll: tuple[float, int, int] | None = None,
     now: float | None = None,
     platform: str | None = None,
+    app: str | None = None,
+    home: Path | None = None,
 ) -> Intent | None:
     """The instant command `text` asks for, or None (send it to the model).
 
     `last_scroll` is (time, dx, dy) of the last scroll that ran in this
     session; "again" and "a little more" match only within 15 s of it.
     `platform` (session.create; None: the brain's own OS): zoom uses ctrl off macOS.
+    `app` is the app input goes to (the target app, else the frontmost app
+    the client reports; None: unknown). Find, back, forward, reload and new
+    tab match only when it is a known browser (BROWSER_ONLY).
+    `home` is the user's home folder on a Mac (None: not known): "open my
+    Projects folder" then opens ~/Projects when that folder exists.
     """
     if not isinstance(text, str) or "\n" in text.strip() or len(text) > MAX_TYPE_CHARS + 16:
         return None
     # Do this before stripping sentence punctuation: a final dot or ! may
     # belong to the address. Keep multi-part requests on the planner path.
     request = _POLITE.sub("", text.strip())
-    request = re.sub(r",?\s+please[.!]*$", "", request, flags=re.I)
+    if please := _PLEASE_SUFFIX.search(request):
+        request = request[: please.start()].rstrip().removesuffix(",")
     if match_open := re.fullmatch(r"open\s+(.+)", request, re.I):
         rest = match_open[1]
         quoted = _quoted(rest)
         if quoted is not None or not any(c.isspace() for c in rest):
-            if link := instant_link(quoted or rest):
+            link = instant_link(quoted or rest)
+            # A dictated sentence ends in a full stop: "Open Amazon.com."
+            # Retry an unquoted bare name without one trailing period, and
+            # keep the result only when it is an https link to a host with a
+            # real TLD. Quoted addresses and anything with a path, query or
+            # fragment keep the period, which may belong to the address.
+            # App names win: "Notes." and "Safari.app." are no host, so they
+            # stay app names below. The retry runs before accepting a
+            # scheme-like reading ("example.org:8443." reads as a scheme).
+            if (
+                quoted is None
+                and rest.endswith(".")
+                and not any(c in rest for c in "/#?")
+                and (link is None or not link.startswith("https://"))
+            ):
+                retry = instant_link(rest[:-1])
+                if retry is not None and retry.startswith("https://"):
+                    link = retry
+            if link:
                 return Intent("open", text=link)
     s = request.replace("’", "'").rstrip(" .!").strip()
     if not s:
         return None
     low = s.lower()
-    verb, _, rest = s.partition(" ")
-    verb = verb.lower()
-    rest = rest.strip()
+    # Split the verb on any whitespace run, not just a literal space: pasted
+    # or dictated text may carry a tab or nonbreaking space after the verb
+    # ("press\tcmd+t"), which must not send the command to the model (#422).
+    verb_match = re.match(r"^(\S+)(?:\s+(.*))?$", s, re.S)
+    if verb_match is None:
+        return None
+    verb = verb_match.group(1).lower()
+    rest = (verb_match.group(2) or "").strip()
 
     # Quoted words are text to act on, never a shortcut ("search 'undo'").
     if not any(q in s for q in "\"'“”‘«»"):
-        m = _SHORTCUT.match(low.lstrip("¡¿").strip())
+        # Dictation and some keyboards send decomposed accents ("atra" plus a
+        # combining acute), which the phrases below never match. Normalise
+        # only this copy: the text that gets typed must stay as it was sent.
+        m = _SHORTCUT.match(unicodedata.normalize("NFC", low).lstrip("¡¿").strip())
         if m and m.lastgroup:
+            if m.lastgroup in BROWSER_ONLY and not is_browser(app):
+                # Not here, and not as anything else either: "open the find
+                # bar" must not become `open "find bar"`.
+                return None
             return Intent("press", keys=_shortcut_keys(m.lastgroup, platform))
 
     if verb == "type" and rest:
@@ -186,20 +334,24 @@ def match(
         return Intent("type", text=body)
 
     if verb == "open" and rest:
-        name = re.sub(r"^(the|my)\s+", "", rest, flags=re.I).strip()
-        name = re.sub(r"\s+(app|application)$", "", name, flags=re.I).strip()
-        name = re.sub(r"\s+folder$", "", name, flags=re.I).strip()
-        if (
-            not name
-            or len(name) > MAX_OPEN_CHARS
-            or len(name.split()) > 4
-            or not _OPEN_NAME.match(name)
-            or _ARTICLE.match(name)
-            or _TASKY.search(name)
-            or name.lower() in {"tab", "window", "it", "this", "that", "up", "a new tab", "new tab"}
-        ):
+        name = _open_name(rest)
+        if not name:
             return None
+        # "open my Projects folder": ~/Projects when that folder exists (open only, not switch).
+        said = re.sub(r"^(the|my)\s+", "", rest, flags=re.I).strip()
+        said = re.sub(r"\s(app|application)$", "", said, flags=re.I).strip()
+        folder = re.search(r"\sfolder$", said, flags=re.I) is not None
+        if folder and home is not None and (found := _home_folder(home, name)):
+            return Intent("open", text="~/" + found)
         return Intent("open", text=name)
+
+    # "switch to Safari": the app, as `open` (it opens the app or switches
+    # to it). Tabs, windows, modes and the like go to the model.
+    if (to := _SWITCH.match(s)) and not _TAB.match(low):
+        name = _open_name(to[1])
+        if name and "." not in name and "/" not in name and not set(name.lower().split()) & _NOT_AN_APP:
+            return Intent("open", text=name, switch=True)
+        return None
 
     m = _SCROLL.match(low)
     if m:
@@ -249,7 +401,7 @@ def match(
 
     if verb == "press" and rest:
         chord = re.sub(r"^(the\s+)", "", rest, flags=re.I)
-        chord = re.sub(r"\s+(key|keys)$", "", chord, flags=re.I).strip()
+        chord = re.sub(r"\s(key|keys)$", "", chord, flags=re.I).strip()
         words = chord.replace("+", " ").split()
         if not words or len(words) > 5:
             return None
@@ -325,6 +477,10 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
     raise InstantError(f"unknown instant command {k!r}")
 
 
+def _finite_number(v: object) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
 def pointer_in_frame(gx: float, gy: float, frame, displays: dict) -> tuple[int, int] | None:
     """Global Quartz point -> pixels of `frame`, or None when outside it.
 
@@ -332,20 +488,23 @@ def pointer_in_frame(gx: float, gy: float, frame, displays: dict) -> tuple[int, 
     global points; a whole-display frame maps through its display's origin
     and size from `session.create`.
     """
-    if not (isinstance(gx, (int, float)) and isinstance(gy, (int, float)) and math.isfinite(gx) and math.isfinite(gy)):
+    if not (_finite_number(gx) and _finite_number(gy)):
         return None
     region = frame.meta.get("region")
-    if isinstance(region, list) and len(region) == 4 and all(isinstance(v, (int, float)) for v in region):
+    if isinstance(region, list) and len(region) == 4 and all(_finite_number(v) for v in region):
         ox, oy, w_pt, h_pt = region
     else:
         d = displays.get(frame.meta.get("display"))
         if not d:
             return None
         try:
-            ox, oy = float(d["origin"][0]), float(d["origin"][1])
-            w_pt, h_pt = float(d["width_pt"]), float(d["height_pt"])
-        except (KeyError, IndexError, TypeError, ValueError):
+            ox, oy = d["origin"][0], d["origin"][1]
+            w_pt, h_pt = d["width_pt"], d["height_pt"]
+        except (KeyError, IndexError, TypeError):
             return None
+        if not all(_finite_number(v) for v in (ox, oy, w_pt, h_pt)):
+            return None
+        ox, oy, w_pt, h_pt = float(ox), float(oy), float(w_pt), float(h_pt)
     if not (w_pt > 0 and h_pt > 0):
         return None
     lx, ly = gx - ox, gy - oy

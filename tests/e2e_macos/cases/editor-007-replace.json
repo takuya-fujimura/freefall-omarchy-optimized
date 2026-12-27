@@ -1,0 +1,46 @@
+{
+  "id": "editor-007-replace",
+  "goal": "Use find and replace to change every black to navy in style.css, then save",
+  "app": "Code editor",
+  "tags": [
+    "editor",
+    "shortcut"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_file": {
+          "path": "~/Projects/web/style.css",
+          "app": "Code editor"
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "file_contains": {
+          "path": "~/Projects/web/style.css",
+          "text": "navy"
+        }
+      },
+      {
+        "file_lacks": {
+          "path": "~/Projects/web/style.css",
+          "text": "black"
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "write_file": {
+        "path": "~/Projects/web/style.css",
+        "text": "body { color: navy; }\nh1 { color: navy; }\n"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

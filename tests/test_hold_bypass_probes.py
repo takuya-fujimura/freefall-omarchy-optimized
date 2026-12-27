@@ -43,7 +43,7 @@ MAC_SPLITS = [
     # split across other actions
     ["hold cmd", "wait 100", "press delete"],
     ["hold cmd", "move 10 10", "hold mouse", "press delete"],
-    ["hold cmd", "press q", "press delete"],
+    ["hold cmd", "press t", "press delete"],
     ["hold cmd", "hold shift", "release shift", "press delete"],
     ["hold cmd", "move 10 10", "hold mouse", "release mouse", "press delete"],
 ]
@@ -59,15 +59,27 @@ def gate(platform="macos", **kw):
     return SafetyGate(FakeDecider({"risk": 0}), live=True, platform=platform, **kw)
 
 
+# Keyboard focus in a text field, as the brain plans it for key lines: these
+# probes are about the delete shortcuts, so a plain Delete there runs, as it
+# did before the Delete floor. With focus unknown or outside a
+# text input, a plain Delete asks (tests/test_gate_bypasses.py).
+FIELD = [{"role": "AXTextField", "title": "Name"}]
+
+
+async def check(g, line):
+    cmd = parse_line(line)
+    return await g.finalize(cmd, await g.assess(cmd, focus=FIELD))
+
+
 async def in_order(g, lines):
-    return [await g.check(parse_line(line)) for line in lines]
+    return [await check(g, line) for line in lines]
 
 
 async def streamed(g, lines):
     """Assess every line at once, before any has run, then finalize in
     order: what the brain does with a streamed turn."""
     cmds = [parse_line(line) for line in lines]
-    assessed = await asyncio.gather(*(g.assess(c) for c in cmds))
+    assessed = await asyncio.gather(*(g.assess(c, focus=FIELD) for c in cmds))
     return [await g.finalize(c, v) for c, v in zip(cmds, assessed)]
 
 
@@ -129,7 +141,7 @@ def wire_check(reported, lines, confirmations=True, platform="macos"):
                 return False
 
             g.confirm = confirm
-            return [await g.check(parse_line(line)) for line in lines], asked
+            return [await check(g, line) for line in lines], asked
         finally:
             s.tasks.close()
 
@@ -191,9 +203,9 @@ def test_a_declined_hold_is_not_held(monkeypatch, platform, modifier):
 
     async def go():
         g = gate(platform)
-        await g.check(parse_line("hold delete"))
-        declined = await g.check(parse_line(f"hold {modifier}"))  # asks (it joins delete), nobody confirms
-        return declined, g.held, await g.check(parse_line("release delete"))
+        await check(g, "hold delete")
+        declined = await check(g, f"hold {modifier}")  # asks (it joins delete), nobody confirms
+        return declined, g.held, await check(g, "release delete")
 
     declined, held, _ = asyncio.run(go())
     assert declined.action == "deny" and modifier not in held
@@ -210,6 +222,6 @@ def test_confirmations_off_allows_and_names_the_shortcut(monkeypatch, platform, 
     assert verdicts[-1].reason == f"{named} (confirmations off)"
 
 
-@pytest.mark.parametrize("lines", [["hold cmd", "press q"], ["hold shift", "press delete"], ["hold cmd", "hold up"]])
+@pytest.mark.parametrize("lines", [["hold cmd", "press t"], ["hold shift", "press delete"], ["hold cmd", "hold up"]])
 def test_held_keys_that_make_no_delete_shortcut_do_not_ask(lines):
     assert [v.action for v in asyncio.run(in_order(gate(), lines))] == ["allow"] * len(lines)

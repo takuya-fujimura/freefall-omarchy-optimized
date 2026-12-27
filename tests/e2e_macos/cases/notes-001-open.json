@@ -1,0 +1,38 @@
+{
+  "id": "notes-001-open",
+  "goal": "Open Notes",
+  "app": "Notes",
+  "tags": [
+    "notes",
+    "open-app"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "quit_app": {
+          "app": "Notes"
+        }
+      },
+      {
+        "open_app": {
+          "app": "Finder"
+        }
+      }
+    ]
+  },
+  "check": {
+    "front_app": {
+      "app": "Notes"
+    }
+  },
+  "oracle": [
+    {
+      "open_app": {
+        "app": "Notes"
+      }
+    }
+  ],
+  "timeout_s": 60,
+  "confirm": null
+}

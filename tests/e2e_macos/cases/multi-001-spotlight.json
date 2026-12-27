@@ -1,0 +1,39 @@
+{
+  "id": "multi-001-spotlight",
+  "goal": "Use Spotlight to open TextEdit",
+  "app": "TextEdit",
+  "tags": [
+    "textedit",
+    "shortcut",
+    "open-app"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "quit_app": {
+          "app": "TextEdit"
+        }
+      },
+      {
+        "open_app": {
+          "app": "Finder"
+        }
+      }
+    ]
+  },
+  "check": {
+    "front_app": {
+      "app": "TextEdit"
+    }
+  },
+  "oracle": [
+    {
+      "open_app": {
+        "app": "TextEdit"
+      }
+    }
+  ],
+  "timeout_s": 60,
+  "confirm": null
+}

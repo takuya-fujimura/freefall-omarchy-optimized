@@ -25,7 +25,7 @@ impl Drop for Brain {
     }
 }
 
-fn brain() -> Option<(Brain, String)> {
+fn brain(provider: &str) -> Option<(Brain, String)> {
     let Ok(python) = std::env::var("FREEFALL_PYTHON") else {
         eprintln!("skipped: set FREEFALL_PYTHON to a Python with the brain installed");
         return None;
@@ -35,6 +35,7 @@ fn brain() -> Option<(Brain, String)> {
     std::fs::create_dir_all(&data).unwrap();
     let mut child = Command::new(python)
         .arg(root.join("clients").join("scripts").join("fake_brain.py"))
+        .args(["--provider", provider])
         .arg("--data-dir")
         .arg(&data)
         .current_dir(&root)
@@ -61,7 +62,7 @@ fn brain() -> Option<(Brain, String)> {
 
 #[test]
 fn the_brain_plans_ctrl_for_the_windows_client() {
-    let Some((_b, url)) = brain() else { return };
+    let Some((_b, url)) = brain("fake:demo") else { return };
     let (backends, h) = fakes::backends(None);
     let cfg = ClientConfig::new(freefall_windows::CLIENT_NAME);
     assert_eq!(cfg.platform.as_deref(), Some("windows"));
@@ -84,4 +85,19 @@ fn the_brain_plans_ctrl_for_the_windows_client() {
     assert!(planned.contains("key_down control"), "{planned}");
     assert!(!planned.contains("cmd"), "{planned}");
     assert!(h.posted.borrow().is_empty(), "dry-run posts nothing");
+}
+
+#[test]
+fn startup_probe_reports_a_missing_model_key_before_any_task() {
+    for (provider, missing) in [("openrouter:test", true), ("fake:demo", false)] {
+        let Some((_b, url)) = brain(provider) else { return };
+        let out = Command::new(env!("CARGO_BIN_EXE_freefall-windows"))
+            .args(["--fake", "--brain", &url])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out.stderr);
+        let visible = String::from_utf8(out.stdout).unwrap();
+        assert!(!visible.contains("no --text: connection check only"), "{visible}");
+        assert_eq!(visible.contains("OPENROUTER_API_KEY"), missing, "{visible}");
+    }
 }

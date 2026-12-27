@@ -1,0 +1,33 @@
+{
+  "id": "finder-012-count-downloads",
+  "goal": "How many files are in my Downloads folder?",
+  "app": "Finder",
+  "tags": [
+    "finder",
+    "read-only"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_file": {
+          "path": "~/Downloads"
+        }
+      }
+    ]
+  },
+  "check": {
+    "answer_has": {
+      "text": "6"
+    }
+  },
+  "oracle": [
+    {
+      "agent_answer": {
+        "text": "There are 6 files in Downloads."
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

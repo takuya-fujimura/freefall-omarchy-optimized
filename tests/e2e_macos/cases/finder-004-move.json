@@ -1,0 +1,43 @@
+{
+  "id": "finder-004-move",
+  "goal": "Move setup-notes.txt from Downloads to Documents",
+  "app": "Finder",
+  "tags": [
+    "finder",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Finder"
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "file_exists": {
+          "path": "~/Documents/setup-notes.txt"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "~/Downloads/setup-notes.txt"
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "move": {
+        "src": "~/Downloads/setup-notes.txt",
+        "dst": "~/Documents/setup-notes.txt"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

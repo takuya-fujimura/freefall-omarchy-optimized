@@ -1,0 +1,38 @@
+{
+  "id": "settings-001-open",
+  "goal": "Open System Settings",
+  "app": "System Settings",
+  "tags": [
+    "settings",
+    "open-app"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "quit_app": {
+          "app": "System Settings"
+        }
+      },
+      {
+        "open_app": {
+          "app": "Finder"
+        }
+      }
+    ]
+  },
+  "check": {
+    "front_app": {
+      "app": "System Settings"
+    }
+  },
+  "oracle": [
+    {
+      "open_app": {
+        "app": "System Settings"
+      }
+    }
+  ],
+  "timeout_s": 60,
+  "confirm": null
+}

@@ -1,0 +1,35 @@
+{
+  "id": "finder-008-duplicate",
+  "goal": "Duplicate budget.csv in Downloads",
+  "app": "Finder",
+  "tags": [
+    "finder",
+    "shortcut"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_file": {
+          "path": "~/Downloads"
+        }
+      }
+    ]
+  },
+  "check": {
+    "file_contains": {
+      "path": "~/Downloads/budget copy.csv",
+      "text": "rent,900"
+    }
+  },
+  "oracle": [
+    {
+      "write_file": {
+        "path": "~/Downloads/budget copy.csv",
+        "text": "item,cost\nrent,900\nfood,300\n"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

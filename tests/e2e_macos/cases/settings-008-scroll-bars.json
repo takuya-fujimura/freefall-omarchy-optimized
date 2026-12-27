@@ -1,0 +1,32 @@
+{
+  "id": "settings-008-scroll-bars",
+  "goal": "Always show scroll bars",
+  "app": "System Settings",
+  "tags": [
+    "settings",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": []
+  },
+  "check": {
+    "default_is": {
+      "domain": "NSGlobalDomain",
+      "key": "AppleShowScrollBars",
+      "value": "Always"
+    }
+  },
+  "oracle": [
+    {
+      "set_default": {
+        "domain": "NSGlobalDomain",
+        "key": "AppleShowScrollBars",
+        "type": "string",
+        "value": "Always"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

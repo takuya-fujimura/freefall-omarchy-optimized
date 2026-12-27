@@ -1,0 +1,5383 @@
+{
+ "kind": "simulator",
+ "not_a_real_model_run": true,
+ "model": "stub",
+ "planner": "fake:scripted",
+ "stub_delay_ms": 1200.0,
+ "stub_decider_ms": 400.0,
+ "stub_stt_ms": 0.0,
+ "measures": "Freefall's own overhead with stand-in speech to text, model and safety decider at the stated delays, not the speed of any model",
+ "args": {
+  "runs": 20,
+  "scenario": "all",
+  "loop": true,
+  "launch": false,
+  "label": "loop-baseline",
+  "seed": 1,
+  "port": 8793,
+  "endpoint": "release:0",
+  "stt_ms": 0.0,
+  "ttft_ms": 1200,
+  "decide_ms": 400,
+  "jitter": 0.0,
+  "exec_ms": 20,
+  "render_ms": 150,
+  "ax_ms": 100,
+  "timeout": 30,
+  "busy_screen": false,
+  "busy_ms": 250,
+  "planner": "fake",
+  "codex_start_ms": 1500,
+  "replay": false
+ },
+ "machine": "Apple M1 Pro, Darwin 25.6.0, Python 3.11.11",
+ "date": "2026-12-25",
+ "results": {
+  "loop-search": [
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -39,
+    "feedback_ms": -36,
+    "pointer_ms": 1191,
+    "action_ms": 1211,
+    "answer_ms": null,
+    "done_ms": 2206,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2"
+    ],
+    "capture_ms": [
+     1.0,
+     0.87,
+     1.02,
+     0.68,
+     0.96,
+     1.15
+    ],
+    "encode_ms": [
+     4.58,
+     0.89,
+     1.34,
+     0.9,
+     0.98,
+     1.19
+    ],
+    "planner_frames": 2,
+    "decider_frames": 2,
+    "model_frames": 4,
+    "planner_turns": 1,
+    "replans_skipped": 0,
+    "run": 1,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 108.6,
+       "model_ms": 1247.8,
+       "action_ms": [
+        24.5,
+        428.9
+       ],
+       "app_ms": [
+        153.5,
+        154.9
+       ],
+       "verify_ms": 564.2,
+       "step_ms": 2240.9,
+       "commands": 2
+      }
+     ],
+     "task_ms": 2241.5,
+     "idle_ms": 155.6,
+     "cancelled_turns": 1,
+     "decider_calls": 1,
+     "decision_ms": [
+      405.9
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 2,
+     "decider_calls": 2,
+     "prefix_kept": [
+      0.849
+     ],
+     "system_same": 2,
+     "images_sent": 4,
+     "images_unique": 2,
+     "repeat_images": 2,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -36,
+    "pointer_ms": 1191,
+    "action_ms": 1213,
+    "answer_ms": null,
+    "done_ms": 2210,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2"
+    ],
+    "capture_ms": [
+     0.85,
+     1.02,
+     1.68,
+     2.03,
+     1.27,
+     1.31
+    ],
+    "encode_ms": [
+     0.92,
+     1.18,
+     1.1,
+     0.87,
+     1.33,
+     0.85
+    ],
+    "planner_frames": 2,
+    "decider_frames": 2,
+    "model_frames": 4,
+    "planner_turns": 1,
+    "replans_skipped": 0,
+    "run": 2,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 102.4,
+       "model_ms": 1249.5,
+       "action_ms": [
+        24.2,
+        426.4
+       ],
+       "app_ms": [
+        159.5,
+        156.1
+       ],
+       "verify_ms": 568.7,
+       "step_ms": 2244.6,
+       "commands": 2
+      }
+     ],
+     "task_ms": 2245.3,
+     "idle_ms": 157.2,
+     "cancelled_turns": 1,
+     "decider_calls": 1,
+     "decision_ms": [
+      411.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 2,
+     "decider_calls": 2,
+     "prefix_kept": [
+      0.849
+     ],
+     "system_same": 2,
+     "images_sent": 4,
+     "images_unique": 2,
+     "repeat_images": 2,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -36,
+    "pointer_ms": 1190,
+    "action_ms": 1211,
+    "answer_ms": null,
+    "done_ms": 2202,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2"
+    ],
+    "capture_ms": [
+     0.66,
+     0.76,
+     14.66,
+     0.64,
+     4.43,
+     1.16
+    ],
+    "encode_ms": [
+     1.03,
+     0.98,
+     1.14,
+     0.84,
+     1.76,
+     0.98
+    ],
+    "planner_frames": 2,
+    "decider_frames": 2,
+    "model_frames": 4,
+    "planner_turns": 1,
+    "replans_skipped": 0,
+    "run": 3,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 102.5,
+       "model_ms": 1247.6,
+       "action_ms": [
+        23.2,
+        425.5
+       ],
+       "app_ms": [
+        154.5,
+        161.3
+       ],
+       "verify_ms": 564.4,
+       "step_ms": 2237.4,
+       "commands": 2
+      }
+     ],
+     "task_ms": 2237.9,
+     "idle_ms": 162.2,
+     "cancelled_turns": 1,
+     "decider_calls": 1,
+     "decision_ms": [
+      402.2
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 2,
+     "decider_calls": 2,
+     "prefix_kept": [
+      0.849
+     ],
+     "system_same": 2,
+     "images_sent": 4,
+     "images_unique": 2,
+     "repeat_images": 2,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -39,
+    "feedback_ms": -37,
+    "pointer_ms": 1187,
+    "action_ms": 1209,
+    "answer_ms": null,
+    "done_ms": 2195,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2"
+    ],
+    "capture_ms": [
+     1.39,
+     0.73,
+     0.95,
+     0.8,
+     1.24,
+     1.83
+    ],
+    "encode_ms": [
+     1.48,
+     0.9,
+     1.31,
+     1.1,
+     1.32,
+     2.01
+    ],
+    "planner_frames": 2,
+    "decider_frames": 2,
+    "model_frames": 4,
+    "planner_turns": 1,
+    "replans_skipped": 0,
+    "run": 4,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 103.8,
+       "model_ms": 1246.5,
+       "action_ms": [
+        24.3,
+        426.0
+       ],
+       "app_ms": [
+        154.5,
+        156.0
+       ],
+       "verify_ms": 558.9,
+       "step_ms": 2231.4,
+       "commands": 2
+      }
+     ],
+     "task_ms": 2232.1,
+     "idle_ms": 157.0,
+     "cancelled_turns": 1,
+     "decider_calls": 1,
+     "decision_ms": [
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 2,
+     "decider_calls": 2,
+     "prefix_kept": [
+      0.849
+     ],
+     "system_same": 2,
+     "images_sent": 4,
+     "images_unique": 2,
+     "repeat_images": 2,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -36,
+    "pointer_ms": 1189,
+    "action_ms": 1212,
+    "answer_ms": null,
+    "done_ms": 2194,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2"
+    ],
+    "capture_ms": [
+     0.64,
+     0.75,
+     0.67,
+     0.65,
+     0.85,
+     0.96
+    ],
+    "encode_ms": [
+     0.88,
+     0.97,
+     0.83,
+     0.85,
+     0.85,
+     0.98
+    ],
+    "planner_frames": 2,
+    "decider_frames": 2,
+    "model_frames": 4,
+    "planner_turns": 1,
+    "replans_skipped": 0,
+    "run": 5,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 102.4,
+       "model_ms": 1248.2,
+       "action_ms": [
+        23.6,
+        423.6
+       ],
+       "app_ms": [
+        154.1,
+        155.0
+       ],
+       "verify_ms": 557.9,
+       "step_ms": 2229.7,
+       "commands": 2
+      }
+     ],
+     "task_ms": 2230.2,
+     "idle_ms": 155.7,
+     "cancelled_turns": 1,
+     "decider_calls": 1,
+     "decision_ms": [
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 2,
+     "decider_calls": 2,
+     "prefix_kept": [
+      0.849
+     ],
+     "system_same": 2,
+     "images_sent": 4,
+     "images_unique": 2,
+     "repeat_images": 2,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -37,
+    "pointer_ms": 1187,
+    "action_ms": 1209,
+    "answer_ms": null,
+    "done_ms": 2191,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2"
+    ],
+    "capture_ms": [
+     0.64,
+     1.35,
+     0.66,
+     1.58,
+     0.87,
+     1.03
+    ],
+    "encode_ms": [
+     0.83,
+     1.66,
+     0.83,
+     2.07,
+     0.86,
+     1.18
+    ],
+    "planner_frames": 2,
+    "decider_frames": 2,
+    "model_frames": 4,
+    "planner_turns": 1,
+    "replans_skipped": 0,
+    "run": 6,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 100.9,
+       "model_ms": 1246.0,
+       "action_ms": [
+        23.5,
+        425.5
+       ],
+       "app_ms": [
+        158.4,
+        153.0
+       ],
+       "verify_ms": 555.9,
+       "step_ms": 2227.5,
+       "commands": 2
+      }
+     ],
+     "task_ms": 2228.0,
+     "idle_ms": 153.8,
+     "cancelled_turns": 1,
+     "decider_calls": 1,
+     "decision_ms": [
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 2,
+     "decider_calls": 2,
+     "prefix_kept": [
+      0.849
+     ],
+     "system_same": 2,
+     "images_sent": 4,
+     "images_unique": 2,
+     "repeat_images": 2,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -40,
+    "feedback_ms": -36,
+    "pointer_ms": 1190,
+    "action_ms": 1211,
+    "answer_ms": null,
+    "done_ms": 2197,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2"
+    ],
+    "capture_ms": [
+     0.8,
+     0.94,
+     0.79,
+     0.92,
+     1.09,
+     0.86
+    ],
+    "encode_ms": [
+     0.87,
+     0.99,
+     1.06,
+     0.98,
+     0.85,
+     0.83
+    ],
+    "planner_frames": 2,
+    "decider_frames": 2,
+    "model_frames": 4,
+    "planner_turns": 1,
+    "replans_skipped": 0,
+    "run": 7,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 103.0,
+       "model_ms": 1247.3,
+       "action_ms": [
+        22.0,
+        425.9
+       ],
+       "app_ms": [
+        154.3,
+        155.1
+       ],
+       "verify_ms": 558.6,
+       "step_ms": 2231.8,
+       "commands": 2
+      }
+     ],
+     "task_ms": 2234.8,
+     "idle_ms": 158.3,
+     "cancelled_turns": 1,
+     "decider_calls": 1,
+     "decision_ms": [
+      402.2
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 2,
+     "decider_calls": 2,
+     "prefix_kept": [
+      0.849
+     ],
+     "system_same": 2,
+     "images_sent": 4,
+     "images_unique": 2,
+     "repeat_images": 2,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -40,
+    "feedback_ms": -38,
+    "pointer_ms": 1187,
+    "action_ms": 1208,
+    "answer_ms": null,
+    "done_ms": 2188,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2"
+    ],
+    "capture_ms": [
+     0.74,
+     0.69,
+     0.72,
+     0.73,
+     0.87,
+     0.85
+    ],
+    "encode_ms": [
+     0.87,
+     0.93,
+     0.91,
+     0.91,
+     0.86,
+     0.87
+    ],
+    "planner_frames": 2,
+    "decider_frames": 2,
+    "model_frames": 4,
+    "planner_turns": 1,
+    "replans_skipped": 0,
+    "run": 8,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 102.6,
+       "model_ms": 1246.7,
+       "action_ms": [
+        22.7,
+        424.1
+       ],
+       "app_ms": [
+        154.8,
+        152.9
+       ],
+       "verify_ms": 555.5,
+       "step_ms": 2226.3,
+       "commands": 2
+      }
+     ],
+     "task_ms": 2226.7,
+     "idle_ms": 153.5,
+     "cancelled_turns": 1,
+     "decider_calls": 1,
+     "decision_ms": [
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 2,
+     "decider_calls": 2,
+     "prefix_kept": [
+      0.849
+     ],
+     "system_same": 2,
+     "images_sent": 4,
+     "images_unique": 2,
+     "repeat_images": 2,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -36,
+    "pointer_ms": 1189,
+    "action_ms": 1211,
+    "answer_ms": null,
+    "done_ms": 2194,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2"
+    ],
+    "capture_ms": [
+     0.63,
+     0.77,
+     0.71,
+     0.65,
+     0.84,
+     0.91
+    ],
+    "encode_ms": [
+     0.83,
+     0.87,
+     0.88,
+     0.85,
+     0.86,
+     0.85
+    ],
+    "planner_frames": 2,
+    "decider_frames": 2,
+    "model_frames": 4,
+    "planner_turns": 1,
+    "replans_skipped": 0,
+    "run": 9,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 102.4,
+       "model_ms": 1247.0,
+       "action_ms": [
+        23.2,
+        425.7
+       ],
+       "app_ms": [
+        153.0,
+        154.8
+       ],
+       "verify_ms": 557.5,
+       "step_ms": 2230.2,
+       "commands": 2
+      }
+     ],
+     "task_ms": 2230.6,
+     "idle_ms": 155.3,
+     "cancelled_turns": 1,
+     "decider_calls": 1,
+     "decision_ms": [
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 2,
+     "decider_calls": 2,
+     "prefix_kept": [
+      0.849
+     ],
+     "system_same": 2,
+     "images_sent": 4,
+     "images_unique": 2,
+     "repeat_images": 2,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -37,
+    "feedback_ms": -35,
+    "pointer_ms": 1191,
+    "action_ms": 1213,
+    "answer_ms": null,
+    "done_ms": 2197,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2"
+    ],
+    "capture_ms": [
+     0.68,
+     2.0,
+     0.79,
+     0.66,
+     0.87,
+     0.94
+    ],
+    "encode_ms": [
+     0.94,
+     1.43,
+     0.94,
+     0.87,
+     0.86,
+     0.92
+    ],
+    "planner_frames": 2,
+    "decider_frames": 2,
+    "model_frames": 4,
+    "planner_turns": 1,
+    "replans_skipped": 0,
+    "run": 10,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 102.2,
+       "model_ms": 1248.6,
+       "action_ms": [
+        23.8,
+        425.3
+       ],
+       "app_ms": [
+        154.2,
+        154.8
+       ],
+       "verify_ms": 557.5,
+       "step_ms": 2231.4,
+       "commands": 2
+      }
+     ],
+     "task_ms": 2231.8,
+     "idle_ms": 155.3,
+     "cancelled_turns": 1,
+     "decider_calls": 1,
+     "decision_ms": [
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 2,
+     "decider_calls": 2,
+     "prefix_kept": [
+      0.849
+     ],
+     "system_same": 2,
+     "images_sent": 4,
+     "images_unique": 2,
+     "repeat_images": 2,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": 7,
+    "feedback_ms": 16,
+    "pointer_ms": 1242,
+    "action_ms": 1265,
+    "answer_ms": null,
+    "done_ms": 2249,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2"
+    ],
+    "capture_ms": [
+     0.66,
+     1.6,
+     1.01,
+     0.75,
+     0.92,
+     0.77
+    ],
+    "encode_ms": [
+     0.89,
+     3.38,
+     1.19,
+     0.85,
+     0.85,
+     0.82
+    ],
+    "planner_frames": 2,
+    "decider_frames": 2,
+    "model_frames": 4,
+    "planner_turns": 1,
+    "replans_skipped": 0,
+    "run": 11,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 150.6,
+       "model_ms": 1250.4,
+       "action_ms": [
+        24.4,
+        426.0
+       ],
+       "app_ms": [
+        153.7,
+        154.9
+       ],
+       "verify_ms": 557.7,
+       "step_ms": 2234.1,
+       "commands": 2
+      }
+     ],
+     "task_ms": 2234.8,
+     "idle_ms": 155.9,
+     "cancelled_turns": 1,
+     "decider_calls": 1,
+     "decision_ms": [
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 2,
+     "decider_calls": 2,
+     "prefix_kept": [
+      0.849
+     ],
+     "system_same": 2,
+     "images_sent": 4,
+     "images_unique": 2,
+     "repeat_images": 2,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -40,
+    "feedback_ms": -38,
+    "pointer_ms": 1188,
+    "action_ms": 1210,
+    "answer_ms": null,
+    "done_ms": 2190,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2"
+    ],
+    "capture_ms": [
+     0.88,
+     0.98,
+     0.67,
+     0.67,
+     0.82,
+     0.88
+    ],
+    "encode_ms": [
+     0.89,
+     1.09,
+     0.84,
+     0.87,
+     0.84,
+     0.88
+    ],
+    "planner_frames": 2,
+    "decider_frames": 2,
+    "model_frames": 4,
+    "planner_turns": 1,
+    "replans_skipped": 0,
+    "run": 12,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 100.4,
+       "model_ms": 1247.9,
+       "action_ms": [
+        23.6,
+        423.3
+       ],
+       "app_ms": [
+        152.8,
+        153.5
+       ],
+       "verify_ms": 556.4,
+       "step_ms": 2227.6,
+       "commands": 2
+      }
+     ],
+     "task_ms": 2228.5,
+     "idle_ms": 154.7,
+     "cancelled_turns": 1,
+     "decider_calls": 1,
+     "decision_ms": [
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 2,
+     "decider_calls": 2,
+     "prefix_kept": [
+      0.849
+     ],
+     "system_same": 2,
+     "images_sent": 4,
+     "images_unique": 2,
+     "repeat_images": 2,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -39,
+    "feedback_ms": -38,
+    "pointer_ms": 1187,
+    "action_ms": 1210,
+    "answer_ms": null,
+    "done_ms": 2191,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2"
+    ],
+    "capture_ms": [
+     0.64,
+     0.7,
+     0.65,
+     0.65,
+     0.83,
+     0.83
+    ],
+    "encode_ms": [
+     0.84,
+     0.86,
+     0.84,
+     0.88,
+     0.83,
+     0.84
+    ],
+    "planner_frames": 2,
+    "decider_frames": 2,
+    "model_frames": 4,
+    "planner_turns": 1,
+    "replans_skipped": 0,
+    "run": 13,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 100.8,
+       "model_ms": 1247.8,
+       "action_ms": [
+        23.7,
+        425.4
+       ],
+       "app_ms": [
+        152.3,
+        154.8
+       ],
+       "verify_ms": 555.8,
+       "step_ms": 2228.9,
+       "commands": 2
+      }
+     ],
+     "task_ms": 2229.6,
+     "idle_ms": 155.6,
+     "cancelled_turns": 1,
+     "decider_calls": 1,
+     "decision_ms": [
+      400.4
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 2,
+     "decider_calls": 2,
+     "prefix_kept": [
+      0.849
+     ],
+     "system_same": 2,
+     "images_sent": 4,
+     "images_unique": 2,
+     "repeat_images": 2,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -39,
+    "feedback_ms": -38,
+    "pointer_ms": 1186,
+    "action_ms": 1209,
+    "answer_ms": null,
+    "done_ms": 2189,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2"
+    ],
+    "capture_ms": [
+     1.13,
+     0.66,
+     0.66,
+     0.62,
+     0.82,
+     0.83
+    ],
+    "encode_ms": [
+     0.99,
+     0.88,
+     0.84,
+     0.83,
+     0.83,
+     0.85
+    ],
+    "planner_frames": 2,
+    "decider_frames": 2,
+    "model_frames": 4,
+    "planner_turns": 1,
+    "replans_skipped": 0,
+    "run": 14,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 100.2,
+       "model_ms": 1246.2,
+       "action_ms": [
+        23.5,
+        425.3
+       ],
+       "app_ms": [
+        154.4,
+        152.8
+       ],
+       "verify_ms": 554.2,
+       "step_ms": 2225.7,
+       "commands": 2
+      }
+     ],
+     "task_ms": 2226.4,
+     "idle_ms": 153.7,
+     "cancelled_turns": 1,
+     "decider_calls": 1,
+     "decision_ms": [
+      400.7
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 2,
+     "decider_calls": 2,
+     "prefix_kept": [
+      0.849
+     ],
+     "system_same": 2,
+     "images_sent": 4,
+     "images_unique": 2,
+     "repeat_images": 2,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -36,
+    "pointer_ms": 1190,
+    "action_ms": 1212,
+    "answer_ms": null,
+    "done_ms": 2193,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2"
+    ],
+    "capture_ms": [
+     0.64,
+     0.63,
+     0.82,
+     0.78,
+     0.83,
+     0.86
+    ],
+    "encode_ms": [
+     0.91,
+     0.83,
+     1.06,
+     0.97,
+     0.85,
+     0.86
+    ],
+    "planner_frames": 2,
+    "decider_frames": 2,
+    "model_frames": 4,
+    "planner_turns": 1,
+    "replans_skipped": 0,
+    "run": 15,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 102.6,
+       "model_ms": 1248.4,
+       "action_ms": [
+        23.6,
+        425.3
+       ],
+       "app_ms": [
+        153.2,
+        153.0
+       ],
+       "verify_ms": 555.7,
+       "step_ms": 2229.4,
+       "commands": 2
+      }
+     ],
+     "task_ms": 2229.9,
+     "idle_ms": 153.7,
+     "cancelled_turns": 1,
+     "decider_calls": 1,
+     "decision_ms": [
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 2,
+     "decider_calls": 2,
+     "prefix_kept": [
+      0.849
+     ],
+     "system_same": 2,
+     "images_sent": 4,
+     "images_unique": 2,
+     "repeat_images": 2,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -40,
+    "feedback_ms": -38,
+    "pointer_ms": 1185,
+    "action_ms": 1207,
+    "answer_ms": null,
+    "done_ms": 2189,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2"
+    ],
+    "capture_ms": [
+     0.64,
+     0.69,
+     0.71,
+     0.63,
+     0.86,
+     0.87
+    ],
+    "encode_ms": [
+     0.83,
+     0.87,
+     0.87,
+     0.95,
+     0.87,
+     0.85
+    ],
+    "planner_frames": 2,
+    "decider_frames": 2,
+    "model_frames": 4,
+    "planner_turns": 1,
+    "replans_skipped": 0,
+    "run": 16,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 101.7,
+       "model_ms": 1245.6,
+       "action_ms": [
+        23.3,
+        423.9
+       ],
+       "app_ms": [
+        154.3,
+        154.9
+       ],
+       "verify_ms": 557.5,
+       "step_ms": 2226.9,
+       "commands": 2
+      }
+     ],
+     "task_ms": 2227.4,
+     "idle_ms": 155.4,
+     "cancelled_turns": 1,
+     "decider_calls": 1,
+     "decision_ms": [
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 2,
+     "decider_calls": 2,
+     "prefix_kept": [
+      0.849
+     ],
+     "system_same": 2,
+     "images_sent": 4,
+     "images_unique": 2,
+     "repeat_images": 2,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -39,
+    "feedback_ms": -37,
+    "pointer_ms": 1188,
+    "action_ms": 1210,
+    "answer_ms": null,
+    "done_ms": 2194,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2"
+    ],
+    "capture_ms": [
+     0.64,
+     0.67,
+     0.81,
+     0.8,
+     0.91,
+     0.88
+    ],
+    "encode_ms": [
+     0.85,
+     0.84,
+     0.87,
+     0.85,
+     1.05,
+     0.99
+    ],
+    "planner_frames": 2,
+    "decider_frames": 2,
+    "model_frames": 4,
+    "planner_turns": 1,
+    "replans_skipped": 0,
+    "run": 17,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 101.4,
+       "model_ms": 1247.5,
+       "action_ms": [
+        23.6,
+        425.3
+       ],
+       "app_ms": [
+        154.3,
+        155.2
+       ],
+       "verify_ms": 558.1,
+       "step_ms": 2230.8,
+       "commands": 2
+      }
+     ],
+     "task_ms": 2231.2,
+     "idle_ms": 155.9,
+     "cancelled_turns": 1,
+     "decider_calls": 1,
+     "decision_ms": [
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 2,
+     "decider_calls": 2,
+     "prefix_kept": [
+      0.849
+     ],
+     "system_same": 2,
+     "images_sent": 4,
+     "images_unique": 2,
+     "repeat_images": 2,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -36,
+    "pointer_ms": 1190,
+    "action_ms": 1212,
+    "answer_ms": null,
+    "done_ms": 2210,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2"
+    ],
+    "capture_ms": [
+     0.7,
+     0.67,
+     0.87,
+     0.97,
+     1.39,
+     0.86
+    ],
+    "encode_ms": [
+     1.2,
+     0.9,
+     0.87,
+     0.99,
+     1.18,
+     0.87
+    ],
+    "planner_frames": 2,
+    "decider_frames": 2,
+    "model_frames": 4,
+    "planner_turns": 1,
+    "replans_skipped": 0,
+    "run": 18,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 103.0,
+       "model_ms": 1247.8,
+       "action_ms": [
+        24.0,
+        426.0
+       ],
+       "app_ms": [
+        154.6,
+        157.1
+       ],
+       "verify_ms": 570.5,
+       "step_ms": 2244.3,
+       "commands": 2
+      }
+     ],
+     "task_ms": 2244.8,
+     "idle_ms": 157.9,
+     "cancelled_turns": 1,
+     "decider_calls": 1,
+     "decision_ms": [
+      402.2
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 2,
+     "decider_calls": 2,
+     "prefix_kept": [
+      0.849
+     ],
+     "system_same": 2,
+     "images_sent": 4,
+     "images_unique": 2,
+     "repeat_images": 2,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -37,
+    "feedback_ms": -34,
+    "pointer_ms": 1191,
+    "action_ms": 1220,
+    "answer_ms": null,
+    "done_ms": 2205,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2"
+    ],
+    "capture_ms": [
+     0.68,
+     0.97,
+     0.68,
+     0.78,
+     1.29,
+     2.2
+    ],
+    "encode_ms": [
+     0.86,
+     1.34,
+     0.83,
+     1.11,
+     1.02,
+     1.21
+    ],
+    "planner_frames": 2,
+    "decider_frames": 2,
+    "model_frames": 4,
+    "planner_turns": 1,
+    "replans_skipped": 0,
+    "run": 19,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 104.8,
+       "model_ms": 1254.4,
+       "action_ms": [
+        30.9,
+        423.2
+       ],
+       "app_ms": [
+        153.4,
+        156.4
+       ],
+       "verify_ms": 560.5,
+       "step_ms": 2238.1,
+       "commands": 2
+      }
+     ],
+     "task_ms": 2239.3,
+     "idle_ms": 158.2,
+     "cancelled_turns": 1,
+     "decider_calls": 1,
+     "decision_ms": [
+      402.3
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 2,
+     "decider_calls": 2,
+     "prefix_kept": [
+      0.849
+     ],
+     "system_same": 2,
+     "images_sent": 4,
+     "images_unique": 2,
+     "repeat_images": 2,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -36,
+    "pointer_ms": 1191,
+    "action_ms": 1213,
+    "answer_ms": null,
+    "done_ms": 2237,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2"
+    ],
+    "capture_ms": [
+     1.03,
+     0.8,
+     1.58,
+     5.09,
+     12.14,
+     4.22
+    ],
+    "encode_ms": [
+     1.1,
+     0.98,
+     1.47,
+     3.27,
+     1.13,
+     3.32
+    ],
+    "planner_frames": 2,
+    "decider_frames": 2,
+    "model_frames": 4,
+    "planner_turns": 1,
+    "replans_skipped": 0,
+    "run": 20,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 101.4,
+       "model_ms": 1248.9,
+       "action_ms": [
+        24.5,
+        451.7
+       ],
+       "app_ms": [
+        163.5,
+        165.9
+       ],
+       "verify_ms": 568.5,
+       "step_ms": 2269.1,
+       "commands": 2
+      }
+     ],
+     "task_ms": 2270.0,
+     "idle_ms": 167.2,
+     "cancelled_turns": 1,
+     "decider_calls": 1,
+     "decision_ms": [
+      400.8
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 2,
+     "decider_calls": 2,
+     "prefix_kept": [
+      0.849
+     ],
+     "system_same": 2,
+     "images_sent": 4,
+     "images_unique": 2,
+     "repeat_images": 2,
+     "same_frame_twice": 0
+    }
+   }
+  ],
+  "loop-open": [
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -36,
+    "feedback_ms": -25,
+    "pointer_ms": 1201,
+    "action_ms": 1223,
+    "answer_ms": null,
+    "done_ms": 4111,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2",
+     "press #5"
+    ],
+    "capture_ms": [
+     0.65,
+     2.31,
+     1.16,
+     0.64,
+     1.46,
+     1.0,
+     0.92,
+     1.0,
+     1.06
+    ],
+    "encode_ms": [
+     0.86,
+     3.35,
+     0.88,
+     0.85,
+     1.01,
+     0.88,
+     0.86,
+     0.94,
+     0.83
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 1,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 108.9,
+       "model_ms": 1248.0,
+       "action_ms": [
+        23.6,
+        422.7
+       ],
+       "app_ms": [
+        153.9,
+        155.4
+       ],
+       "verify_ms": 257.1,
+       "step_ms": 1927.7,
+       "commands": 2
+      },
+      {
+       "frame_age_ms": 101.7,
+       "model_ms": 1225.3,
+       "action_ms": [
+        425.3
+       ],
+       "app_ms": [
+        155.1
+       ],
+       "verify_ms": 557.7,
+       "step_ms": 2208.4,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4141.1,
+     "idle_ms": 315.7,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.848,
+      0.828
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -36,
+    "pointer_ms": 1188,
+    "action_ms": 1210,
+    "answer_ms": null,
+    "done_ms": 4100,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2",
+     "press #5"
+    ],
+    "capture_ms": [
+     0.63,
+     0.65,
+     0.66,
+     0.64,
+     0.85,
+     0.83,
+     1.02,
+     0.91,
+     0.84
+    ],
+    "encode_ms": [
+     0.82,
+     0.83,
+     0.87,
+     0.84,
+     0.88,
+     0.86,
+     0.86,
+     0.9,
+     0.84
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 2,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 102.5,
+       "model_ms": 1246.5,
+       "action_ms": [
+        23.4,
+        425.5
+       ],
+       "app_ms": [
+        154.0,
+        154.9
+       ],
+       "verify_ms": 256.6,
+       "step_ms": 1928.5,
+       "commands": 2
+      },
+      {
+       "frame_age_ms": 101.7,
+       "model_ms": 1225.8,
+       "action_ms": [
+        423.7
+       ],
+       "app_ms": [
+        154.9
+       ],
+       "verify_ms": 557.9,
+       "step_ms": 2207.4,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4136.3,
+     "idle_ms": 310.5,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      400.5,
+      402.2
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.848,
+      0.828
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -39,
+    "feedback_ms": -38,
+    "pointer_ms": 1188,
+    "action_ms": 1215,
+    "answer_ms": null,
+    "done_ms": 4105,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2",
+     "press #5"
+    ],
+    "capture_ms": [
+     0.95,
+     0.68,
+     0.67,
+     0.74,
+     0.88,
+     0.85,
+     0.89,
+     0.89,
+     0.89
+    ],
+    "encode_ms": [
+     0.86,
+     0.84,
+     0.9,
+     0.84,
+     0.92,
+     0.89,
+     0.92,
+     0.86,
+     0.86
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 3,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 101.7,
+       "model_ms": 1253.3,
+       "action_ms": [
+        30.7,
+        427.4
+       ],
+       "app_ms": [
+        151.7,
+        155.0
+       ],
+       "verify_ms": 256.6,
+       "step_ms": 1937.3,
+       "commands": 2
+      },
+      {
+       "frame_age_ms": 101.7,
+       "model_ms": 1225.1,
+       "action_ms": [
+        423.9
+       ],
+       "app_ms": [
+        154.5
+       ],
+       "verify_ms": 556.0,
+       "step_ms": 2205.1,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4142.9,
+     "idle_ms": 310.2,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      400.9
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.848,
+      0.828
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -39,
+    "feedback_ms": -37,
+    "pointer_ms": 1189,
+    "action_ms": 1211,
+    "answer_ms": null,
+    "done_ms": 4103,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2",
+     "press #5"
+    ],
+    "capture_ms": [
+     1.0,
+     0.73,
+     0.69,
+     0.67,
+     1.04,
+     0.85,
+     0.83,
+     1.64,
+     0.9
+    ],
+    "encode_ms": [
+     0.9,
+     0.88,
+     0.85,
+     0.85,
+     0.85,
+     0.85,
+     0.84,
+     1.35,
+     0.88
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 4,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 101.3,
+       "model_ms": 1249.1,
+       "action_ms": [
+        23.4,
+        425.3
+       ],
+       "app_ms": [
+        154.2,
+        155.0
+       ],
+       "verify_ms": 256.6,
+       "step_ms": 1931.0,
+       "commands": 2
+      },
+      {
+       "frame_age_ms": 101.6,
+       "model_ms": 1225.8,
+       "action_ms": [
+        426.3
+       ],
+       "app_ms": [
+        156.1
+       ],
+       "verify_ms": 557.0,
+       "step_ms": 2209.2,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4140.7,
+     "idle_ms": 312.2,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      400.2
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.848,
+      0.828
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -37,
+    "pointer_ms": 1190,
+    "action_ms": 1212,
+    "answer_ms": null,
+    "done_ms": 4100,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2",
+     "press #5"
+    ],
+    "capture_ms": [
+     0.66,
+     0.86,
+     0.79,
+     0.66,
+     0.99,
+     0.84,
+     1.5,
+     2.81,
+     2.1
+    ],
+    "encode_ms": [
+     0.86,
+     0.9,
+     1.13,
+     0.86,
+     0.88,
+     0.85,
+     0.87,
+     2.02,
+     1.57
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 5,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 103.2,
+       "model_ms": 1249.3,
+       "action_ms": [
+        23.4,
+        424.1
+       ],
+       "app_ms": [
+        154.2,
+        153.2
+       ],
+       "verify_ms": 253.4,
+       "step_ms": 1926.8,
+       "commands": 2
+      },
+      {
+       "frame_age_ms": 100.2,
+       "model_ms": 1223.9,
+       "action_ms": [
+        424.2
+       ],
+       "app_ms": [
+        158.8
+       ],
+       "verify_ms": 561.6,
+       "step_ms": 2209.8,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4137.0,
+     "idle_ms": 312.8,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.848,
+      0.828
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -36,
+    "pointer_ms": 1191,
+    "action_ms": 1213,
+    "answer_ms": null,
+    "done_ms": 4099,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2",
+     "press #5"
+    ],
+    "capture_ms": [
+     0.65,
+     0.69,
+     0.68,
+     0.68,
+     0.84,
+     0.95,
+     0.93,
+     0.88,
+     0.87
+    ],
+    "encode_ms": [
+     0.85,
+     0.87,
+     1.19,
+     0.86,
+     0.87,
+     0.93,
+     0.88,
+     0.87,
+     0.87
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 6,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 101.1,
+       "model_ms": 1249.5,
+       "action_ms": [
+        23.7,
+        423.9
+       ],
+       "app_ms": [
+        154.0,
+        153.4
+       ],
+       "verify_ms": 255.1,
+       "step_ms": 1928.4,
+       "commands": 2
+      },
+      {
+       "frame_age_ms": 101.7,
+       "model_ms": 1223.8,
+       "action_ms": [
+        425.4
+       ],
+       "app_ms": [
+        154.7
+       ],
+       "verify_ms": 557.4,
+       "step_ms": 2206.6,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4135.5,
+     "idle_ms": 308.8,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      401.7,
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.848,
+      0.828
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -36,
+    "pointer_ms": 1188,
+    "action_ms": 1210,
+    "answer_ms": null,
+    "done_ms": 4101,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2",
+     "press #5"
+    ],
+    "capture_ms": [
+     0.63,
+     0.71,
+     0.65,
+     0.67,
+     0.87,
+     0.86,
+     0.84,
+     1.14,
+     0.95
+    ],
+    "encode_ms": [
+     0.83,
+     0.83,
+     0.84,
+     0.95,
+     1.35,
+     0.9,
+     0.87,
+     0.89,
+     0.87
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 7,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 102.4,
+       "model_ms": 1246.5,
+       "action_ms": [
+        23.5,
+        425.5
+       ],
+       "app_ms": [
+        154.4,
+        155.4
+       ],
+       "verify_ms": 257.0,
+       "step_ms": 1929.0,
+       "commands": 2
+      },
+      {
+       "frame_age_ms": 101.6,
+       "model_ms": 1224.9,
+       "action_ms": [
+        425.2
+       ],
+       "app_ms": [
+        155.2
+       ],
+       "verify_ms": 558.0,
+       "step_ms": 2208.2,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4138.1,
+     "idle_ms": 311.9,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.848,
+      0.828
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -36,
+    "pointer_ms": 1189,
+    "action_ms": 1211,
+    "answer_ms": null,
+    "done_ms": 4097,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2",
+     "press #5"
+    ],
+    "capture_ms": [
+     0.86,
+     0.75,
+     0.66,
+     0.68,
+     0.86,
+     0.89,
+     0.81,
+     0.84,
+     0.88
+    ],
+    "encode_ms": [
+     0.97,
+     0.85,
+     0.84,
+     0.86,
+     0.86,
+     0.86,
+     0.83,
+     0.85,
+     0.87
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 8,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 100.9,
+       "model_ms": 1247.1,
+       "action_ms": [
+        23.0,
+        425.4
+       ],
+       "app_ms": [
+        154.0,
+        154.8
+       ],
+       "verify_ms": 256.4,
+       "step_ms": 1928.9,
+       "commands": 2
+      },
+      {
+       "frame_age_ms": 101.6,
+       "model_ms": 1222.6,
+       "action_ms": [
+        424.2
+       ],
+       "app_ms": [
+        154.8
+       ],
+       "verify_ms": 557.0,
+       "step_ms": 2203.9,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4133.4,
+     "idle_ms": 310.6,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      401.6
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.848,
+      0.828
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -36,
+    "pointer_ms": 1190,
+    "action_ms": 1212,
+    "answer_ms": null,
+    "done_ms": 4099,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2",
+     "press #5"
+    ],
+    "capture_ms": [
+     0.67,
+     0.68,
+     0.78,
+     0.64,
+     0.85,
+     0.82,
+     1.35,
+     0.84,
+     0.84
+    ],
+    "encode_ms": [
+     0.88,
+     0.86,
+     0.87,
+     0.86,
+     0.87,
+     0.87,
+     0.87,
+     0.84,
+     0.86
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 9,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 102.8,
+       "model_ms": 1248.3,
+       "action_ms": [
+        23.4,
+        423.6
+       ],
+       "app_ms": [
+        154.2,
+        154.8
+       ],
+       "verify_ms": 256.5,
+       "step_ms": 1928.4,
+       "commands": 2
+      },
+      {
+       "frame_age_ms": 101.7,
+       "model_ms": 1223.9,
+       "action_ms": [
+        425.3
+       ],
+       "app_ms": [
+        154.7
+       ],
+       "verify_ms": 557.4,
+       "step_ms": 2206.6,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4135.4,
+     "idle_ms": 310.2,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.848,
+      0.828
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -36,
+    "pointer_ms": 1189,
+    "action_ms": 1211,
+    "answer_ms": null,
+    "done_ms": 4101,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2",
+     "press #5"
+    ],
+    "capture_ms": [
+     0.63,
+     0.67,
+     0.68,
+     0.72,
+     0.85,
+     0.81,
+     0.84,
+     0.83,
+     0.86
+    ],
+    "encode_ms": [
+     0.82,
+     0.85,
+     0.86,
+     0.86,
+     0.87,
+     0.86,
+     0.85,
+     0.88,
+     0.91
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 10,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 101.1,
+       "model_ms": 1247.8,
+       "action_ms": [
+        23.3,
+        425.3
+       ],
+       "app_ms": [
+        154.3,
+        154.8
+       ],
+       "verify_ms": 256.4,
+       "step_ms": 1929.5,
+       "commands": 2
+      },
+      {
+       "frame_age_ms": 101.6,
+       "model_ms": 1224.6,
+       "action_ms": [
+        425.1
+       ],
+       "app_ms": [
+        154.8
+       ],
+       "verify_ms": 557.6,
+       "step_ms": 2207.3,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4137.4,
+     "idle_ms": 310.6,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.848,
+      0.828
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -36,
+    "pointer_ms": 1206,
+    "action_ms": 1227,
+    "answer_ms": null,
+    "done_ms": 4119,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2",
+     "press #5"
+    ],
+    "capture_ms": [
+     0.63,
+     0.69,
+     1.77,
+     1.57,
+     2.35,
+     1.12,
+     0.89,
+     0.82,
+     0.89
+    ],
+    "encode_ms": [
+     0.84,
+     2.59,
+     2.08,
+     2.7,
+     2.12,
+     0.87,
+     0.98,
+     0.83,
+     0.85
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 11,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 101.1,
+       "model_ms": 1261.4,
+       "action_ms": [
+        31.6,
+        427.4
+       ],
+       "app_ms": [
+        161.1,
+        157.5
+       ],
+       "verify_ms": 258.7,
+       "step_ms": 1947.4,
+       "commands": 2
+      },
+      {
+       "frame_age_ms": 101.1,
+       "model_ms": 1224.1,
+       "action_ms": [
+        423.6
+       ],
+       "app_ms": [
+        154.4
+       ],
+       "verify_ms": 559.3,
+       "step_ms": 2206.9,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4155.0,
+     "idle_ms": 313.1,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      403.8
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.848,
+      0.828
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -36,
+    "pointer_ms": 1190,
+    "action_ms": 1211,
+    "answer_ms": null,
+    "done_ms": 4098,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2",
+     "press #5"
+    ],
+    "capture_ms": [
+     0.7,
+     0.68,
+     0.67,
+     0.78,
+     0.87,
+     0.86,
+     0.84,
+     0.82,
+     1.09
+    ],
+    "encode_ms": [
+     0.84,
+     0.87,
+     0.86,
+     0.94,
+     0.84,
+     0.87,
+     0.87,
+     0.83,
+     0.87
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 12,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 99.9,
+       "model_ms": 1247.9,
+       "action_ms": [
+        22.6,
+        424.1
+       ],
+       "app_ms": [
+        154.8,
+        154.8
+       ],
+       "verify_ms": 256.4,
+       "step_ms": 1928.4,
+       "commands": 2
+      },
+      {
+       "frame_age_ms": 101.5,
+       "model_ms": 1224.7,
+       "action_ms": [
+        423.8
+       ],
+       "app_ms": [
+        154.8
+       ],
+       "verify_ms": 557.5,
+       "step_ms": 2206.1,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4134.9,
+     "idle_ms": 310.3,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.848,
+      0.828
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -34,
+    "pointer_ms": 1191,
+    "action_ms": 1214,
+    "answer_ms": null,
+    "done_ms": 4102,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2",
+     "press #5"
+    ],
+    "capture_ms": [
+     0.65,
+     0.66,
+     0.7,
+     0.63,
+     0.82,
+     0.86,
+     0.86,
+     0.86,
+     0.86
+    ],
+    "encode_ms": [
+     0.86,
+     0.94,
+     0.89,
+     0.85,
+     0.83,
+     0.94,
+     0.87,
+     0.83,
+     0.84
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 13,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 103.3,
+       "model_ms": 1248.5,
+       "action_ms": [
+        23.6,
+        425.2
+       ],
+       "app_ms": [
+        154.1,
+        154.7
+       ],
+       "verify_ms": 256.4,
+       "step_ms": 1930.1,
+       "commands": 2
+      },
+      {
+       "frame_age_ms": 101.7,
+       "model_ms": 1223.4,
+       "action_ms": [
+        425.6
+       ],
+       "app_ms": [
+        154.8
+       ],
+       "verify_ms": 557.6,
+       "step_ms": 2206.6,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4137.4,
+     "idle_ms": 310.5,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      402.2
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.848,
+      0.828
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -36,
+    "pointer_ms": 1191,
+    "action_ms": 1213,
+    "answer_ms": null,
+    "done_ms": 4103,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2",
+     "press #5"
+    ],
+    "capture_ms": [
+     0.67,
+     0.7,
+     0.86,
+     0.63,
+     0.86,
+     0.76,
+     0.82,
+     0.99,
+     0.85
+    ],
+    "encode_ms": [
+     0.84,
+     0.9,
+     1.17,
+     0.82,
+     0.86,
+     0.85,
+     0.83,
+     0.84,
+     0.87
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 14,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 102.5,
+       "model_ms": 1249.2,
+       "action_ms": [
+        23.4,
+        424.6
+       ],
+       "app_ms": [
+        154.1,
+        154.8
+       ],
+       "verify_ms": 256.4,
+       "step_ms": 1930.3,
+       "commands": 2
+      },
+      {
+       "frame_age_ms": 101.6,
+       "model_ms": 1225.5,
+       "action_ms": [
+        425.3
+       ],
+       "app_ms": [
+        154.9
+       ],
+       "verify_ms": 557.7,
+       "step_ms": 2208.5,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4139.2,
+     "idle_ms": 310.4,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.848,
+      0.828
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -39,
+    "feedback_ms": -38,
+    "pointer_ms": 1188,
+    "action_ms": 1210,
+    "answer_ms": null,
+    "done_ms": 4099,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2",
+     "press #5"
+    ],
+    "capture_ms": [
+     0.63,
+     0.67,
+     0.66,
+     0.62,
+     0.86,
+     0.93,
+     0.84,
+     0.88,
+     0.83
+    ],
+    "encode_ms": [
+     0.86,
+     0.86,
+     0.87,
+     0.87,
+     0.87,
+     0.88,
+     0.84,
+     0.84,
+     0.84
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 15,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 100.4,
+       "model_ms": 1248.1,
+       "action_ms": [
+        23.5,
+        425.5
+       ],
+       "app_ms": [
+        154.1,
+        154.9
+       ],
+       "verify_ms": 256.6,
+       "step_ms": 1930.1,
+       "commands": 2
+      },
+      {
+       "frame_age_ms": 101.7,
+       "model_ms": 1225.8,
+       "action_ms": [
+        425.1
+       ],
+       "app_ms": [
+        154.8
+       ],
+       "verify_ms": 556.0,
+       "step_ms": 2206.8,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4137.6,
+     "idle_ms": 310.7,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      400.6
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.848,
+      0.828
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -37,
+    "pointer_ms": 1188,
+    "action_ms": 1209,
+    "answer_ms": null,
+    "done_ms": 4099,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2",
+     "press #5"
+    ],
+    "capture_ms": [
+     0.75,
+     0.76,
+     0.65,
+     0.65,
+     0.86,
+     0.86,
+     0.97,
+     0.93,
+     0.86
+    ],
+    "encode_ms": [
+     0.83,
+     0.85,
+     0.83,
+     0.9,
+     0.91,
+     0.88,
+     0.84,
+     0.87,
+     0.95
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 16,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 100.7,
+       "model_ms": 1246.5,
+       "action_ms": [
+        21.5,
+        425.4
+       ],
+       "app_ms": [
+        153.2,
+        154.7
+       ],
+       "verify_ms": 256.1,
+       "step_ms": 1928.0,
+       "commands": 2
+      },
+      {
+       "frame_age_ms": 101.4,
+       "model_ms": 1224.7,
+       "action_ms": [
+        425.0
+       ],
+       "app_ms": [
+        155.0
+       ],
+       "verify_ms": 556.6,
+       "step_ms": 2206.4,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4135.0,
+     "idle_ms": 310.7,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      400.5
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.848,
+      0.828
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -36,
+    "pointer_ms": 1189,
+    "action_ms": 1212,
+    "answer_ms": null,
+    "done_ms": 4100,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2",
+     "press #5"
+    ],
+    "capture_ms": [
+     0.96,
+     0.8,
+     0.68,
+     1.6,
+     1.14,
+     0.83,
+     1.02,
+     0.96,
+     1.26
+    ],
+    "encode_ms": [
+     0.88,
+     0.9,
+     0.95,
+     1.47,
+     1.04,
+     0.83,
+     0.86,
+     0.9,
+     0.83
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 17,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 100.9,
+       "model_ms": 1247.9,
+       "action_ms": [
+        23.5,
+        425.2
+       ],
+       "app_ms": [
+        156.5,
+        155.4
+       ],
+       "verify_ms": 256.9,
+       "step_ms": 1930.1,
+       "commands": 2
+      },
+      {
+       "frame_age_ms": 101.5,
+       "model_ms": 1225.4,
+       "action_ms": [
+        423.9
+       ],
+       "app_ms": [
+        155.2
+       ],
+       "verify_ms": 556.2,
+       "step_ms": 2205.6,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4136.4,
+     "idle_ms": 311.7,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.2,
+      400.5
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.848,
+      0.828
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -36,
+    "pointer_ms": 1189,
+    "action_ms": 1211,
+    "answer_ms": null,
+    "done_ms": 4101,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2",
+     "press #5"
+    ],
+    "capture_ms": [
+     0.63,
+     0.66,
+     0.66,
+     0.63,
+     1.02,
+     0.82,
+     0.84,
+     0.84,
+     0.87
+    ],
+    "encode_ms": [
+     0.83,
+     0.83,
+     0.91,
+     0.83,
+     0.83,
+     0.86,
+     0.84,
+     0.85,
+     0.89
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 18,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 102.5,
+       "model_ms": 1247.8,
+       "action_ms": [
+        23.4,
+        425.2
+       ],
+       "app_ms": [
+        154.1,
+        155.0
+       ],
+       "verify_ms": 256.6,
+       "step_ms": 1929.6,
+       "commands": 2
+      },
+      {
+       "frame_age_ms": 101.6,
+       "model_ms": 1224.7,
+       "action_ms": [
+        425.3
+       ],
+       "app_ms": [
+        154.2
+       ],
+       "verify_ms": 556.9,
+       "step_ms": 2207.0,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4137.2,
+     "idle_ms": 310.1,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.848,
+      0.828
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -36,
+    "pointer_ms": 1189,
+    "action_ms": 1211,
+    "answer_ms": null,
+    "done_ms": 4099,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2",
+     "press #5"
+    ],
+    "capture_ms": [
+     0.62,
+     0.66,
+     0.65,
+     0.9,
+     0.81,
+     0.77,
+     0.84,
+     0.87,
+     0.87
+    ],
+    "encode_ms": [
+     0.83,
+     0.83,
+     0.84,
+     0.86,
+     0.83,
+     0.83,
+     0.88,
+     0.86,
+     0.87
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 19,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 102.4,
+       "model_ms": 1247.7,
+       "action_ms": [
+        23.7,
+        424.8
+       ],
+       "app_ms": [
+        154.5,
+        154.7
+       ],
+       "verify_ms": 256.2,
+       "step_ms": 1928.8,
+       "commands": 2
+      },
+      {
+       "frame_age_ms": 101.5,
+       "model_ms": 1225.9,
+       "action_ms": [
+        423.5
+       ],
+       "app_ms": [
+        154.8
+       ],
+       "verify_ms": 556.5,
+       "step_ms": 2206.0,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4135.2,
+     "idle_ms": 310.3,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      401.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.848,
+      0.828
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -38,
+    "feedback_ms": -36,
+    "pointer_ms": 1187,
+    "action_ms": 1209,
+    "answer_ms": null,
+    "done_ms": 4101,
+    "acted": [
+     "type #1 \"Jev\"",
+     "press #2",
+     "press #5"
+    ],
+    "capture_ms": [
+     0.66,
+     0.67,
+     0.67,
+     0.65,
+     1.57,
+     0.84,
+     1.89,
+     1.05,
+     0.91
+    ],
+    "encode_ms": [
+     0.84,
+     0.85,
+     0.85,
+     0.84,
+     1.39,
+     0.85,
+     1.63,
+     1.08,
+     0.92
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 20,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 102.4,
+       "model_ms": 1246.0,
+       "action_ms": [
+        23.4,
+        426.0
+       ],
+       "app_ms": [
+        154.1,
+        156.8
+       ],
+       "verify_ms": 258.1,
+       "step_ms": 1930.1,
+       "commands": 2
+      },
+      {
+       "frame_age_ms": 101.2,
+       "model_ms": 1224.7,
+       "action_ms": [
+        424.1
+       ],
+       "app_ms": [
+        154.2
+       ],
+       "verify_ms": 557.2,
+       "step_ms": 2206.0,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4136.5,
+     "idle_ms": 311.9,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.848,
+      0.828
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   }
+  ],
+  "loop-menu": [
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -18,
+    "feedback_ms": -14,
+    "pointer_ms": 1212,
+    "action_ms": 1636,
+    "answer_ms": null,
+    "done_ms": 4001,
+    "acted": [
+     "press #8",
+     "press #10"
+    ],
+    "capture_ms": [
+     0.93,
+     0.73,
+     4.72,
+     2.27,
+     2.54,
+     2.05,
+     0.7,
+     0.91
+    ],
+    "encode_ms": [
+     1.27,
+     0.98,
+     5.61,
+     4.22,
+     3.29,
+     2.51,
+     0.86,
+     1.38
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 1,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 425.2,
+       "model_ms": 1224.0,
+       "action_ms": [
+        427.3
+       ],
+       "app_ms": [
+        160.6
+       ],
+       "verify_ms": 263.1,
+       "step_ms": 1914.4,
+       "commands": 1
+      },
+      {
+       "frame_age_ms": 102.4,
+       "model_ms": 1226.7,
+       "action_ms": [
+        422.9
+       ],
+       "app_ms": [
+        46.4
+       ],
+       "verify_ms": 449.5,
+       "step_ms": 2099.1,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4014.6,
+     "idle_ms": 208.6,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.2,
+      401.4
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.847,
+      0.837
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -18,
+    "feedback_ms": -15,
+    "pointer_ms": 1213,
+    "action_ms": 1638,
+    "answer_ms": null,
+    "done_ms": 3986,
+    "acted": [
+     "press #8",
+     "press #10"
+    ],
+    "capture_ms": [
+     1.54,
+     1.77,
+     0.66,
+     0.72,
+     0.76,
+     2.49,
+     0.74,
+     3.0
+    ],
+    "encode_ms": [
+     1.73,
+     3.4,
+     0.84,
+     0.87,
+     1.11,
+     2.1,
+     0.88,
+     3.79
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 2,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 421.0,
+       "model_ms": 1226.6,
+       "action_ms": [
+        426.2
+       ],
+       "app_ms": [
+        155.6
+       ],
+       "verify_ms": 257.5,
+       "step_ms": 1910.3,
+       "commands": 1
+      },
+      {
+       "frame_age_ms": 101.9,
+       "model_ms": 1223.5,
+       "action_ms": [
+        424.9
+       ],
+       "app_ms": [
+        39.9
+       ],
+       "verify_ms": 441.3,
+       "step_ms": 2089.7,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4000.8,
+     "idle_ms": 196.6,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      400.4
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.847,
+      0.837
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -18,
+    "feedback_ms": -15,
+    "pointer_ms": 1209,
+    "action_ms": 1633,
+    "answer_ms": null,
+    "done_ms": 4006,
+    "acted": [
+     "press #8",
+     "press #10"
+    ],
+    "capture_ms": [
+     1.48,
+     1.0,
+     1.5,
+     1.19,
+     1.07,
+     0.76,
+     2.51,
+     8.76
+    ],
+    "encode_ms": [
+     1.23,
+     0.85,
+     2.0,
+     1.54,
+     0.86,
+     0.85,
+     3.66,
+     1.63
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 3,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 423.0,
+       "model_ms": 1223.3,
+       "action_ms": [
+        426.0
+       ],
+       "app_ms": [
+        155.2
+       ],
+       "verify_ms": 256.7,
+       "step_ms": 1906.0,
+       "commands": 1
+      },
+      {
+       "frame_age_ms": 101.5,
+       "model_ms": 1224.7,
+       "action_ms": [
+        437.8
+       ],
+       "app_ms": [
+        39.3
+       ],
+       "verify_ms": 450.6,
+       "step_ms": 2113.1,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4019.8,
+     "idle_ms": 198.0,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      400.3,
+      404.0
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.847,
+      0.837
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -17,
+    "feedback_ms": -3,
+    "pointer_ms": 1221,
+    "action_ms": 1645,
+    "answer_ms": null,
+    "done_ms": 3990,
+    "acted": [
+     "press #8",
+     "press #10"
+    ],
+    "capture_ms": [
+     1.06,
+     4.42,
+     0.69,
+     0.67,
+     0.75,
+     0.79,
+     0.85,
+     0.68
+    ],
+    "encode_ms": [
+     1.34,
+     5.68,
+     0.86,
+     0.87,
+     0.84,
+     0.85,
+     0.86,
+     0.86
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 4,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 426.8,
+       "model_ms": 1223.1,
+       "action_ms": [
+        425.4
+       ],
+       "app_ms": [
+        154.6
+       ],
+       "verify_ms": 256.2,
+       "step_ms": 1904.8,
+       "commands": 1
+      },
+      {
+       "frame_age_ms": 101.6,
+       "model_ms": 1225.7,
+       "action_ms": [
+        423.7
+       ],
+       "app_ms": [
+        35.3
+       ],
+       "verify_ms": 438.0,
+       "step_ms": 2087.5,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4003.3,
+     "idle_ms": 201.4,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.847,
+      0.837
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -20,
+    "feedback_ms": -18,
+    "pointer_ms": 1208,
+    "action_ms": 1630,
+    "answer_ms": null,
+    "done_ms": 3979,
+    "acted": [
+     "press #8",
+     "press #10"
+    ],
+    "capture_ms": [
+     0.65,
+     0.65,
+     0.67,
+     0.65,
+     0.81,
+     0.78,
+     0.72,
+     0.66
+    ],
+    "encode_ms": [
+     0.86,
+     0.83,
+     0.87,
+     0.83,
+     0.88,
+     0.87,
+     0.97,
+     0.84
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 5,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 422.4,
+       "model_ms": 1225.4,
+       "action_ms": [
+        423.5
+       ],
+       "app_ms": [
+        154.9
+       ],
+       "verify_ms": 256.5,
+       "step_ms": 1905.4,
+       "commands": 1
+      },
+      {
+       "frame_age_ms": 101.6,
+       "model_ms": 1224.5,
+       "action_ms": [
+        425.3
+       ],
+       "app_ms": [
+        39.1
+       ],
+       "verify_ms": 441.8,
+       "step_ms": 2091.7,
+       "commands": 1
+      }
+     ],
+     "task_ms": 3997.5,
+     "idle_ms": 194.8,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.847,
+      0.837
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -18,
+    "feedback_ms": -16,
+    "pointer_ms": 1209,
+    "action_ms": 1632,
+    "answer_ms": null,
+    "done_ms": 3980,
+    "acted": [
+     "press #8",
+     "press #10"
+    ],
+    "capture_ms": [
+     0.68,
+     0.67,
+     0.64,
+     0.64,
+     0.77,
+     0.77,
+     0.66,
+     0.66
+    ],
+    "encode_ms": [
+     0.87,
+     0.87,
+     0.83,
+     0.83,
+     0.85,
+     0.89,
+     0.83,
+     0.84
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 6,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 422.3,
+       "model_ms": 1225.0,
+       "action_ms": [
+        424.3
+       ],
+       "app_ms": [
+        154.6
+       ],
+       "verify_ms": 256.3,
+       "step_ms": 1905.6,
+       "commands": 1
+      },
+      {
+       "frame_age_ms": 101.6,
+       "model_ms": 1224.9,
+       "action_ms": [
+        424.0
+       ],
+       "app_ms": [
+        39.3
+       ],
+       "verify_ms": 442.0,
+       "step_ms": 2090.9,
+       "commands": 1
+      }
+     ],
+     "task_ms": 3996.9,
+     "idle_ms": 194.7,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.847,
+      0.837
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -19,
+    "feedback_ms": -17,
+    "pointer_ms": 1208,
+    "action_ms": 1633,
+    "answer_ms": null,
+    "done_ms": 3978,
+    "acted": [
+     "press #8",
+     "press #10"
+    ],
+    "capture_ms": [
+     0.64,
+     0.67,
+     0.66,
+     0.68,
+     0.88,
+     1.23,
+     0.8,
+     0.68
+    ],
+    "encode_ms": [
+     0.83,
+     0.85,
+     0.84,
+     0.88,
+     1.06,
+     0.87,
+     0.87,
+     0.84
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 7,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 422.9,
+       "model_ms": 1225.2,
+       "action_ms": [
+        425.3
+       ],
+       "app_ms": [
+        155.8
+       ],
+       "verify_ms": 256.2,
+       "step_ms": 1906.7,
+       "commands": 1
+      },
+      {
+       "frame_age_ms": 100.4,
+       "model_ms": 1225.0,
+       "action_ms": [
+        426.3
+       ],
+       "app_ms": [
+        33.9
+       ],
+       "verify_ms": 436.7,
+       "step_ms": 2088.0,
+       "commands": 1
+      }
+     ],
+     "task_ms": 3995.2,
+     "idle_ms": 190.7,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.4,
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.847,
+      0.837
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -18,
+    "feedback_ms": -16,
+    "pointer_ms": 1209,
+    "action_ms": 1632,
+    "answer_ms": null,
+    "done_ms": 3980,
+    "acted": [
+     "press #8",
+     "press #10"
+    ],
+    "capture_ms": [
+     0.63,
+     0.65,
+     0.67,
+     0.85,
+     0.76,
+     1.15,
+     0.89,
+     0.67
+    ],
+    "encode_ms": [
+     0.87,
+     0.84,
+     0.84,
+     0.86,
+     0.87,
+     0.9,
+     1.06,
+     0.83
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 8,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 422.7,
+       "model_ms": 1224.7,
+       "action_ms": [
+        424.2
+       ],
+       "app_ms": [
+        154.6
+       ],
+       "verify_ms": 256.3,
+       "step_ms": 1905.2,
+       "commands": 1
+      },
+      {
+       "frame_age_ms": 101.7,
+       "model_ms": 1225.5,
+       "action_ms": [
+        423.8
+       ],
+       "app_ms": [
+        39.1
+       ],
+       "verify_ms": 441.8,
+       "step_ms": 2091.1,
+       "commands": 1
+      }
+     ],
+     "task_ms": 3997.0,
+     "idle_ms": 194.8,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.847,
+      0.837
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -18,
+    "feedback_ms": -16,
+    "pointer_ms": 1209,
+    "action_ms": 1633,
+    "answer_ms": null,
+    "done_ms": 3978,
+    "acted": [
+     "press #8",
+     "press #10"
+    ],
+    "capture_ms": [
+     0.62,
+     0.63,
+     0.69,
+     0.77,
+     0.77,
+     0.75,
+     0.84,
+     0.69
+    ],
+    "encode_ms": [
+     0.83,
+     0.82,
+     0.86,
+     0.85,
+     0.86,
+     0.86,
+     0.87,
+     0.84
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 9,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 423.1,
+       "model_ms": 1224.7,
+       "action_ms": [
+        425.3
+       ],
+       "app_ms": [
+        154.7
+       ],
+       "verify_ms": 256.3,
+       "step_ms": 1906.3,
+       "commands": 1
+      },
+      {
+       "frame_age_ms": 101.6,
+       "model_ms": 1225.7,
+       "action_ms": [
+        425.4
+       ],
+       "app_ms": [
+        34.0
+       ],
+       "verify_ms": 436.8,
+       "step_ms": 2088.0,
+       "commands": 1
+      }
+     ],
+     "task_ms": 3994.6,
+     "idle_ms": 189.3,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.847,
+      0.837
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -16,
+    "feedback_ms": -5,
+    "pointer_ms": 1222,
+    "action_ms": 1644,
+    "answer_ms": null,
+    "done_ms": 4007,
+    "acted": [
+     "press #8",
+     "press #10"
+    ],
+    "capture_ms": [
+     0.75,
+     3.57,
+     3.33,
+     0.8,
+     0.75,
+     1.48,
+     3.39,
+     3.77
+    ],
+    "encode_ms": [
+     0.83,
+     3.86,
+     3.39,
+     0.84,
+     0.83,
+     1.56,
+     3.68,
+     3.88
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 10,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 426.3,
+       "model_ms": 1225.5,
+       "action_ms": [
+        426.2
+       ],
+       "app_ms": [
+        154.5
+       ],
+       "verify_ms": 256.2,
+       "step_ms": 1907.9,
+       "commands": 1
+      },
+      {
+       "frame_age_ms": 101.7,
+       "model_ms": 1224.5,
+       "action_ms": [
+        426.9
+       ],
+       "app_ms": [
+        50.1
+       ],
+       "verify_ms": 454.3,
+       "step_ms": 2105.8,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4015.8,
+     "idle_ms": 208.3,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      401.4,
+      402.2
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.847,
+      0.837
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -17,
+    "feedback_ms": -12,
+    "pointer_ms": 1217,
+    "action_ms": 1644,
+    "answer_ms": null,
+    "done_ms": 4001,
+    "acted": [
+     "press #8",
+     "press #10"
+    ],
+    "capture_ms": [
+     1.26,
+     3.72,
+     1.32,
+     2.7,
+     4.91,
+     2.65,
+     0.9,
+     2.65
+    ],
+    "encode_ms": [
+     1.51,
+     2.86,
+     1.73,
+     2.69,
+     6.64,
+     3.33,
+     1.18,
+     3.56
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 11,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 420.3,
+       "model_ms": 1227.2,
+       "action_ms": [
+        429.3
+       ],
+       "app_ms": [
+        170.0
+       ],
+       "verify_ms": 267.3,
+       "step_ms": 1923.8,
+       "commands": 1
+      },
+      {
+       "frame_age_ms": 97.3,
+       "model_ms": 1228.5,
+       "action_ms": [
+        425.0
+       ],
+       "app_ms": [
+        30.0
+       ],
+       "verify_ms": 433.7,
+       "step_ms": 2087.1,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4012.3,
+     "idle_ms": 203.3,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      401.2,
+      402.3
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.847,
+      0.837
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -18,
+    "feedback_ms": -16,
+    "pointer_ms": 1719,
+    "action_ms": 2143,
+    "answer_ms": null,
+    "done_ms": 4629,
+    "acted": [
+     "press #8",
+     "press #10"
+    ],
+    "capture_ms": [
+     0.8,
+     0.68,
+     0.96,
+     1.86,
+     0.77,
+     0.77,
+     3.72,
+     1.01
+    ],
+    "encode_ms": [
+     0.85,
+     0.87,
+     1.32,
+     1.2,
+     0.86,
+     0.84,
+     3.47,
+     2.76
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 12,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 422.6,
+       "model_ms": 1734.6,
+       "action_ms": [
+        425.6
+       ],
+       "app_ms": [
+        154.7
+       ],
+       "verify_ms": 256.8,
+       "step_ms": 2417.0,
+       "commands": 1
+      },
+      {
+       "frame_age_ms": 102.1,
+       "model_ms": 1224.7,
+       "action_ms": [
+        429.1
+       ],
+       "app_ms": [
+        157.3
+       ],
+       "verify_ms": 574.3,
+       "step_ms": 2228.2,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4645.7,
+     "idle_ms": 313.1,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.7,
+      415.9
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.847,
+      0.837
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -19,
+    "feedback_ms": -15,
+    "pointer_ms": 1212,
+    "action_ms": 1636,
+    "answer_ms": null,
+    "done_ms": 4001,
+    "acted": [
+     "press #8",
+     "press #10"
+    ],
+    "capture_ms": [
+     0.78,
+     0.68,
+     1.77,
+     5.14,
+     6.46,
+     0.77,
+     2.62,
+     1.42
+    ],
+    "encode_ms": [
+     0.84,
+     0.86,
+     4.65,
+     2.97,
+     3.26,
+     0.88,
+     3.19,
+     1.75
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 13,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 425.1,
+       "model_ms": 1226.4,
+       "action_ms": [
+        425.5
+       ],
+       "app_ms": [
+        167.8
+       ],
+       "verify_ms": 266.5,
+       "step_ms": 1918.4,
+       "commands": 1
+      },
+      {
+       "frame_age_ms": 98.7,
+       "model_ms": 1227.6,
+       "action_ms": [
+        427.7
+       ],
+       "app_ms": [
+        36.8
+       ],
+       "verify_ms": 441.0,
+       "step_ms": 2096.3,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4015.9,
+     "idle_ms": 207.8,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.2,
+      401.6
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.847,
+      0.837
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -18,
+    "feedback_ms": -10,
+    "pointer_ms": 1216,
+    "action_ms": 1640,
+    "answer_ms": null,
+    "done_ms": 4039,
+    "acted": [
+     "press #8",
+     "press #10"
+    ],
+    "capture_ms": [
+     1.29,
+     2.32,
+     6.1,
+     20.74,
+     0.91,
+     3.66,
+     1.23,
+     3.87
+    ],
+    "encode_ms": [
+     1.71,
+     2.94,
+     1.52,
+     1.21,
+     0.89,
+     3.62,
+     1.32,
+     3.81
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 14,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 422.5,
+       "model_ms": 1226.0,
+       "action_ms": [
+        426.9
+       ],
+       "app_ms": [
+        154.9
+       ],
+       "verify_ms": 256.5,
+       "step_ms": 1909.3,
+       "commands": 1
+      },
+      {
+       "frame_age_ms": 101.6,
+       "model_ms": 1226.0,
+       "action_ms": [
+        436.0
+       ],
+       "app_ms": [
+        77.8
+       ],
+       "verify_ms": 479.2,
+       "step_ms": 2141.3,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4052.5,
+     "idle_ms": 235.1,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      409.9,
+      400.3
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.847,
+      0.837
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -18,
+    "feedback_ms": -16,
+    "pointer_ms": 1208,
+    "action_ms": 1636,
+    "answer_ms": null,
+    "done_ms": 4009,
+    "acted": [
+     "press #8",
+     "press #10"
+    ],
+    "capture_ms": [
+     1.06,
+     2.72,
+     0.85,
+     4.14,
+     3.78,
+     3.42,
+     4.8,
+     5.06
+    ],
+    "encode_ms": [
+     1.35,
+     2.91,
+     0.96,
+     3.03,
+     8.63,
+     3.57,
+     6.08,
+     6.2
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 15,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 419.5,
+       "model_ms": 1224.3,
+       "action_ms": [
+        428.8
+       ],
+       "app_ms": [
+        167.2
+       ],
+       "verify_ms": 269.7,
+       "step_ms": 1922.8,
+       "commands": 1
+      },
+      {
+       "frame_age_ms": 102.5,
+       "model_ms": 1235.6,
+       "action_ms": [
+        426.5
+       ],
+       "app_ms": [
+        36.2
+       ],
+       "verify_ms": 439.5,
+       "step_ms": 2101.5,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4024.8,
+     "idle_ms": 205.5,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      400.8,
+      400.4
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.847,
+      0.837
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -17,
+    "feedback_ms": -9,
+    "pointer_ms": 1216,
+    "action_ms": 1642,
+    "answer_ms": null,
+    "done_ms": 4016,
+    "acted": [
+     "press #8",
+     "press #10"
+    ],
+    "capture_ms": [
+     0.95,
+     3.97,
+     0.72,
+     1.96,
+     4.11,
+     4.19,
+     2.06,
+     2.77
+    ],
+    "encode_ms": [
+     1.3,
+     4.83,
+     0.94,
+     4.06,
+     2.78,
+     3.79,
+     3.74,
+     3.67
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 16,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 418.6,
+       "model_ms": 1226.1,
+       "action_ms": [
+        426.7
+       ],
+       "app_ms": [
+        164.3
+       ],
+       "verify_ms": 264.1,
+       "step_ms": 1916.9,
+       "commands": 1
+      },
+      {
+       "frame_age_ms": 99.9,
+       "model_ms": 1227.0,
+       "action_ms": [
+        427.6
+       ],
+       "app_ms": [
+        45.2
+       ],
+       "verify_ms": 450.4,
+       "step_ms": 2105.0,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4024.5,
+     "idle_ms": 213.5,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      401.5,
+      403.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.847,
+      0.837
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -17,
+    "feedback_ms": -9,
+    "pointer_ms": 1216,
+    "action_ms": 1645,
+    "answer_ms": null,
+    "done_ms": 4026,
+    "acted": [
+     "press #8",
+     "press #10"
+    ],
+    "capture_ms": [
+     1.14,
+     2.17,
+     3.6,
+     4.19,
+     0.79,
+     6.49,
+     3.44,
+     2.71
+    ],
+    "encode_ms": [
+     1.44,
+     3.06,
+     3.32,
+     3.02,
+     0.91,
+     6.08,
+     3.31,
+     4.65
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 17,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 422.3,
+       "model_ms": 1226.1,
+       "action_ms": [
+        431.6
+       ],
+       "app_ms": [
+        154.1
+       ],
+       "verify_ms": 255.7,
+       "step_ms": 1913.4,
+       "commands": 1
+      },
+      {
+       "frame_age_ms": 101.6,
+       "model_ms": 1222.8,
+       "action_ms": [
+        426.7
+       ],
+       "app_ms": [
+        66.9
+       ],
+       "verify_ms": 471.5,
+       "step_ms": 2121.0,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4036.8,
+     "idle_ms": 224.4,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.4,
+      402.1
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.847,
+      0.837
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -11,
+    "feedback_ms": -9,
+    "pointer_ms": 1227,
+    "action_ms": 1651,
+    "answer_ms": null,
+    "done_ms": 4021,
+    "acted": [
+     "press #8",
+     "press #10"
+    ],
+    "capture_ms": [
+     1.15,
+     2.68,
+     1.09,
+     0.84,
+     1.0,
+     4.17,
+     5.12,
+     0.99
+    ],
+    "encode_ms": [
+     1.51,
+     0.88,
+     1.09,
+     0.94,
+     1.17,
+     3.42,
+     3.76,
+     1.05
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 18,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 409.2,
+       "model_ms": 1233.9,
+       "action_ms": [
+        426.7
+       ],
+       "app_ms": [
+        155.6
+       ],
+       "verify_ms": 257.1,
+       "step_ms": 1917.7,
+       "commands": 1
+      },
+      {
+       "frame_age_ms": 101.5,
+       "model_ms": 1237.2,
+       "action_ms": [
+        430.7
+       ],
+       "app_ms": [
+        40.6
+       ],
+       "verify_ms": 444.5,
+       "step_ms": 2112.4,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4030.6,
+     "idle_ms": 198.2,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      400.6,
+      402.3
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.847,
+      0.837
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -18,
+    "feedback_ms": -16,
+    "pointer_ms": 1209,
+    "action_ms": 1634,
+    "answer_ms": null,
+    "done_ms": 3986,
+    "acted": [
+     "press #8",
+     "press #10"
+    ],
+    "capture_ms": [
+     0.82,
+     3.17,
+     0.75,
+     0.67,
+     0.73,
+     1.2,
+     0.77,
+     0.77
+    ],
+    "encode_ms": [
+     0.9,
+     4.23,
+     0.94,
+     0.84,
+     0.83,
+     1.24,
+     0.86,
+     0.85
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 19,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 414.7,
+       "model_ms": 1224.7,
+       "action_ms": [
+        425.5
+       ],
+       "app_ms": [
+        153.2
+       ],
+       "verify_ms": 254.8,
+       "step_ms": 1905.0,
+       "commands": 1
+      },
+      {
+       "frame_age_ms": 101.6,
+       "model_ms": 1228.9,
+       "action_ms": [
+        426.7
+       ],
+       "app_ms": [
+        40.3
+       ],
+       "verify_ms": 441.2,
+       "step_ms": 2096.9,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4002.5,
+     "idle_ms": 194.7,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.1,
+      400.2
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.847,
+      0.837
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   },
+   {
+    "ok": true,
+    "state": "done",
+    "note": null,
+    "endpoint_ms": -18,
+    "feedback_ms": -14,
+    "pointer_ms": 1214,
+    "action_ms": 1637,
+    "answer_ms": null,
+    "done_ms": 4003,
+    "acted": [
+     "press #8",
+     "press #10"
+    ],
+    "capture_ms": [
+     0.66,
+     2.12,
+     1.0,
+     2.09,
+     0.77,
+     0.88,
+     5.12,
+     1.26
+    ],
+    "encode_ms": [
+     0.86,
+     2.48,
+     1.29,
+     3.16,
+     0.88,
+     0.89,
+     4.02,
+     1.7
+    ],
+    "planner_frames": 3,
+    "decider_frames": 4,
+    "model_frames": 7,
+    "planner_turns": 2,
+    "replans_skipped": 0,
+    "run": 20,
+    "loop": {
+     "steps": [
+      {
+       "frame_age_ms": 419.3,
+       "model_ms": 1227.0,
+       "action_ms": [
+        424.5
+       ],
+       "app_ms": [
+        154.8
+       ],
+       "verify_ms": 256.7,
+       "step_ms": 1908.2,
+       "commands": 1
+      },
+      {
+       "frame_age_ms": 101.8,
+       "model_ms": 1226.1,
+       "action_ms": [
+        429.3
+       ],
+       "app_ms": [
+        49.9
+       ],
+       "verify_ms": 453.3,
+       "step_ms": 2108.7,
+       "commands": 1
+      }
+     ],
+     "task_ms": 4018.3,
+     "idle_ms": 207.7,
+     "cancelled_turns": 1,
+     "decider_calls": 2,
+     "decision_ms": [
+      402.2,
+      402.2
+     ],
+     "status": "done"
+    },
+    "model_calls": {
+     "planner_calls": 3,
+     "decider_calls": 4,
+     "prefix_kept": [
+      0.847,
+      0.837
+     ],
+     "system_same": 3,
+     "images_sent": 7,
+     "images_unique": 3,
+     "repeat_images": 4,
+     "same_frame_twice": 0
+    }
+   }
+  ]
+ }
+}

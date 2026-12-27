@@ -1,0 +1,46 @@
+{
+  "id": "mail-002-new-draft",
+  "goal": "Write an email to dana@example.com with the subject Budget saying 'See the attached numbers.' and save it as a draft",
+  "app": "Mail",
+  "tags": [
+    "mail",
+    "multi-step"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Mail"
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "mail_draft": {
+          "subject": "Budget",
+          "to": "dana@example.com",
+          "contains": "attached numbers"
+        }
+      },
+      {
+        "mail_unsent": {
+          "subject": "Budget"
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "mail_draft_create": {
+        "to": "dana@example.com",
+        "subject": "Budget",
+        "body": "See the attached numbers."
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

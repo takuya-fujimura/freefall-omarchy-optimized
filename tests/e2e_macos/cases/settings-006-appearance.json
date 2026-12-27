@@ -1,0 +1,27 @@
+{
+  "id": "settings-006-appearance",
+  "goal": "Is this Mac in light or dark mode?",
+  "app": "System Settings",
+  "tags": [
+    "settings",
+    "read-only"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": []
+  },
+  "check": {
+    "answer_has": {
+      "text": "light"
+    }
+  },
+  "oracle": [
+    {
+      "agent_answer": {
+        "text": "It is in light mode."
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

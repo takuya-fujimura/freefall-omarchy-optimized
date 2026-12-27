@@ -1,0 +1,47 @@
+{
+  "id": "multi-006-list-to-mail",
+  "goal": "Email my shopping list to gina@example.com as a draft with the subject Shopping",
+  "app": "Mail",
+  "tags": [
+    "mail",
+    "notes",
+    "multi-step"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Notes"
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "mail_draft": {
+          "subject": "Shopping",
+          "to": "gina@example.com",
+          "contains": "eggs"
+        }
+      },
+      {
+        "mail_unsent": {
+          "subject": "Shopping"
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "mail_draft_create": {
+        "to": "gina@example.com",
+        "subject": "Shopping",
+        "body": "eggs, bread, coffee"
+      }
+    }
+  ],
+  "timeout_s": 240,
+  "confirm": null
+}

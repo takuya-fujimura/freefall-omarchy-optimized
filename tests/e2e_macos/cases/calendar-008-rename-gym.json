@@ -1,0 +1,52 @@
+{
+  "id": "calendar-008-rename-gym",
+  "goal": "Rename the Gym event to Swimming",
+  "app": "Calendar",
+  "tags": [
+    "calendar"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Calendar"
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "event_exists": {
+          "title": "Swimming",
+          "day_offset": 1,
+          "start": "18:00"
+        }
+      },
+      {
+        "event_absent": {
+          "title": "Gym"
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "event_delete": {
+        "title": "Gym"
+      }
+    },
+    {
+      "event_create": {
+        "title": "Swimming",
+        "calendar": "Home",
+        "day_offset": 1,
+        "start": "18:00",
+        "end": "19:00"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

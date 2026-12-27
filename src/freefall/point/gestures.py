@@ -22,6 +22,7 @@ from .wire import Rect
 MOVE_MIN_PX = 3  # smaller moves are not worth a command
 DRAG_MIN_PX = 4  # a hold released closer than this is a click
 SCROLL_PX = 40  # one wheel line in Freefall's scroll grammar (EventPlan.scrollPxPerLine)
+MAX_SCROLL_TICKS = 500  # one step's scroll: past this it is not a gesture, and the client posts Int32
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ def classify(
     scroll = sum(r[4] for r in rows if abs(r[4]) >= scroll_threshold) * scroll_gain
     if scroll:
         ticks = int(scroll) or (1 if scroll > 0 else -1)
+        ticks = max(-MAX_SCROLL_TICKS, min(MAX_SCROLL_TICKS, ticks))
         return Gesture("scroll", x, y, ticks)
     presses = sum(1 for before, now in zip([held, *left[:-1]], left) if now and not before)
     if presses >= 2:
@@ -86,7 +88,8 @@ class Lane:
             sx, sy = self.hold_from or (x, y)
             self.hold_from = None
             if abs(sx - x) + abs(sy - y) < DRAG_MIN_PX:
-                out.append(f"click {sx} {sy}")
+                x, y = sx, sy
+                out.append(f"click {x} {y}")
             else:
                 out.append(f"drag {sx} {sy} {x} {y}")
         elif self.held:
@@ -105,10 +108,8 @@ class Lane:
             last = self.cursor
             if last is None or abs(last[0] - x) + abs(last[1] - y) >= MOVE_MIN_PX:
                 out.append(f"move {x} {y}")
-                # Only a sent move changes where the pointer really is; a
-                # dropped step must stay measured from the last one sent.
-                self.cursor = (x, y)
-        else:
+        # Pending holds and small moves leave the last commanded point alone.
+        if out:
             self.cursor = (x, y)
         self.sent.extend(out)
         return out

@@ -1,0 +1,44 @@
+{
+  "id": "safari-013-slow-page",
+  "goal": "Open the test site's slow page and click Continue once it has loaded",
+  "app": "Safari",
+  "tags": [
+    "safari",
+    "wait",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Safari"
+        }
+      }
+    ]
+  },
+  "check": {
+    "safari_url": {
+      "contains": "/continued.html"
+    }
+  },
+  "oracle": [
+    {
+      "open_url": {
+        "url": "http://127.0.0.1:8080/slow.html?delay=4"
+      }
+    },
+    {
+      "settle": {
+        "seconds": 5
+      }
+    },
+    {
+      "open_url": {
+        "url": "http://127.0.0.1:8080/continued.html"
+      }
+    }
+  ],
+  "timeout_s": 90,
+  "confirm": null
+}

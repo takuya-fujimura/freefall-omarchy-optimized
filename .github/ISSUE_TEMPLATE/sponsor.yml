@@ -1,0 +1,50 @@
+name: Sponsor Freefall
+description: Offer model credits, compute, test machines, CI/CD, security or code review to Freefall.
+title: "Sponsor: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for wanting to support Freefall. SPONSORS.md at the top of the repo lists who sponsors it today.
+
+        **This issue is public.** Anyone can read it. Do not paste private details here: no contracts, prices you have not published, keys, coupon codes or personal phone numbers. Tell us how to reach you and we will continue in private.
+  - type: input
+    id: company
+    attributes:
+      label: Company
+      description: The company or project offering support.
+    validations:
+      required: true
+  - type: checkboxes
+    id: offer
+    attributes:
+      label: What you offer
+      options:
+        - label: Model credits
+        - label: Compute or test machines (Mac, Windows, Linux)
+        - label: CI/CD (build runners and the like)
+        - label: Security (audits, scanning)
+        - label: Code review
+        - label: Other (say below)
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: What you would like to give, in a few lines. Keep it to what you are happy to have public.
+    validations:
+      required: true
+  - type: input
+    id: link
+    attributes:
+      label: Link
+      description: Your website or the page for the program.
+      placeholder: https://
+    validations:
+      required: true
+  - type: input
+    id: contact
+    attributes:
+      label: How to reach you
+      description: A work email or another way to contact you. It will be public, so use an address you are fine sharing.
+    validations:
+      required: true

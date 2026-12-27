@@ -279,7 +279,8 @@ def test_openai_transcription_language(monkeypatch, tmp_path, setting, expected)
     asyncio.run(run())
 
 
-def test_gemini_stt_mocked(monkeypatch):
+@pytest.mark.parametrize("leading_parts", [None, [], [{"text": "private", "thought": True}], [{"text": "  "}]])
+def test_gemini_stt_mocked(monkeypatch, leading_parts):
     from unittest.mock import patch
 
     import httpx
@@ -295,7 +296,14 @@ def test_gemini_stt_mocked(monkeypatch):
         seen["key"] = req.headers.get("x-goog-api-key")
         body = json.loads(req.content)
         seen["mime"] = body["contents"][0]["parts"][0]["inline_data"]["mime_type"]
-        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "open settings"}]}}]})
+        parts = [{"text": "private", "thought": True}, {"text": "open "}, {"text": "settings"}]
+        candidates = [
+            {"content": {"parts": parts}},
+            {"content": {"parts": [{"text": "open preferences"}]}},
+        ]
+        if leading_parts is not None:
+            candidates.insert(0, {"content": {"parts": leading_parts}})
+        return httpx.Response(200, json={"candidates": candidates})
 
     mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     try:

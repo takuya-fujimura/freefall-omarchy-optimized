@@ -1,0 +1,32 @@
+{
+  "id": "finder-002-new-folder",
+  "goal": "Make a new folder called Taxes in Documents",
+  "app": "Finder",
+  "tags": [
+    "finder"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Finder"
+        }
+      }
+    ]
+  },
+  "check": {
+    "file_exists": {
+      "path": "~/Documents/Taxes"
+    }
+  },
+  "oracle": [
+    {
+      "make_dir": {
+        "path": "~/Documents/Taxes"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

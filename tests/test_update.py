@@ -114,6 +114,14 @@ def test_signed_manifest_cannot_downgrade(gh, feed_dir, key):
         update.check("0.2.0", "macos-arm64", feed(gh, keys))
 
 
+def test_release_response_must_be_a_list(gh, key, monkeypatch):
+    _, keys = key
+    monkeypatch.setattr(update, "fetch", lambda *args, **kwargs: b'{"message": "Temporarily unavailable"}')
+
+    with pytest.raises(UpdateError, match="answer was not readable"):
+        update.check("0.2.0", "macos-arm64", feed(gh, keys))
+
+
 def test_no_build_for_platform(gh, feed_dir, key):
     priv, keys = key
     release(feed_dir, "0.3.0", priv)
@@ -431,6 +439,36 @@ def test_cli_error_is_json_with_exit_1(gh, feed_dir, key, monkeypatch, capsys):
     assert out["status"] == "error" and "not signed" in out["error"]
 
 
+def test_cli_download_reports_destination_errors_as_json(gh, feed_dir, key, tmp_path, monkeypatch, capsys):
+    priv, keys = key
+    release(feed_dir, "0.3.0", priv)
+    monkeypatch.setenv(update.TEST_FEED_ENV, gh.base)
+    monkeypatch.setenv(update.TEST_KEYS_ENV, str(keys))
+    destination = tmp_path / "existing.txt"
+    destination.write_text("keep this file", encoding="utf-8")
+
+    assert (
+        main(
+            [
+                "update",
+                "download",
+                "--json",
+                "--current",
+                "0.2.0",
+                "--platform",
+                "macos-arm64",
+                "--to",
+                str(destination),
+            ]
+        )
+        == 1
+    )
+    output = json.loads(capsys.readouterr().out)
+    assert output["status"] == "error"
+    assert "save the update" in output["error"]
+    assert destination.read_text(encoding="utf-8") == "keep this file"
+
+
 def test_cli_parser_has_update():
     args = build_parser().parse_args(["update", "download", "--to", "x", "--json"])
     assert args.update_cmd == "download" and args.json
@@ -444,3 +482,14 @@ def test_check_makes_no_request_without_being_called(monkeypatch):
     build_parser().parse_args(["doctor"])
     assert calls == []
     assert os.environ.get(update.TEST_FEED_ENV) is None
+
+
+@pytest.mark.parametrize("bad_assets", [42, [{"name": ["manifest"]}]])
+def test_malformed_release_asset_listing_does_not_hide_valid_release(gh, feed_dir, key, bad_assets):
+    priv, keys = key
+    release(feed_dir, "0.3.0", priv)
+    path = feed_dir / "releases.json"
+    rows = json.loads(path.read_text())
+    rows.insert(0, {"tag_name": "v0.4.0", "draft": False, "prerelease": False, "assets": bad_assets})
+    path.write_text(json.dumps(rows))
+    assert update.check("0.2.0", "macos-arm64", feed(gh, keys))["version"] == "0.3.0"

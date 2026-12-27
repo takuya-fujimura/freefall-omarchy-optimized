@@ -1,0 +1,48 @@
+{
+  "id": "notes-009-retitle",
+  "goal": "Change the title of the Ideas note to Blog ideas",
+  "app": "Notes",
+  "tags": [
+    "notes"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Notes"
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "note_exists": {
+          "title": "Blog ideas",
+          "contains": "tea"
+        }
+      },
+      {
+        "note_absent": {
+          "title": "Ideas"
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "note_delete": {
+        "title": "Ideas"
+      }
+    },
+    {
+      "note_create": {
+        "title": "Blog ideas",
+        "body": "A blog post about tea"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

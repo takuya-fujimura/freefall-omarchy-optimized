@@ -1,0 +1,34 @@
+{
+  "id": "settings-009-wallpaper-pane",
+  "goal": "Open the Wallpaper settings",
+  "app": "System Settings",
+  "tags": [
+    "settings",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "System Settings"
+        }
+      }
+    ]
+  },
+  "check": {
+    "window_title": {
+      "app": "System Settings",
+      "contains": "Wallpaper"
+    }
+  },
+  "oracle": [
+    {
+      "open_url": {
+        "url": "x-apple.systempreferences:com.apple.Wallpaper-Settings.extension"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

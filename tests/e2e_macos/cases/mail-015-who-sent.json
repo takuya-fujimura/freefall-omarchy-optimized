@@ -1,0 +1,34 @@
+{
+  "id": "mail-015-who-sent",
+  "goal": "Find the email about photos from the trip and tell me who sent it",
+  "app": "Mail",
+  "tags": [
+    "mail",
+    "read-only",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Mail"
+        }
+      }
+    ]
+  },
+  "check": {
+    "answer_has": {
+      "text": "dave"
+    }
+  },
+  "oracle": [
+    {
+      "agent_answer": {
+        "text": "It came from Dave, dave@example.com"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

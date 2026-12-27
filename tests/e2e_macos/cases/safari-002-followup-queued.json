@@ -1,0 +1,58 @@
+{
+  "id": "safari-002-followup-queued",
+  "goal": "Open the test site's Products page",
+  "app": "Safari",
+  "tags": [
+    "safari",
+    "queue",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Safari"
+        }
+      }
+    ]
+  },
+  "check": {
+    "safari_url": {
+      "contains": "/about.html"
+    }
+  },
+  "oracle": [
+    {
+      "open_url": {
+        "url": "http://127.0.0.1:8080/products.html"
+      }
+    },
+    {
+      "open_url": {
+        "url": "http://127.0.0.1:8080/about.html"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null,
+  "followups": [
+    {
+      "after_s": 2,
+      "text": "then open its About page"
+    }
+  ],
+  "known_issue": "The follow-up is the user's own request, sent while the first task runs. A build without the task list refuses it as busy (one task at a time); with the task list it waits its turn. Only the user's own requests are queued: requests from MCP clients and Live delegation are still refused as busy.",
+  "task_checks": [
+    {
+      "safari_url": {
+        "contains": "/products.html"
+      }
+    },
+    {
+      "safari_url": {
+        "contains": "/about.html"
+      }
+    }
+  ]
+}

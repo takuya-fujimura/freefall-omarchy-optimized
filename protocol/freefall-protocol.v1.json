@@ -23,8 +23,8 @@
   },
   "x-modes": ["dry-run", "background", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines"],
-  "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "bad_command", "draw_limit", "draw_secure_field", "draw_paused"],
+  "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines", "say.stream", "drive.ask", "target.switch", "activity.log"],
+  "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "file_window_unreachable", "element_disabled", "background_focus", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "secure_field"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
   "x-draw": {
     "description": "Drawing on the user's screen: shapes, ink and the written answer card, sent as ordinary computer.commands lines (acknowledged with observed.via overlay, never posting input) in every mode, Guide included. The brain sends the lines below only to clients whose session.create capabilities include draw; without it only point and the four v1 lines (circle X Y R, arrow X1 Y1 X2 Y2, highlight X Y W H, clear) go out. draw.visible: the client lets its drawing layer into the frames it sends, so the model sees its own marks. Coordinates are frame pixels; #N is an element of the named table (WireCommand.element) and the drawing follows that element. The macOS client implements all of it.",
@@ -72,10 +72,10 @@
       "properties": {
         "type": {"enum": [
           "session.create", "input.text.append", "input.audio.end", "computer.command.results", "computer.input.nack",
-          "task.activate", "task.dismiss", "task.finish", "confirm.reply", "client.state", "media.frame.meta",
+          "task.activate", "task.dismiss", "task.finish", "confirm.reply", "drive.reply", "client.state", "media.frame.meta",
           "live.start", "live.stop", "ax.result", "ax.elements", "memory.set", "answer.insert", "draw.event", "routines.set",
           "session.created", "computer.label.updated", "computer.commands", "computer.safety.started",
-          "computer.safety.finished", "confirm.request", "ink.draw", "say", "task.updated", "clock.report", "error",
+          "computer.safety.finished", "confirm.request", "drive.request", "drive.answered", "drive.task", "ink.draw", "say", "say.partial", "task.updated", "clock.report", "model.call", "error",
           "live.state", "live.transcript", "live.activity", "ax.query"
         ]},
         "id": {"type": "string", "minLength": 1, "maxLength": 128},
@@ -91,6 +91,7 @@
         {"if": {"properties": {"type": {"const": "computer.input.nack"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputNack"}}}},
         {"if": {"properties": {"type": {"enum": ["task.activate", "task.dismiss", "task.finish"]}}}, "then": {"properties": {"data": {"$ref": "#/$defs/TaskAction"}}}},
         {"if": {"properties": {"type": {"const": "confirm.reply"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/ConfirmReply"}}}},
+        {"if": {"properties": {"type": {"const": "drive.reply"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/DriveReply"}}}},
         {"if": {"properties": {"type": {"const": "client.state"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/ClientState"}}}},
         {"if": {"properties": {"type": {"const": "media.frame.meta"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/FrameMeta"}}}},
         {"if": {"properties": {"type": {"const": "live.start"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/LiveStart"}}}},
@@ -106,10 +107,15 @@
         {"if": {"properties": {"type": {"const": "computer.commands"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/Commands"}}}},
         {"if": {"properties": {"type": {"enum": ["computer.safety.started", "computer.safety.finished"]}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/SafetyEvent"}}}},
         {"if": {"properties": {"type": {"const": "confirm.request"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/ConfirmRequest"}}}},
+        {"if": {"properties": {"type": {"const": "drive.request"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/DriveRequest"}}}},
+        {"if": {"properties": {"type": {"const": "drive.answered"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/DriveAnswered"}}}},
+        {"if": {"properties": {"type": {"const": "drive.task"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/DriveTask"}}}},
         {"if": {"properties": {"type": {"const": "ink.draw"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/InkDraw"}}}},
         {"if": {"properties": {"type": {"const": "say"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/Say"}}}},
+        {"if": {"properties": {"type": {"const": "say.partial"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/SayPartial"}}}},
         {"if": {"properties": {"type": {"const": "task.updated"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/TaskUpdated"}}}},
         {"if": {"properties": {"type": {"const": "clock.report"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/ClockReport"}}}},
+        {"if": {"properties": {"type": {"const": "model.call"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/ModelCall"}}}},
         {"if": {"properties": {"type": {"const": "error"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/Error"}}}},
         {"if": {"properties": {"type": {"const": "live.state"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveState"}}}},
         {"if": {"properties": {"type": {"const": "live.transcript"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveTranscript"}}}},
@@ -132,7 +138,7 @@
 
     "SessionCreate": {
       "x-events": ["session.create"], "x-direction": "client-to-brain", "x-swift": "SessionCreate",
-      "description": "First event of every session. capture \"screen\" (the default) sends the full display; \"app\" (Private mode) only target_app's windows. Without capture, a client that names target_app is treated as \"app\" (older clients). confirmations false: the brain never asks for confirmation (deny rules still apply). app_notes false: the user's per-app notes are never sent to the model in this session. Guide explains and points, never acts.",
+      "description": "First event of every session. capture \"screen\" (the default) sends the full display; \"app\" (Private mode) only target_app's windows. Without capture, a client that names target_app is treated as \"app\" (older clients). confirmations false: the brain asks for confirmation only before quit and close shortcuts (deny rules still apply). app_notes false: the user's per-app notes are never sent to the model in this session. Guide explains and points, never acts.",
       "type": "object",
       "required": ["mode", "modes"],
       "additionalProperties": false,
@@ -148,9 +154,11 @@
         "capture": {"enum": ["screen", "app"]},
         "confirmations": {"type": "boolean"},
         "platform": {"enum": ["macos", "windows", "linux"], "description": "The keyboard the planner writes for: ctrl shortcuts on windows and linux, cmd on macos. Absent: the brain assumes its own OS."},
-        "app_notes": {"type": "boolean"}
+        "app_notes": {"type": "boolean"},
+        "owner_nonce": {"type": "string", "pattern": "^[A-Za-z0-9]{32,128}$", "description": "Fresh per session, from the app that started the brain only."},
+        "owner_proof": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "hex HMAC-SHA256(owner token, \"freefall owner app\\n\" + owner_nonce). The token itself is never sent."}
       },
-      "examples": [{"client": "Freefall.app/0.2", "displays": [{"id": 1, "width_pt": 1512, "height_pt": 982, "scale": 2, "origin": [0, 0]}], "modes": ["dry-run"], "mode": "dry-run", "input_backend": "dry-run", "capabilities": ["ax.query", "ax.elements", "live", "voice.out"]}]
+      "examples": [{"client": "Freefall.app/0.3", "displays": [{"id": 1, "width_pt": 1512, "height_pt": 982, "scale": 2, "origin": [0, 0]}], "modes": ["dry-run"], "mode": "dry-run", "input_backend": "dry-run", "capabilities": ["ax.query", "ax.elements", "live", "voice.out"]}]
     },
     "Display": {
       "x-swift": "DisplayInfo", "x-direction": "client-to-brain",
@@ -172,9 +180,10 @@
       "properties": {
         "text": {"type": "string"},
         "routine_only": {"type": "boolean", "description": "Explicit Run button. Reject if the named routine is absent. Never treat the name as a new planner prompt."},
-        "replay": {"type": "boolean", "description": "true: a History replay. The title may be model text, so the task starts with origin model and is never remembered. Absent or false: typed by the user."}
+        "replay": {"type": "boolean", "description": "true: a History replay. The title may be model text, so the task starts with origin model and is never remembered. Absent or false: typed by the user."},
+        "spoken": {"type": "boolean", "description": "true: the app transcribed a push to talk on device after the brain answered error speech_fallback. Handled like the brain's own transcript: noise tags dropped, a stop word stops, the pointer from input.audio.end is kept. Never with replay or routine_only."}
       },
-      "examples": [{"text": "show me a dry run"}, {"text": "show me a dry run", "replay": true}, {"text": "run weekly report", "routine_only": true}]
+      "examples": [{"text": "show me a dry run"}, {"text": "show me a dry run", "replay": true}, {"text": "run weekly report", "routine_only": true}, {"text": "open safari", "spoken": true}]
     },
     "RoutineStep": {
       "description": "Resolve a role and label in the live table. A type step uses a one-based word in the original request, never an arbitrary command or a field value. A plan step hands off to the normal planner.",
@@ -270,6 +279,13 @@
       "properties": {"task_id": {"type": ["integer", "string"]}},
       "examples": [{"task_id": 1}]
     },
+    "DriveReply": {
+      "x-events": ["drive.reply"], "x-direction": "client-to-brain", "x-swift": "DriveReply",
+      "description": "The answer to drive.request, from the card's buttons. A yes needs Drive consent (client.state drive_consent true first); without it the brain takes it as a no. A reply to any other request id is ignored.",
+      "type": "object", "required": ["request_id", "approved"], "additionalProperties": false,
+      "properties": {"request_id": {"type": "string"}, "approved": {"type": "boolean"}},
+      "examples": [{"request_id": "d_0001", "approved": true}]
+    },
     "ConfirmReply": {
       "x-events": ["confirm.reply"], "x-direction": "client-to-brain", "x-swift": "ConfirmReply",
       "type": "object", "required": ["confirm_id", "approved"], "additionalProperties": false,
@@ -283,12 +299,16 @@
       "properties": {
         "held": {"type": "array", "items": {"type": "string"}},
         "frontmost_app": {"type": ["string", "null"]},
+        "frontmost_bundle": {"type": ["string", "null"], "maxLength": 255, "description": "The macOS bundle id of the app frontmost_app names, under the same rule (with a target app, only the target's), and only while key lines go to that app (in Background mode keys go to the app last acted on, which may be behind). The safety gate lets Return in a text area run without asking only in a short list of document and editor apps it names. Absent: unknown."},
         "pointer": {"type": "object", "required": ["x", "y"], "additionalProperties": false,
                     "properties": {"x": {"type": "number"}, "y": {"type": "number"}}},
         "drive_consent": {"type": "boolean"},
         "ax_focus": {"type": "object", "required": ["role", "title"], "additionalProperties": false,
                      "description": "The focused element of the target app (the frontmost app without a target): what Space or Return would press. title is its name (title, description, placeholder, help, else its nearest named ancestor); context is the title and text of the dialog around it. Never a value.",
-                     "properties": {"role": {"type": "string"}, "title": {"type": "string"}, "context": {"type": "string"}, "after_cmd": {"type": "string", "description": "cmd_id of the last command the client had run when it read this focus; the brain ignores a focus read that a later focus-moving command may have made stale."}}}
+                     "properties": {"role": {"type": "string"}, "title": {"type": "string"}, "context": {"type": "string"}, "after_cmd": {"type": "string", "description": "cmd_id of the last command the client had run when it read this focus; the brain ignores a focus read that a later focus-moving command may have made stale."}, "bundle": {"type": "string", "maxLength": 255, "description": "Bundle id of the app this focus was read in (clients with the focus.bundle capability). The brain counts the report only while it matches keys_bundle: the report that first names a new front app may carry a read of the app before."}}},
+        "keys_bundle": {"type": "string", "maxLength": 255, "description": "Bundle id of the app a key line would go to now (clients with the focus.bundle capability): in Background mode the app last acted on, which may be behind. The brain counts ax_focus only while its bundle matches this."},
+        "frames_held": {"type": "string", "maxLength": 200, "description": "Present while the client has held every frame for about 2 s because it cannot hide a password field or has no Accessibility access: the reason. The brain starts no turn and Live acts on nothing until it is gone and a newer frame arrives."},
+        "frames_held_since": {"type": "number", "description": "Session clock time the hold began."}
       },
       "examples": [{"held": [], "frontmost_app": null, "pointer": {"x": 600, "y": 400}}]
     },
@@ -333,6 +353,7 @@
         "help": {"type": "string", "description": "AX help text (tooltip)."},
         "ancestor": {"type": "string", "description": "For an element with no name: its nearest named ancestor (not a window)."},
         "dialog": {"type": "string", "description": "The title and text of the sheet, dialog or alert the element sits in."},
+        "layer": {"type": "string", "enum": ["menu", "popover", "sheet", "dialog"], "description": "The open menu, popover, sheet or dialog the element sits in, on top of the app. Listed first."},
         "x": {"type": "integer"}, "y": {"type": "integer"}, "w": {"type": "integer"}, "h": {"type": "integer"}
       },
       "examples": [{"n": 2, "role": "field", "placeholder": "Search", "enabled": false, "x": 10, "y": 20, "w": 200, "h": 24}]
@@ -344,7 +365,8 @@
         "query_id": {"type": "string"},
         "app": {"type": ["string", "null"]},
         "elements": {"type": "array", "items": {"$ref": "#/$defs/AXElement"}},
-        "windows": {"type": "array", "items": {"$ref": "#/$defs/Rect"}},
+        "windows": {"type": "array", "description": "The app's normal-layer windows.", "items": {"$ref": "#/$defs/Rect"}},
+        "covers": {"type": "array", "description": "Every window that can put something in front of the app: its windows on every layer (alerts, sheets, panels) and system permission, password and save prompts; not the menu bar, the clock, the Dock, notifications or the client's own windows. The replan check skips a change outside them only when this is sent.", "items": {"$ref": "#/$defs/Rect"}},
         "frame": {"$ref": "#/$defs/Size"}
       },
       "examples": [{"query_id": "ax_1", "app": "FixtureApp", "elements": [{"role": "button", "title": "Search", "x": 700, "y": 130, "w": 68, "h": 28}], "frame": [1280, 800]}]
@@ -359,9 +381,11 @@
         "frame": {"$ref": "#/$defs/Size"},
         "elements": {"type": "array", "maxItems": 150, "items": {"$ref": "#/$defs/AXElement"}},
         "truncated": {"type": "boolean"},
-        "unchanged": {"type": "boolean"}
+        "unchanged": {"type": "boolean"},
+        "offscreen": {"type": "array", "maxItems": 150, "items": {"$ref": "#/$defs/AXElement"}, "description": "Elements scrolled or collapsed out of view, unnumbered: for the brain's safety gate only (a weak field name such as \"Expiry date\" asks when \"Card number\" is on the page), never for the model or a click's target. Sent with elements; an unchanged table keeps them."}
       },
-      "examples": [{"table": "t1", "frame_seq": 17, "frame": [1280, 800], "elements": [{"n": 1, "role": "button", "title": "Search", "x": 700, "y": 130, "w": 68, "h": 28}]}]
+      "examples": [{"table": "t1", "frame_seq": 17, "frame": [1280, 800], "elements": [{"n": 1, "role": "button", "title": "Search", "x": 700, "y": 130, "w": 68, "h": 28}]},
+                   {"table": "t2", "frame_seq": 18, "frame": [1280, 800], "elements": [{"n": 1, "role": "field", "title": "Expiry date", "x": 20, "y": 300, "w": 200, "h": 24}], "offscreen": [{"role": "field", "title": "Card number", "x": 20, "y": 200, "w": 200, "h": 24}]}]
     },
 
     "SessionCreated": {
@@ -372,16 +396,22 @@
         "brain": {"type": "string"},
         "provider": {"type": ["string", "null"]},
         "decider": {"type": ["string", "null"]},
+        "missing_key_env": {"type": "string", "description": "Windows and Linux clients: the planner lacks a key (shown before consent and the first frame). Environment variable name only."},
+        "stt": {"type": ["string", "null"], "description": "speech-to-text spec; the app names its company in the disclosure unless voice_local"},
         "routines": {"type": "boolean", "description": "The brain accepts routines.set from this client."},
-        "voice_local": {"type": "boolean", "description": "speech-to-text runs on this Mac (whisper-local); Live is refused"}
+        "drive_ask": {"type": "boolean", "description": "Only to a client whose capabilities include drive.ask: in Background the brain may send drive.request when a step needs Drive. Absent from older brains."},
+        "target_switch": {"type": "boolean", "description": "Only to a client whose capabilities include target.switch: in Background with a target app on screen capture, an open of another app may move the target (observed.retargeted). Absent from older brains."},
+        "voice_local": {"type": "boolean", "description": "speech-to-text runs on this Mac (whisper-local); Live is refused"},
+        "screen_local": {"type": "boolean", "description": "Outside Live, no frame or app text leaves this computer: the planner, the safety check and the pointer model run on it, and so does every one an MCP caller may pick. Absent from older brains."},
+        "owner_proof": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Only to the session that proved the owner token: hex HMAC-SHA256(owner token, \"freefall owner brain\\n\" + owner_nonce). The app sends nothing else until it checks."}
       },
-      "examples": [{"session": "s_1", "brain": "freefall/0.2", "provider": "fake:demo", "decider": "local", "voice_local": false}]
+      "examples": [{"session": "s_1", "brain": "freefall/0.2", "provider": "fake:demo", "decider": "local", "stt": "off", "voice_local": false}]
     },
     "LabelUpdated": {
       "x-events": ["computer.label.updated"], "x-direction": "brain-to-client", "x-swift": "LabelUpdated",
       "type": "object", "required": ["label"], "additionalProperties": false,
       "properties": {
-        "label": {"type": "string", "examples": ["Listening", "Thinking", "Working", "Paused", "Waiting for you", "Idle"]},
+        "label": {"type": "string", "description": "\"Listening\" is the resting label: the brain sends it between tasks whether or not the client's microphone is open, and a client drops its pending commands and releases held input on it (as on \"Paused\"). A client shows it as listening only while its microphone is capturing, and as idle otherwise.", "examples": ["Listening", "Thinking", "Working", "Paused", "Waiting for you", "Idle"]},
         "detail": {"type": "string"}
       },
       "examples": [{"label": "Listening"}]
@@ -411,6 +441,11 @@
                     "properties": {"table": {"type": "string"}, "n": {"type": "integer", "minimum": 1}}},
         "ax_only": {"description": "Only with an element line that took the safety gate's fast path: act through AX only. If the element refuses AX focus, refuse the line with `ax_focus_failed` instead of clicking or typing at its centre; the brain checks it the normal way and sends it again without this flag.",
                     "type": "boolean"},
+        "task_id": {"type": "string", "description": "Only while a Drive ask's yes holds (drive.task active true): the task.updated task_id this Drive line belongs to. The client runs a line with mode drive in a Background session only when this matches the task it allowed, else it refuses with mode_unavailable."},
+        "confirmed": {"description": "The user said yes to this line (the brain asked first). A client refuses to type into a password field without it, with `secure_field` and nothing typed; the brain then asks and sends the line again with this flag.",
+                      "type": "boolean"},
+        "activate": {"description": "Only with a Background `open` of a plain app or folder name that is the whole task (an instant open, or the final open of a planner task that only opened apps or folders): bring that app or folder forward (never a link or mail draft; ignored in dry-run and Guide). The brain counts the task done only when a fresh client.state names it in front. A client that cannot activate ignores it.",
+                     "type": "boolean"},
         "image": {"description": "Only with a `copy X Y W H` line: that region of frame `frame_seq`, cut by the brain, for the client to put on the clipboard.",
                   "type": "object", "required": ["png"], "additionalProperties": false,
                   "properties": {"png": {"type": "string", "description": "base64 PNG"}, "width": {"type": "integer", "minimum": 1}, "height": {"type": "integer", "minimum": 1}}}
@@ -435,6 +470,33 @@
       "examples": [{"cmd_id": "0001", "risk": 0.1, "outcome": "allow", "reason": "low risk"},
                    {"cmd_id": "0002", "target": {"x": 734, "y": 144, "display": 1}, "frame_seq": 18},
                    {"cmd_id": "0002", "withdrawn": true}]
+    },
+    "DriveRequest": {
+      "x-events": ["drive.request"], "x-direction": "brain-to-client", "x-swift": "DriveRequest",
+      "description": "Background, a step only Drive can do (the real pointer, keys to the front app or system shortcuts, another app in front): ask once per task whether this task may run in Drive. A permission, not a confirmation of any action: every risky line after a yes still gets its own confirm.request. Never sent while a confirm.request is open (and the reverse), nor in Guide, dry-run or Private mode. A timeout is a no.",
+      "type": "object", "required": ["request_id", "task_id", "reason", "summary", "countdown_s"], "additionalProperties": false,
+      "properties": {
+        "request_id": {"type": "string"},
+        "task_id": {"type": "string", "description": "The task.updated task_id it is for."},
+        "reason": {"type": "string", "description": "keys or pointer today, more may come: for logs; show summary."},
+        "summary": {"type": "string", "maxLength": 300},
+        "countdown_s": {"type": "number"}
+      },
+      "examples": [{"request_id": "d_0001", "task_id": "3", "reason": "keys", "summary": "This task needs control of your keyboard. Allow Drive for this task?", "countdown_s": 60}]
+    },
+    "DriveAnswered": {
+      "x-events": ["drive.answered"], "x-direction": "brain-to-client", "x-swift": "DriveAnswered",
+      "description": "The brain heard the answer (the user said or typed yes or no while the ask was open): close the card and take it as the answer. drive.task follows a yes.",
+      "type": "object", "required": ["request_id", "approved", "by"], "additionalProperties": false,
+      "properties": {"request_id": {"type": "string"}, "approved": {"type": "boolean"}, "by": {"enum": ["voice", "text"]}},
+      "examples": [{"request_id": "d_0001", "approved": true, "by": "voice"}]
+    },
+    "DriveTask": {
+      "x-events": ["drive.task"], "x-direction": "brain-to-client", "x-swift": "DriveTask",
+      "description": "active true: after a yes to request_id, that task's lines come with mode drive and its task_id. active false: the task ended (done, stopped, failed, cancelled), sent before its final task.updated; everything after it is Background again. A client that misses it reverts on that task's final task.updated.",
+      "type": "object", "required": ["task_id", "request_id", "active"], "additionalProperties": false,
+      "properties": {"task_id": {"type": "string"}, "request_id": {"type": "string"}, "active": {"type": "boolean"}},
+      "examples": [{"task_id": "3", "request_id": "d_0001", "active": true}, {"task_id": "3", "request_id": "d_0001", "active": false}]
     },
     "ConfirmRequest": {
       "x-events": ["confirm.request"], "x-direction": "brain-to-client", "x-swift": "ConfirmRequest",
@@ -465,6 +527,13 @@
       "properties": {"text": {"type": "string"}},
       "examples": [{"text": "This is a dry run."}]
     },
+    "SayPartial": {
+      "x-events": ["say.partial"], "x-direction": "brain-to-client", "x-swift": "SayPartial",
+      "description": "Only to clients whose session.create capabilities include say.stream. The words so far of a say line the planner is still writing, sent only when every line before it in the reply has run; the say that follows replaces them (its text starts with them). withdrawn: true (text empty) takes them back when that line will not run. Shown only: never spoken, never kept.",
+      "type": "object", "required": ["text"], "additionalProperties": false,
+      "properties": {"text": {"type": "string"}, "withdrawn": {"type": "boolean"}},
+      "examples": [{"text": "It says No"}, {"text": "", "withdrawn": true}]
+    },
     "TaskUpdated": {
       "x-events": ["task.updated"], "x-direction": "brain-to-client", "x-swift": "TaskUpdated",
       "type": "object", "required": ["task_id", "state", "title"], "additionalProperties": false,
@@ -477,6 +546,24 @@
         "origin": {"enum": ["user", "model"], "description": "user: typed, spoken or re-activated in the app; model: added by the model, delegated by the Live model or started by an MCP client; re-activation keeps the origin. Memory keeps only user tasks."}
       },
       "examples": [{"task_id": 1, "state": "active", "title": "show me a dry run", "notes": [], "origin": "user"}]
+    },
+    "ModelCall": {
+      "x-events": ["model.call"], "x-direction": "brain-to-client", "x-swift": "ModelCall",
+      "description": "Only to clients whose session.create capabilities include activity.log. One model request is over: who got it and what it cost, for the activity log. Counts and names only, never the prompt, the reply, typed text or screen text; every string is at most 64 characters. images: screenshots sent with the request (in Private mode, crops of the shared app). usd: the provider's own bill for the request, 0 for a model on this computer or a scripted fake, null when unknown (never an estimate); billing says which. cmd_ids: the commands that request produced and the client was sent.",
+      "type": "object", "required": ["source", "provider", "model", "images", "billing", "cmd_ids"], "additionalProperties": false,
+      "properties": {
+        "task_id": {"type": ["string", "null"], "maxLength": 64},
+        "source": {"enum": ["planner", "decider", "helper"]},
+        "provider": {"type": "string", "maxLength": 64}, "model": {"type": "string", "maxLength": 64},
+        "turn": {"type": ["integer", "null"]},
+        "images": {"type": "integer", "minimum": 0},
+        "input_tokens": {"type": ["integer", "null"], "minimum": 0}, "output_tokens": {"type": ["integer", "null"], "minimum": 0},
+        "usd": {"type": ["number", "null"], "minimum": 0},
+        "billing": {"enum": ["reported", "local", "fake", "plan", "unknown"]},
+        "cmd_ids": {"type": "array", "items": {"type": "string", "maxLength": 64}}
+      },
+      "examples": [{"task_id": "1", "source": "planner", "provider": "openrouter", "model": "google/gemini-3.1-flash-lite", "turn": 1, "images": 1, "input_tokens": 1100, "output_tokens": 140, "usd": 0.000412, "billing": "reported", "cmd_ids": ["c1", "c2"]},
+                   {"task_id": "2", "source": "planner", "provider": "anthropic", "model": "claude-sonnet-5-6", "turn": 1, "images": 1, "input_tokens": null, "output_tokens": null, "usd": null, "billing": "unknown", "cmd_ids": []}]
     },
     "ClockReport": {
       "x-events": ["clock.report"], "x-direction": "brain-to-client", "x-swift": "ClockReport",
@@ -493,8 +580,8 @@
     "Error": {
       "x-events": ["error"], "x-direction": "brain-to-client", "x-swift": "ErrorEvent",
       "type": "object", "required": ["code", "message"], "additionalProperties": false,
-      "properties": {"code": {"type": "string"}, "message": {"type": "string"}},
-      "examples": [{"code": "dry_run_only", "message": "a scripted model plans in dry-run only"}]
+      "properties": {"code": {"type": "string"}, "message": {"type": "string"}, "speech_fallback": {"type": "boolean"}},
+      "examples": [{"code": "dry_run_only", "message": "a scripted model plans in dry-run only"}, {"code": "audio", "message": "No key for OpenAI speech. See Settings.", "speech_fallback": true}]
     },
     "LiveState": {
       "x-events": ["live.state"], "x-direction": "brain-to-client", "x-swift": "LiveState",
@@ -524,8 +611,12 @@
       "x-events": ["ax.query"], "x-direction": "brain-to-client", "x-swift": "AXQuery",
       "description": "Only sent to clients whose session.create capabilities include ax.query. The answer holds only the bound target app's elements, or the frontmost app's in a session without a target.",
       "type": "object", "required": ["query_id"], "additionalProperties": false,
-      "properties": {"query_id": {"type": "string"}, "app": {"type": ["string", "null"]}},
-      "examples": [{"query_id": "ax_1"}]
+      "properties": {
+        "query_id": {"type": "string"},
+        "app": {"type": ["string", "null"]},
+        "windows_only": {"type": "boolean", "description": "True: answer with windows, covers and frame only, no element walk."}
+      },
+      "examples": [{"query_id": "ax_1"}, {"query_id": "ax_2", "windows_only": true}]
     }
   }
 }

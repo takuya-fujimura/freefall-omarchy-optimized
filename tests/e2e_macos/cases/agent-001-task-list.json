@@ -1,0 +1,37 @@
+{
+  "id": "agent-001-task-list",
+  "goal": "Add renew passport and book the dentist to my task list, then tell me what is on it",
+  "app": "Any",
+  "tags": [
+    "agent",
+    "queue",
+    "read-only"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": []
+  },
+  "check": {
+    "all": [
+      {
+        "answer_has": {
+          "text": "renew passport"
+        }
+      },
+      {
+        "answer_has": {
+          "text": "dentist"
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "agent_answer": {
+        "text": "Your tasks: renew passport; book the dentist."
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

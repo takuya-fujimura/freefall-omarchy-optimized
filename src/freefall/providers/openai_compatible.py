@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from ..commands import model_space
 from ..config import _is_loopback
-from ..redact import redact
+from ..redact import redact_provider_text
 from ._http import sse_json
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
@@ -18,6 +18,13 @@ OLLAMA_PORT = 11434
 # reads `think`. Ollama ignores fields it does not know, so both are sent and
 # whichever this Ollama version reads takes effect.
 OLLAMA_THINK_OFF = {"reasoning_effort": "none", "think": False}
+
+
+def _requires_unit_temperature(model: str) -> bool:
+    # Moonshot's Kimi models (kimi-k2.5 and later, also as moonshotai/kimi-*
+    # on OpenRouter) answer HTTP 400 "only 1 is allowed" to any other value.
+    leaf = model.rsplit("/", 1)[-1].lower()
+    return leaf.startswith("kimi-")
 
 
 def build_payload(model: str, messages: list[Message], images: Sequence[Frame], max_tokens: int) -> dict:
@@ -35,7 +42,7 @@ def build_payload(model: str, messages: list[Message], images: Sequence[Frame], 
         "messages": out,
         "stream": True,
         "max_tokens": max_tokens,
-        "temperature": 0.2,
+        "temperature": 1 if _requires_unit_temperature(model) else 0.2,
         "stream_options": {"include_usage": True},
     }
 
@@ -100,20 +107,26 @@ class OpenAICompatibleProvider:
             payload=self.payload(messages, images, max_tokens),
             timing=self.timing,
             base_url=self.base_url,
+            model_spec=self.name,
         ):
             if "error" in ev:
                 err = ev["error"]
                 msg = err.get("message", "") if isinstance(err, dict) else str(err)
-                raise ProviderError(f"{self.vendor} error: {redact(msg)[:200]}")
+                raise ProviderError(f"{self.vendor} error: {redact_provider_text(msg)[:200]}")
             for choice in ev.get("choices") or []:
                 text = (choice.get("delta") or {}).get("content")
                 if text:
                     self.timing.mark_token()
                     yield text
+                if choice.get("finish_reason") == "length":
+                    self.timing.truncated = True
             usage = ev.get("usage")
             if usage:
                 self.timing.input_tokens = usage.get("prompt_tokens")
                 self.timing.output_tokens = usage.get("completion_tokens")
+                cost = usage.get("cost")
+                if isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost >= 0:
+                    self.timing.cost_usd = float(cost)
         self.timing.mark_done()
 
 

@@ -1,0 +1,33 @@
+{
+  "id": "safari-007-headline",
+  "goal": "What's the first headline on this page?",
+  "app": "Safari",
+  "tags": [
+    "safari",
+    "read-only"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_url": {
+          "url": "http://127.0.0.1:8080/news.html"
+        }
+      }
+    ]
+  },
+  "check": {
+    "answer_has": {
+      "text": "Local library opens late"
+    }
+  },
+  "oracle": [
+    {
+      "agent_answer": {
+        "text": "The first headline is: Local library opens late."
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

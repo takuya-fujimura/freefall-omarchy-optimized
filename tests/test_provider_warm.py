@@ -1,5 +1,6 @@
 """Warm only the selected path: a session with the Codex planner starts its
-app-server when it opens, so the first request does not wait for it. One
+app-server once the app accepted it (its memory sync, or the first audio),
+never at session.created, so the first request does not wait for it. One
 app-server, never two; nothing about the screen is sent; closing the session
 mid-start leaves no process; other planners start nothing. Stub Codex only."""
 
@@ -22,7 +23,9 @@ from freefall.providers import chatgpt
 from freefall.server import Hub
 from freefall.server import session as session_mod
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="no Codex is trusted on Windows yet")
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32", reason="the stub Codex is a #! script and the session runs over a Unix socket"
+)
 
 
 @pytest.fixture
@@ -98,10 +101,54 @@ def config(codex):
 START_S = 2.0  # the stub app-server's injected start
 
 
-def test_the_app_server_starts_when_the_session_opens_and_serves_the_first_task(codex):
+async def accept(ws):
+    """What the app sends once it accepted session.created's companies."""
+    await send(ws, "memory.set", text="")
+    await asyncio.sleep(0.05)
+
+
+def test_a_session_closed_right_after_session_created_starts_no_app_server(codex, monkeypatch):
+    """The app closes a session whose session.created names a company the
+    user has not accepted: nothing may have reached a company by then. No
+    app-server (it reads the user's account when it starts), no model server
+    connection, not even a route built to find its server."""
+    import conftest
+
+    from freefall import decide, providers
+
+    monkeypatch.setenv("OPENAI_API_KEY", "k")  # a decider whose server would be warmed
+    built = []
+    for module, name in ((providers, "get_provider"), (decide, "get_decider")):
+        real = getattr(module, name)
+        monkeypatch.setattr(module, name, lambda *a, _real=real, **k: built.append(a[0]) or _real(*a, **k))
+    conftest.WARMED.clear()
+
+    async def work(ws, s):
+        await asyncio.sleep(0.3)
+        return s.warming, s.connecting
+
+    async def go():
+        cfg = Config(
+            provider="chatgpt:", decider="openai:gpt-6-luna", codex_bin=codex.exe, data_dir=str(codex.home / "data")
+        )
+        try:
+            return await session(Hub(cfg), work)
+        finally:
+            await chatgpt.close_all()
+
+    assert asyncio.run(go()) == (None, None)
+    assert app_servers(codex) == []
+    warmed = list(conftest.WARMED)
+    assert warmed == []
+    assert built == []
+
+
+def test_the_app_server_starts_when_the_app_accepts_the_session_and_serves_the_first_task(codex):
     stub_settings(codex, CODEX_STUB_START_MS=int(START_S * 1000))
 
     async def work(ws, s):
+        assert s.warming is None  # not at session.created
+        await accept(ws)
         # While the user is still talking: wait for the warm-up itself, not a
         # wall-clock window (a cold interpreter can take over a second just
         # to launch the stub).
@@ -128,6 +175,7 @@ def test_a_request_during_the_start_waits_for_it_and_starts_no_second_one(codex)
     stub_settings(codex, CODEX_STUB_START_MS=600)
 
     async def work(ws, s):
+        await accept(ws)
         return await run_task(ws)  # at once, while the app-server is still starting
 
     async def go():
@@ -145,6 +193,7 @@ def test_closing_the_session_mid_start_leaves_no_app_server(codex):
     stub_settings(codex, CODEX_STUB_START_MS=3000)
 
     async def work(ws, s):
+        await accept(ws)
         await asyncio.sleep(0.3)
         assert s.warming is not None and not s.warming.done()
         return s
@@ -161,13 +210,57 @@ def test_closing_the_session_mid_start_leaves_no_app_server(codex):
 
 
 def test_other_planners_start_nothing(monkeypatch):
-    built = []
+    """No process starts for them; an HTTP planner only gets its connection
+    opened (test_model_connections.py), with no provider warm() call and no
+    planner the session counts as used."""
+    warmed, built = [], []
+    monkeypatch.setattr(session_mod.Session, "warm_provider", lambda self: warmed.append(self))
     monkeypatch.setattr(session_mod, "get_provider", lambda *a, **k: built.append(a) or None)
 
     async def work(ws, s):
+        await accept(ws)
         await asyncio.sleep(0.1)
         return s.warming
 
     for provider in ("fake:demo", "openai:gpt-6-luna", "openrouter:google/gemini-3.1-flash-lite"):
         assert asyncio.run(session(Hub(Config(provider=provider, decider="fake")), work)) is None
+    assert warmed == []
     assert built == []
+
+
+def test_the_first_audio_of_a_request_starts_the_warm_up_once():
+    """Push to talk: the app sends audio only after it accepted the session.
+    The first chunk of a request starts both warm-ups through start_warming:
+    Codex's app-server once per session, the model server connections once
+    per request (one round at a time); later chunks start nothing."""
+    from freefall.server.session import HEADER, Session
+
+    async def go():
+        s = Session.__new__(Session)
+        s.cfg = Config(provider="chatgpt:", decider="local")
+        s.warming, s.connecting = None, None
+        s.audio, s.audio_overflow, s.live = bytearray(), False, None
+        s.feed_early = lambda payload: None
+        codex, rounds = [], []
+
+        async def warm_provider():
+            codex.append(1)
+
+        async def connections():
+            rounds.append(1)
+
+        s.warm_provider = warm_provider
+        s._warm_connections = connections
+        chunk = HEADER.pack(2, 0.0, 0) + b"\x00\x01" * 160
+        s.media(chunk)
+        s.media(chunk)
+        await asyncio.gather(s.warming, s.connecting)
+        assert (codex, rounds) == ([1], [1])  # the first chunk only
+        s.audio.clear()  # input.audio.end took the recording
+        s.media(chunk)
+        await s.connecting
+        return codex, rounds
+
+    # The next request opens the connections again (a pause past the pool's
+    # keepalive); the app-server was started once and is shared.
+    assert asyncio.run(go()) == ([1], [1, 1])

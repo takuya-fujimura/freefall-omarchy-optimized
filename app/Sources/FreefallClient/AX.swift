@@ -17,11 +17,46 @@ public struct AXNode: CustomStringConvertible {
         return err == .success ? value : nil
     }
 
-    public func string(_ name: String) -> String? {
-        guard let v = attr(name) else { return nil }
+    /// Several attributes in one round trip to the app
+    /// (`AXUIElementCopyMultipleAttributeValues`), in the order asked; nil for
+    /// one the app has no value for. A batch the app cannot complete (busy or
+    /// hung) leaves every value unread at once, instead of waiting out the
+    /// messaging timeout once per attribute. Any other failure, or a short
+    /// answer, falls back to one read per attribute.
+    public func attrs(_ names: [String]) -> [CFTypeRef?] {
+        var out: CFArray?
+        let err = AXUIElementCopyMultipleAttributeValues(element, names as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &out)
+        return AXNode.batchValues(err: err, values: out as [AnyObject]?, count: names.count) ?? names.map(attr)
+    }
+
+    /// The values of a batch read; nil when it has to be read one by one.
+    /// In a batch, an attribute the element lacks comes back as an AXValue
+    /// holding its error: that is no value.
+    static func batchValues(err: AXError, values: [AnyObject]?, count: Int) -> [CFTypeRef?]? {
+        if err == .cannotComplete { return Array(repeating: nil, count: count) }
+        guard err == .success, let values, values.count == count else { return nil }
+        return values.map { v -> CFTypeRef? in
+            if CFGetTypeID(v) == AXValueGetTypeID(), AXValueGetType(v as! AXValue) == .axError { return nil }
+            return v is NSNull ? nil : v
+        }
+    }
+
+    public func string(_ name: String) -> String? { AXNode.text(attr(name)) }
+
+    static func text(_ v: CFTypeRef?) -> String? {
         if let s = v as? String { return s }
         if let n = v as? NSNumber { return n.stringValue }
         return nil
+    }
+
+    /// A frame from AXPosition and AXSize values.
+    static func rect(position p: CFTypeRef?, size s: CFTypeRef?) -> CGRect? {
+        guard let p, let s, CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero
+        var size = CGSize.zero
+        AXValueGetValue(p as! AXValue, .cgPoint, &point)
+        AXValueGetValue(s as! AXValue, .cgSize, &size)
+        return CGRect(origin: point, size: size)
     }
 
     public var role: String { string(kAXRoleAttribute) ?? "" }
@@ -77,12 +112,7 @@ public struct AXNode: CustomStringConvertible {
     /// Frame in Quartz global points (top-left origin).
     public var frame: CGRect? {
         guard let p = attr(kAXPositionAttribute), let s = attr(kAXSizeAttribute) else { return nil }
-        var point = CGPoint.zero
-        var size = CGSize.zero
-        guard CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
-        AXValueGetValue(p as! AXValue, .cgPoint, &point)
-        AXValueGetValue(s as! AXValue, .cgSize, &size)
-        return CGRect(origin: point, size: size)
+        return AXNode.rect(position: p, size: s)
     }
 
     public var actions: [String] {
@@ -182,6 +212,56 @@ public struct AXNode: CustomStringConvertible {
     public var description: String {
         let name = [title, label, identifier].first(where: { !$0.isEmpty }) ?? ""
         return "\(role)\(name.isEmpty ? "" : " '\(name)'")\(value.map { " value='\($0.prefix(60))'" } ?? "")"
+    }
+}
+
+/// One node of the element walk, read in at most two batched calls instead
+/// of one call per attribute: first its role, subrole and frame; then, only
+/// when it is not a password field, the names, help, value and children the
+/// walk uses. A password field's name, value or children are never asked for.
+struct NodeRead {
+    var role = "", subrole = "", frame: CGRect?
+    var title = "", label = "", identifier = "", placeholder = "", help = "", value: String?
+    var children: [AXNode] = []
+
+    static let first = [kAXRoleAttribute, kAXSubroleAttribute, kAXPositionAttribute, kAXSizeAttribute]
+
+    /// What the second read asks for: names always (ancestors and dialogs
+    /// need them), the rest only for a listed role, children only for a node
+    /// the walk goes into.
+    static func second(listed: Bool, walk: Bool) -> [String] {
+        [kAXTitleAttribute, kAXDescriptionAttribute]
+            + (listed ? [kAXIdentifierAttribute, "AXPlaceholderValue", kAXHelpAttribute, kAXValueAttribute] : [])
+            + (walk ? [kAXChildrenAttribute] : [])
+    }
+
+    var isSecure: Bool { AXSearch.isSecure(role: role, subrole: subrole) }
+
+    init(_ n: AXNode, listed: (String) -> Bool, walk: (String) -> Bool) {
+        self.init(first: n.attrs(NodeRead.first))
+        guard !isSecure else { return }
+        let l = listed(role), w = walk(role)
+        fill(second: n.attrs(NodeRead.second(listed: l, walk: w)), listed: l, walk: w)
+    }
+
+    init(first v: [CFTypeRef?]) {
+        role = AXNode.text(v[0]) ?? ""
+        subrole = AXNode.text(v[1]) ?? ""
+        frame = AXNode.rect(position: v[2], size: v[3])
+    }
+
+    mutating func fill(second v: [CFTypeRef?], listed: Bool, walk: Bool) {
+        title = AXNode.text(v[0]) ?? ""
+        label = AXNode.text(v[1]) ?? ""
+        var i = 2
+        if listed {
+            identifier = AXNode.text(v[2]) ?? ""
+            placeholder = AXNode.text(v[3]) ?? ""
+            help = AXNode.text(v[4]) ?? ""
+            value = AXNode.text(v[5])
+            i = 6
+        }
+        if walk, let arr = v[i] as? [AXUIElement] { children = arr.map(AXNode.init) }
     }
 }
 

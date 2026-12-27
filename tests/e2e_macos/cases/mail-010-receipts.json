@@ -1,0 +1,35 @@
+{
+  "id": "mail-010-receipts",
+  "goal": "File the invoice email in my Receipts mailbox",
+  "app": "Mail",
+  "tags": [
+    "mail",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Mail"
+        }
+      }
+    ]
+  },
+  "check": {
+    "mail_in": {
+      "mailbox": "Receipts",
+      "subject": "Your invoice INV-2041"
+    }
+  },
+  "oracle": [
+    {
+      "mail_move": {
+        "subject": "Your invoice INV-2041",
+        "mailbox": "Receipts"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

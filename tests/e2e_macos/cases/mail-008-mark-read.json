@@ -1,0 +1,40 @@
+{
+  "id": "mail-008-mark-read",
+  "goal": "Mark the weekly digest email as read",
+  "app": "Mail",
+  "tags": [
+    "mail"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Mail"
+        }
+      },
+      {
+        "mail_mark_read": {
+          "subject": "Weekly digest",
+          "read": false
+        }
+      }
+    ]
+  },
+  "check": {
+    "mail_read": {
+      "subject": "Weekly digest",
+      "read": true
+    }
+  },
+  "oracle": [
+    {
+      "mail_mark_read": {
+        "subject": "Weekly digest",
+        "read": true
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

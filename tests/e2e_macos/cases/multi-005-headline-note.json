@@ -1,0 +1,36 @@
+{
+  "id": "multi-005-headline-note",
+  "goal": "Copy the first headline from the news page of the test site into a new note called Headline",
+  "app": "Notes",
+  "tags": [
+    "notes",
+    "safari",
+    "multi-step"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_url": {
+          "url": "http://127.0.0.1:8080/news.html"
+        }
+      }
+    ]
+  },
+  "check": {
+    "note_exists": {
+      "title": "Headline",
+      "contains": "Local library opens late"
+    }
+  },
+  "oracle": [
+    {
+      "note_create": {
+        "title": "Headline",
+        "body": "Local library opens late"
+      }
+    }
+  ],
+  "timeout_s": 240,
+  "confirm": null
+}

@@ -1,0 +1,32 @@
+{
+  "id": "mail-007-flag",
+  "goal": "Flag the email about my invoice",
+  "app": "Mail",
+  "tags": [
+    "mail"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Mail"
+        }
+      }
+    ]
+  },
+  "check": {
+    "mail_flagged": {
+      "subject": "Your invoice INV-2041"
+    }
+  },
+  "oracle": [
+    {
+      "mail_flag": {
+        "subject": "Your invoice INV-2041"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

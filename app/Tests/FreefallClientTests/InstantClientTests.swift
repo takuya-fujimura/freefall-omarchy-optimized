@@ -128,6 +128,33 @@ import Testing
         #expect(opens.calls.count == 2)
     }
 
+    /// `activate` on a Background open (an open-only task, docs/PROTOCOL.md):
+    /// an app or folder comes forward; a link never does, and the field means
+    /// nothing in dry-run or Guide.
+    @Test func backgroundActivateBringsOnlyAnAppOrFolderForward() {
+        let opens = Opens()
+        let e = executor(.background, opens: opens)
+        e.defaultHandler = { _ in URL(fileURLWithPath: "/Applications/Browser.app") }
+        #expect(e.execute(.open(target: "Safari"), mapping: nil, activate: true).ok)
+        #expect(e.execute(.open(target: "downloads"), mapping: nil, activate: true).ok)
+        #expect(e.execute(.open(target: "https://example.com"), mapping: nil, activate: true).ok)
+        #expect(e.execute(.open(target: "Safari"), mapping: nil).ok)
+        #expect(opens.calls.map(\.1) == [true, true, false, false])
+        let dry = executor(.dryRun, opens: opens).execute(.open(target: "Safari"), mapping: nil, activate: true)
+        let guide = executor(.guide, opens: opens).execute(.open(target: "Safari"), mapping: nil, activate: true)
+        #expect(dry.ok && !guide.ok && opens.calls.count == 4)
+        // Private mode: off_target_app comes first, so only the shared app can come forward.
+        let shared = executor(.background, target: "FixtureApp", opens: opens)
+        #expect(shared.execute(.open(target: "Safari"), mapping: nil, activate: true).error == "off_target_app")
+        #expect(shared.execute(.open(target: "downloads"), mapping: nil, activate: true).error == "off_target_app")
+        #expect(opens.calls.count == 4)
+        // The wire field decodes, and is absent by default.
+        let wire = #"{"cmd_id":"c_000000000001","line":"open \"Safari\"","mode":"background","activate":true}"#
+        let cmd = try? JSONDecoder().decode(WireCommand.self, from: Data(wire.utf8))
+        #expect(cmd?.activate == true)
+        #expect(WireCommand(cmdID: "c_1", line: "open \"Safari\"").activate == nil)
+    }
+
     /// Background mode stopped on step 1 with `no_target_app`: `open "Safari"`
     /// opened it without bringing it forward, and the next key had nowhere to
     /// go. The app just opened now receives keys and typing.
@@ -141,15 +168,57 @@ import Testing
         // A folder opens in Finder and names no app to type into.
         #expect(e.execute(.open(target: "downloads"), mapping: nil).ok)
         #expect(e.lastPID == 4242)
-        // An app that is not running yet (still launching) changes nothing.
+        // An app not in the running list yet (still launching): keys wait for
+        // it and never go to the app used before (see the test below).
         e.runningPID = { _ in nil }
-        #expect(e.execute(.open(target: "Safari"), mapping: nil).ok && e.lastPID == 4242)
+        e.launchWait = 0.1
+        #expect(e.execute(.open(target: "Safari"), mapping: nil).ok && e.lastPID == nil)
+        #expect(e.launchingPath == "/Applications/Safari.app" && e.targetPID(at: nil) == nil)
         // Dry-run and drive never retarget this way.
         for mode in [InputMode.dryRun, .drive] {
             let other = executor(mode, opens: opens)
             other.runningPID = { _ in 4242 }
             #expect(other.execute(.open(target: "Safari"), mapping: nil).ok && other.lastPID == nil)
         }
+    }
+
+    /// Public benchmark: "open calculator and add 2 and 2" typed into Finder.
+    /// In Background, `open` launched Calculator without bringing it forward,
+    /// and NSWorkspace's running list (updated on the main run loop) did not
+    /// show it yet when the open returned, so the `type` that followed went to
+    /// the app in front. Now the keys wait for the launched app; if it never
+    /// shows up, they are refused, never sent to another app.
+    @Test func keysAfterABackgroundLaunchWaitForThatApp() {
+        let opens = Opens()
+        let poster = RecordingPoster()
+        let e = Executor(mode: .background, poster: poster)
+        e.preferAX = false
+        e.typesIntoSecureField = { false }  // not a password field (the stub pid cannot be read)
+        e.resolveOpen = { _ in .app(path: "/System/Applications/Calculator.app") }
+        e.performOpen = { t, activate in opens.calls.append((t, activate)); return nil }
+        var looks = 0
+        e.runningPID = { path in
+            looks += 1
+            return path == "/System/Applications/Calculator.app" && looks > 3 ? 4343 : nil
+        }
+        #expect(e.execute(.open(target: "Calculator"), mapping: nil).ok)
+        #expect(opens.calls.first?.1 == false)  // Background: not brought forward
+        #expect(e.lastPID == nil && e.launchingPath == "/System/Applications/Calculator.app")
+        let typed = e.execute(.type(text: "2+2="), mapping: nil)
+        #expect(typed.ok && typed.via == "pid-events")
+        #expect(!poster.log.isEmpty && poster.log.allSatisfy { $0.1 == .process(4343) })
+        #expect(e.lastPID == 4343 && e.launchingPath == nil)
+
+        // Never shows up: nothing is typed anywhere.
+        let never = Executor(mode: .background, poster: RecordingPoster())
+        never.preferAX = false
+        never.launchWait = 0.1
+        never.resolveOpen = { _ in .app(path: "/System/Applications/Calculator.app") }
+        never.performOpen = { _, _ in nil }
+        never.runningPID = { _ in nil }
+        #expect(never.execute(.open(target: "Calculator"), mapping: nil).ok)
+        let refused = never.execute(.press(keys: ["7"]), mapping: nil)
+        #expect(!refused.ok && refused.error == "no_target_app" && never.postedCount == 0)
     }
 
     /// Demo parity: "take a screenshot of just the board, now paste that under

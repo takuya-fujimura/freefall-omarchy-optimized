@@ -20,37 +20,9 @@
 <meta name="twitter:image" content="https://walidboulanouar.github.io/freefall/og.png">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../style.css">
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "Article",
-      "headline": "What leaves your computer with Freefall",
-      "description": "What Freefall sends, and to which model: screen frames, voice audio and accessibility text, per role and per provider. No telemetry.",
-      "url": "https://walidboulanouar.github.io/freefall/what-leaves-your-computer/",
-      "datePublished": "2026-12-15",
-      "dateModified": "2026-12-15",
-      "image": "https://walidboulanouar.github.io/freefall/og.png",
-      "publisher": { "@type": "Organization", "name": "Freefall", "url": "https://walidboulanouar.github.io/freefall/" },
-      "about": { "@id": "https://walidboulanouar.github.io/freefall/#app" }
-    },
-    {
-      "@type": "FAQPage",
-      "mainEntity": [
-        { "@type": "Question", "name": "Does Freefall have telemetry?",
-          "acceptedAnswer": { "@type": "Answer", "text": "No. Freefall sends nothing to its authors. Timing logs stay on your Mac. Data goes only to the model providers you configure." } },
-        { "@type": "Question", "name": "Can Freefall run with nothing leaving my Mac?",
-          "acceptedAnswer": { "@type": "Answer", "text": "Yes: use a local planner model, the offline local decision model, type your requests instead of speaking, and leave Live mode off. Voice is transcribed by a speech-to-text provider, OpenAI by default." } },
-        { "@type": "Question", "name": "Where are my API keys stored?",
-          "acceptedAnswer": { "@type": "Answer", "text": "The app keeps keys in your login Keychain and passes them only to the local brain process it starts. Keys go to the provider they belong to as the request's authorization, and are never written to files or logs." } }
-      ]
-    }
-  ]
-}
-</script>
 </head>
 <body>
+<a class="skip" href="#main">Skip to main content</a>
 <header class="top">
   <div class="wrap">
     <a class="brand" href="../" aria-label="Freefall home">
@@ -66,7 +38,7 @@
   </div>
 </header>
 
-<main>
+<main id="main" tabindex="-1">
 <article class="wrap">
   <h1>What leaves your computer</h1>
   <p class="dateline">Updated 15 Dec 2026. Describes the code on the main branch on that date.</p>
@@ -94,32 +66,32 @@
 
   <h2>Per role</h2>
   <p>Freefall uses up to six model roles. Each one is a separate setting, so each can be a different provider or a local model.</p>
-  <div class="table">
+  <div class="table stack">
   <table>
     <thead><tr><th>Role</th><th>Default</th><th>Screen frames</th><th>Audio</th><th>Accessibility text</th></tr></thead>
     <tbody>
-      <tr><th>Planner</th><td>OpenRouter, Gemini Flash Lite</td><td>Yes</td><td>No (gets the transcript text)</td><td>Yes, with a target app</td></tr>
-      <tr><th>Decision model</th><td>OpenAI Decisions</td><td>Yes, the current frame</td><td>No</td><td>In Live mode, candidate element names for <code>find</code></td></tr>
-      <tr><th>Speech to text</th><td>OpenAI transcription</td><td>No</td><td>Yes, while you talk</td><td>No</td></tr>
-      <tr><th>Live model (preview, off by default)</th><td>Gemini Live</td><td>Yes, about one per second while you talk</td><td>Yes, while Live is on</td><td>The name of the element <code>find</code> matched</td></tr>
-      <tr><th>Grounder (Live <code>find</code> fallback)</th><td>Gemini Computer Use</td><td>Yes, when the accessibility list has no match</td><td>No</td><td>No</td></tr>
-      <tr><th>Pointer lane (optional, off by default)</th><td>Your own Dexter server</td><td>Yes, Private mode only (one app)</td><td>No</td><td>No</td></tr>
+      <tr><th>Planner</th><td data-label="Default">OpenRouter, Gemini Flash Lite</td><td data-label="Screen frames">Yes</td><td data-label="Audio">No (gets the transcript text)</td><td data-label="Accessibility text">Yes, with a target app</td></tr>
+      <tr><th>Decision model</th><td data-label="Default">OpenAI Decisions</td><td data-label="Screen frames">Yes, the current frame</td><td data-label="Audio">No</td><td data-label="Accessibility text">In Live mode, candidate element names for <code>find</code></td></tr>
+      <tr><th>Speech to text</th><td data-label="Default">OpenAI transcription</td><td data-label="Screen frames">No</td><td data-label="Audio">Yes, while you talk</td><td data-label="Accessibility text">No</td></tr>
+      <tr><th>Live model (preview, off by default)</th><td data-label="Default">Gemini Live</td><td data-label="Screen frames">Yes, about one per second while you talk</td><td data-label="Audio">Yes, while Live is on</td><td data-label="Accessibility text">The name of the element <code>find</code> matched</td></tr>
+      <tr><th>Grounder (Live <code>find</code> fallback)</th><td data-label="Default">Gemini Computer Use</td><td data-label="Screen frames">Yes, when the accessibility list has no match</td><td data-label="Audio">No</td><td data-label="Accessibility text">No</td></tr>
+      <tr><th>Pointer lane (optional, off by default)</th><td data-label="Default">Your own Dexter server</td><td data-label="Screen frames">Yes, Private mode only (one app)</td><td data-label="Audio">No</td><td data-label="Accessibility text">No</td></tr>
     </tbody>
   </table>
   </div>
   <p class="muted small">The decision model can be set to <code>local</code>, offline heuristics that send nothing. The grounder can be turned off so <code>find</code> uses accessibility only.</p>
 
   <h2>Per provider</h2>
-  <div class="table">
+  <div class="table stack">
   <table>
     <thead><tr><th>Provider</th><th>Gets data when you use it as</th><th>Screen frames</th><th>Audio</th><th>Accessibility text</th></tr></thead>
     <tbody>
-      <tr><th>OpenAI</th><td>Planner, decision model, speech to text (default), Realtime live model</td><td>Yes</td><td>Yes, for speech to text or Realtime</td><td>Yes, as planner</td></tr>
-      <tr><th>Anthropic</th><td>Planner</td><td>Yes</td><td>No</td><td>Yes</td></tr>
-      <tr><th>Google Gemini</th><td>Planner, Gemini Live, Computer Use grounder, speech to text</td><td>Yes</td><td>Yes, for Live or speech to text</td><td>Yes, as planner</td></tr>
-      <tr><th>OpenRouter</th><td>Planner (default route), decision model</td><td>Yes</td><td>No</td><td>Yes, as planner</td></tr>
-      <tr><th>TypeSafe (Jev)</th><td>Decision model, only if you pick it</td><td>Yes, the current frame</td><td>No</td><td>No</td></tr>
-      <tr><th>Local: Ollama, LM Studio, vLLM</th><td>Planner</td><td colspan="3">Stays on your machine</td></tr>
+      <tr><th>OpenAI</th><td data-label="Gets data when you use it as">Planner, decision model, speech to text (default), Realtime live model</td><td data-label="Screen frames">Yes</td><td data-label="Audio">Yes, for speech to text or Realtime</td><td data-label="Accessibility text">Yes, as planner</td></tr>
+      <tr><th>Anthropic</th><td data-label="Gets data when you use it as">Planner</td><td data-label="Screen frames">Yes</td><td data-label="Audio">No</td><td data-label="Accessibility text">Yes</td></tr>
+      <tr><th>Google Gemini</th><td data-label="Gets data when you use it as">Planner, Gemini Live, Computer Use grounder, speech to text</td><td data-label="Screen frames">Yes</td><td data-label="Audio">Yes, for Live or speech to text</td><td data-label="Accessibility text">Yes, as planner</td></tr>
+      <tr><th>OpenRouter</th><td data-label="Gets data when you use it as">Planner (default route), decision model</td><td data-label="Screen frames">Yes</td><td data-label="Audio">No</td><td data-label="Accessibility text">Yes, as planner</td></tr>
+      <tr><th>TypeSafe (Jev)</th><td data-label="Gets data when you use it as">Decision model, only if you pick it</td><td data-label="Screen frames">Yes, the current frame</td><td data-label="Audio">No</td><td data-label="Accessibility text">No</td></tr>
+      <tr><th>Local: Ollama, LM Studio, vLLM</th><td data-label="Gets data when you use it as">Planner</td><td colspan="3" data-label="Screen frames, Audio, Accessibility text">Stays on your machine</td></tr>
     </tbody>
   </table>
   </div>
@@ -129,7 +101,11 @@
     <li><b>Telemetry.</b> There is none. Timing logs are written locally under <code>runs/</code>.</li>
     <li><b>Your API keys,</b> except to the provider they belong to. The app stores them in your login Keychain and hands them only to the local brain process it starts. They are never written to files or logs, and provider errors that echo a key back are scrubbed.</li>
     <li><b>Password field values.</b> They are never read from the accessibility tree.</li>
+    <li><b>Password manager windows.</b> The desktop apps 1Password, Bitwarden, KeePassXC, Dashlane, LastPass, Proton Pass, Keychain Access and the system's password windows: the part of their windows you can see is blacked out before the frame is encoded, on Mac, Windows and Linux X11. On by default. On the Mac, Settings &gt; Privacy &gt; Hide password managers turns it off; on Windows and Linux, the <code>--show-password-managers</code> flag does. Not covered: browser extension popups and web vaults (they are browser windows), and Linux Wayland, which cannot list windows.</li>
   </ul>
+
+  <h2>What stays on your Mac</h2>
+  <p>Text Freefall types for you (a search, a reply, a password or a card number after you said yes) is kept in memory for the running task only. Every file and log on your Mac keeps it as its length and a kind, such as <code>[typed 12 chars: password]</code>, never the text: the timing logs under <code>runs/</code>, the task store, the brain's log and the app's task history (a value of one or two characters is replaced in the typing step itself, not elsewhere in a line). The step list on screen shows the text until the app quits. There is no setting that keeps typed text. Your requests and the model's replies stay in those logs, readable by your user only.</p>
 
   <h2 id="local">Keep everything on your Mac</h2>
   <ol>
@@ -159,5 +135,34 @@
     <span><a href="https://github.com/walidboulanouar/freefall">GitHub</a> · <a href="../llms.txt">llms.txt</a> · <a href="../sitemap.xml">Sitemap</a></span>
   </div>
 </footer>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Article",
+      "headline": "What leaves your computer with Freefall",
+      "description": "What Freefall sends, and to which model: screen frames, voice audio and accessibility text, per role and per provider. No telemetry.",
+      "url": "https://walidboulanouar.github.io/freefall/what-leaves-your-computer/",
+      "datePublished": "2026-12-15",
+      "dateModified": "2026-12-15",
+      "image": "https://walidboulanouar.github.io/freefall/og.png",
+      "publisher": { "@type": "Organization", "name": "Freefall", "url": "https://walidboulanouar.github.io/freefall/" },
+      "about": { "@id": "https://walidboulanouar.github.io/freefall/#app" }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        { "@type": "Question", "name": "Does Freefall have telemetry?",
+          "acceptedAnswer": { "@type": "Answer", "text": "No. Freefall sends nothing to its authors. Timing logs stay on your Mac. Data goes only to the model providers you configure." } },
+        { "@type": "Question", "name": "Can Freefall run with nothing leaving my Mac?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes: use a local planner model, the offline local decision model, type your requests instead of speaking, and leave Live mode off. Voice is transcribed by a speech-to-text provider, OpenAI by default." } },
+        { "@type": "Question", "name": "Where are my API keys stored?",
+          "acceptedAnswer": { "@type": "Answer", "text": "The app keeps keys in your login Keychain and passes them only to the local brain process it starts. Keys go to the provider they belong to as the request's authorization, and are never written to files or logs." } }
+      ]
+    }
+  ]
+}
+</script>
 </body>
 </html>

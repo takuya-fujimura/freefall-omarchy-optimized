@@ -1,0 +1,31 @@
+{
+  "id": "settings-004-dock-recents",
+  "goal": "Stop showing recent apps in the Dock",
+  "app": "System Settings",
+  "tags": [
+    "settings"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": []
+  },
+  "check": {
+    "default_is": {
+      "domain": "com.apple.dock",
+      "key": "show-recents",
+      "value": "0"
+    }
+  },
+  "oracle": [
+    {
+      "set_default": {
+        "domain": "com.apple.dock",
+        "key": "show-recents",
+        "type": "bool",
+        "value": "false"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

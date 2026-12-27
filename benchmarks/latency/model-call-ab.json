@@ -1,0 +1,842 @@
+{
+ "kind": "real model calls, text only, no screen data",
+ "not_a_simulator_run": true,
+ "what": "interleaved A/B: arm A = v0.3.1 connection handling (streamed body end left unread, 5 s idle keepalive, a new client per OpenAI Responses call), arm B = the model-call winner; the first call of each arm is left out of p50/p95",
+ "machine": "Apple M1 Pro, Darwin 25.6.0",
+ "runs": {
+  "openrouter:anthropic/claude-haiku-5.5, back to back": {
+   "kind": "real model calls, text only, no screen data",
+   "not_a_simulator_run": true,
+   "spec": "openrouter:anthropic/claude-haiku-5.5",
+   "pairs": 20,
+   "gap_s": 0.0,
+   "max_tokens": 40,
+   "date": "2026-12-25",
+   "arms": {
+    "A": {
+     "first_ms": 869.2,
+     "ttft_p50_ms": 459.6,
+     "ttft_p95_ms": 582.4,
+     "headers_p50_ms": 237.3,
+     "n": 19,
+     "errors": 0,
+     "input_tokens": 36100,
+     "output_tokens": 800
+    },
+    "B": {
+     "first_ms": 559.1,
+     "ttft_p50_ms": 431.3,
+     "ttft_p95_ms": 483.6,
+     "headers_p50_ms": 215.9,
+     "n": 19,
+     "errors": 0,
+     "input_tokens": 36100,
+     "output_tokens": 800
+    }
+   },
+   "calls": {
+    "A": [
+     {
+      "ttft_ms": 869.2047079966869,
+      "headers_ms": 661.6857920016628,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 456.40999999886844,
+      "headers_ms": 237.3187500052154,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 514.9789999995846,
+      "headers_ms": 321.67841699993005,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 508.4331670004758,
+      "headers_ms": 294.77125000266824,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 481.58233299909625,
+      "headers_ms": 263.92212499922607,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 480.04445799597306,
+      "headers_ms": 236.40487500233576,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 443.4803749973071,
+      "headers_ms": 226.1181249996298,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 569.9463749988354,
+      "headers_ms": 343.22624999913387,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 473.87324999726843,
+      "headers_ms": 234.07975000009174,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 694.1793750011129,
+      "headers_ms": 515.8220840021386,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 543.5254999974859,
+      "headers_ms": 327.0980840025004,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 459.6145830000751,
+      "headers_ms": 239.22954199952073,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 425.4936249999446,
+      "headers_ms": 214.7934160020668,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 433.111624995945,
+      "headers_ms": 211.9364160025725,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 406.11387499666307,
+      "headers_ms": 211.02216700091958,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 461.8551669991575,
+      "headers_ms": 244.57183300546603,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 449.43787500233157,
+      "headers_ms": 240.20875000132946,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 440.98879199736984,
+      "headers_ms": 224.3206669954816,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 438.5872500060941,
+      "headers_ms": 235.33762500301236,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 445.7555839981069,
+      "headers_ms": 230.5266670009587,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     }
+    ],
+    "B": [
+     {
+      "ttft_ms": 559.0995000020484,
+      "headers_ms": 301.5696670045145,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 468.9507919974858,
+      "headers_ms": 234.07320900150808,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 462.7654159994563,
+      "headers_ms": 249.65774999873247,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 442.42812499578577,
+      "headers_ms": 228.0987499980256,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 501.85808400419774,
+      "headers_ms": 240.08583400427597,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 442.69829200493405,
+      "headers_ms": 221.052166998561,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 481.556750004529,
+      "headers_ms": 241.11858299875166,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 423.87779200362274,
+      "headers_ms": 226.81270900648087,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 481.02087499864865,
+      "headers_ms": 279.5490419957787,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 381.00649999978486,
+      "headers_ms": 189.61804200080223,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 397.12074999988545,
+      "headers_ms": 192.3501249984838,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 405.99112500058254,
+      "headers_ms": 185.39537499600556,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 431.2960000024759,
+      "headers_ms": 213.491750000685,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 407.8301250046934,
+      "headers_ms": 215.3897920070449,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 479.80029199970886,
+      "headers_ms": 252.78879200050142,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 413.54170799604617,
+      "headers_ms": 215.85287499328842,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 372.72633299289737,
+      "headers_ms": 195.27787499828264,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 420.53600000508595,
+      "headers_ms": 180.56783400243148,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 418.03983299905667,
+      "headers_ms": 177.11870800121687,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 446.24020800256403,
+      "headers_ms": 208.73062500322703,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     }
+    ]
+   },
+   "command": ".venv/bin/python scripts/model_call_ab.py --spec openrouter:anthropic/claude-haiku-5.5 --pairs 20 (the route key in the environment)"
+  },
+  "openrouter:anthropic/claude-haiku-5.5, 20 s between calls": {
+   "kind": "real model calls, text only, no screen data",
+   "not_a_simulator_run": true,
+   "spec": "openrouter:anthropic/claude-haiku-5.5",
+   "pairs": 20,
+   "gap_s": 20.0,
+   "max_tokens": 40,
+   "date": "2026-12-25",
+   "arms": {
+    "A": {
+     "first_ms": 632.8,
+     "ttft_p50_ms": 504.2,
+     "ttft_p95_ms": 769.8,
+     "headers_p50_ms": 246.2,
+     "n": 19,
+     "errors": 0,
+     "input_tokens": 36100,
+     "output_tokens": 800
+    },
+    "B": {
+     "first_ms": 498.8,
+     "ttft_p50_ms": 477.5,
+     "ttft_p95_ms": 701.0,
+     "headers_p50_ms": 241.6,
+     "n": 19,
+     "errors": 0,
+     "input_tokens": 36100,
+     "output_tokens": 800
+    }
+   },
+   "calls": {
+    "A": [
+     {
+      "ttft_ms": 632.8192920045694,
+      "headers_ms": 413.09724999882746,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 435.85479199828114,
+      "headers_ms": 207.04945900070015,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 504.182958000456,
+      "headers_ms": 231.81399999884889,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 544.3110409978544,
+      "headers_ms": 219.69020800315775,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 496.486250005546,
+      "headers_ms": 279.3764580055722,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 452.3420410041581,
+      "headers_ms": 241.7143330021645,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 505.8558750024531,
+      "headers_ms": 448.466499998176,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 461.3270839981851,
+      "headers_ms": 246.17554200085578,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 674.3599580004229,
+      "headers_ms": 443.0046250054147,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 477.22737500589574,
+      "headers_ms": 263.10258300509304,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 533.8913750019856,
+      "headers_ms": 222.54458400129806,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 486.03091700351797,
+      "headers_ms": 235.2712080028141,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 561.6190829969128,
+      "headers_ms": 341.09908300160896,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 455.4071250022389,
+      "headers_ms": 231.33566600154154,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 880.1866249996237,
+      "headers_ms": 822.2905829970841,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 757.5655000036932,
+      "headers_ms": 502.6514170021983,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 581.8379999982426,
+      "headers_ms": 342.10095799789997,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 488.97016599948984,
+      "headers_ms": 240.18208299821708,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 411.0121670018998,
+      "headers_ms": 220.64779200445628,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 727.5777910035686,
+      "headers_ms": 513.1870830009575,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     }
+    ],
+    "B": [
+     {
+      "ttft_ms": 498.80912500520935,
+      "headers_ms": 224.40520799864316,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 458.03241699468344,
+      "headers_ms": 235.55612500058487,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 491.41708300157916,
+      "headers_ms": 250.2974169983645,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 379.3058330047643,
+      "headers_ms": 190.61908300500363,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 472.943207998469,
+      "headers_ms": 289.56195800128626,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 694.0481249985169,
+      "headers_ms": 523.5222089977469,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 477.4651669940795,
+      "headers_ms": 234.29083399969386,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 595.7125830027508,
+      "headers_ms": 215.5609170004027,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 426.67154200171353,
+      "headers_ms": 207.03745900391368,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 545.2943339987542,
+      "headers_ms": 246.5650000012829,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 495.7667919952655,
+      "headers_ms": 259.98266699753003,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 463.2755420025205,
+      "headers_ms": 381.83762499829754,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 419.09737500100164,
+      "headers_ms": 208.66108300106134,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 407.2405409970088,
+      "headers_ms": 201.52683299966156,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 555.3366250023828,
+      "headers_ms": 376.14583300455706,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 589.1855419977219,
+      "headers_ms": 381.97858299827203,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 556.8849170012982,
+      "headers_ms": 241.5721669967752,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 414.16550000576535,
+      "headers_ms": 191.06733300577616,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 409.9916659979499,
+      "headers_ms": 209.83358299417887,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     },
+     {
+      "ttft_ms": 763.9585830038413,
+      "headers_ms": 555.9980830003042,
+      "input_tokens": 1805,
+      "output_tokens": 40
+     }
+    ]
+   },
+   "command": ".venv/bin/python scripts/model_call_ab.py --spec openrouter:anthropic/claude-haiku-5.5 --pairs 20 --gap 20 (the route key in the environment)"
+  },
+  "openai:gpt-6-luna (Responses), back to back": {
+   "kind": "real model calls, text only, no screen data",
+   "not_a_simulator_run": true,
+   "spec": "openai:gpt-6-luna",
+   "pairs": 20,
+   "gap_s": 0.0,
+   "max_tokens": 600,
+   "date": "2026-12-25",
+   "arms": {
+    "A": {
+     "first_ms": 2646.6,
+     "ttft_p50_ms": 1005.8,
+     "ttft_p95_ms": 1813.4,
+     "headers_p50_ms": 289.2,
+     "n": 19,
+     "errors": 0,
+     "input_tokens": 25500,
+     "output_tokens": 3699
+    },
+    "B": {
+     "first_ms": 1049.4,
+     "ttft_p50_ms": 910.1,
+     "ttft_p95_ms": 1811.7,
+     "headers_p50_ms": 220.7,
+     "n": 19,
+     "errors": 0,
+     "input_tokens": 24225,
+     "output_tokens": 3207
+    }
+   },
+   "calls": {
+    "A": [
+     {
+      "ttft_ms": 2646.644708001986,
+      "headers_ms": 1502.8205000053276,
+      "input_tokens": 1275,
+      "output_tokens": 263
+     },
+     {
+      "ttft_ms": 650.0917079974897,
+      "headers_ms": 289.49570799886715,
+      "input_tokens": 1275,
+      "output_tokens": 84
+     },
+     {
+      "ttft_ms": 888.3534999986296,
+      "headers_ms": 314.8627080008737,
+      "input_tokens": 1275,
+      "output_tokens": 125
+     },
+     {
+      "ttft_ms": 1062.0419579936424,
+      "headers_ms": 310.50412499462254,
+      "input_tokens": 1275,
+      "output_tokens": 163
+     },
+     {
+      "ttft_ms": 1050.1995829981752,
+      "headers_ms": 807.8357919948758,
+      "input_tokens": 1275,
+      "output_tokens": 184
+     },
+     {
+      "ttft_ms": 1818.435415996646,
+      "headers_ms": 543.2095409996691,
+      "input_tokens": 1275,
+      "output_tokens": 284
+     },
+     {
+      "ttft_ms": 1044.0600000001723,
+      "headers_ms": 277.5939589992049,
+      "input_tokens": 1275,
+      "output_tokens": 159
+     },
+     {
+      "ttft_ms": 627.6684160038712,
+      "headers_ms": 289.1879580056411,
+      "input_tokens": 1275,
+      "output_tokens": 391
+     },
+     {
+      "ttft_ms": 1072.7119160001166,
+      "headers_ms": 214.97533299407223,
+      "input_tokens": 1275,
+      "output_tokens": 176
+     },
+     {
+      "ttft_ms": 751.5187080061878,
+      "headers_ms": 263.51079100277275,
+      "input_tokens": 1275,
+      "output_tokens": 216
+     },
+     {
+      "ttft_ms": 904.5189160024165,
+      "headers_ms": 197.8298750036629,
+      "input_tokens": 1275,
+      "output_tokens": 142
+     },
+     {
+      "ttft_ms": 1013.8482090042089,
+      "headers_ms": 338.5770420063636,
+      "input_tokens": 1275,
+      "output_tokens": 115
+     },
+     {
+      "ttft_ms": 600.3907920021447,
+      "headers_ms": 223.89308400306618,
+      "input_tokens": 1275,
+      "output_tokens": 84
+     },
+     {
+      "ttft_ms": 816.3534170016646,
+      "headers_ms": 227.64029200334335,
+      "input_tokens": 1275,
+      "output_tokens": 128
+     },
+     {
+      "ttft_ms": 1812.8545829968061,
+      "headers_ms": 238.8030419970164,
+      "input_tokens": 1275,
+      "output_tokens": 335
+     },
+     {
+      "ttft_ms": 1233.5991670042858,
+      "headers_ms": 392.8654170013033,
+      "input_tokens": 1275,
+      "output_tokens": 227
+     },
+     {
+      "ttft_ms": 1005.8333330016467,
+      "headers_ms": 211.12862500012852,
+      "input_tokens": 1275,
+      "output_tokens": 143
+     },
+     {
+      "ttft_ms": 1273.8700409972807,
+      "headers_ms": 204.24879100028193,
+      "input_tokens": 1275,
+      "output_tokens": 221
+     },
+     {
+      "ttft_ms": 745.8367090002866,
+      "headers_ms": 392.83774999785237,
+      "input_tokens": 1275,
+      "output_tokens": 115
+     },
+     {
+      "ttft_ms": 875.7246669993037,
+      "headers_ms": 366.2414999998873,
+      "input_tokens": 1275,
+      "output_tokens": 144
+     }
+    ],
+    "B": [
+     {
+      "ttft_ms": 1049.4160829985049,
+      "headers_ms": 486.6895410013967,
+      "input_tokens": 1275,
+      "output_tokens": 155
+     },
+     {
+      "ttft_ms": 2062.4500409976463,
+      "headers_ms": 1282.079666001664,
+      "input_tokens": 1275,
+      "output_tokens": 166
+     },
+     {
+      "ttft_ms": 647.2206669932348,
+      "headers_ms": 192.900499998359,
+      "input_tokens": 1275,
+      "output_tokens": 100
+     },
+     {
+      "ttft_ms": 1546.0785839968594,
+      "headers_ms": 204.66933400166454,
+      "input_tokens": null,
+      "output_tokens": null
+     },
+     {
+      "ttft_ms": 642.3841249998077,
+      "headers_ms": 241.13091600156622,
+      "input_tokens": 1275,
+      "output_tokens": 85
+     },
+     {
+      "ttft_ms": 738.2496669961256,
+      "headers_ms": 339.5715000006021,
+      "input_tokens": 1275,
+      "output_tokens": 132
+     },
+     {
+      "ttft_ms": 1036.9424579985207,
+      "headers_ms": 202.31891599541996,
+      "input_tokens": 1275,
+      "output_tokens": 168
+     },
+     {
+      "ttft_ms": 1207.7749160016538,
+      "headers_ms": 220.71629100537393,
+      "input_tokens": 1275,
+      "output_tokens": 254
+     },
+     {
+      "ttft_ms": 779.1789590046392,
+      "headers_ms": 212.7336670018849,
+      "input_tokens": 1275,
+      "output_tokens": 119
+     },
+     {
+      "ttft_ms": 1014.6794169995701,
+      "headers_ms": 197.79154199932236,
+      "input_tokens": 1275,
+      "output_tokens": 212
+     },
+     {
+      "ttft_ms": 1783.8514169998234,
+      "headers_ms": 242.93245800072327,
+      "input_tokens": 1275,
+      "output_tokens": 383
+     },
+     {
+      "ttft_ms": 891.8398750029155,
+      "headers_ms": 225.13045799860265,
+      "input_tokens": 1275,
+      "output_tokens": 182
+     },
+     {
+      "ttft_ms": 1293.1034579960397,
+      "headers_ms": 171.6690409957664,
+      "input_tokens": 1275,
+      "output_tokens": 240
+     },
+     {
+      "ttft_ms": 910.0917499963543,
+      "headers_ms": 303.4365829953458,
+      "input_tokens": 1275,
+      "output_tokens": 167
+     },
+     {
+      "ttft_ms": 556.0069169951021,
+      "headers_ms": 285.619249996671,
+      "input_tokens": 1275,
+      "output_tokens": 114
+     },
+     {
+      "ttft_ms": 721.7625420016702,
+      "headers_ms": 207.16983300371794,
+      "input_tokens": 1275,
+      "output_tokens": 151
+     },
+     {
+      "ttft_ms": 754.5732500002487,
+      "headers_ms": 186.08758300251793,
+      "input_tokens": 1275,
+      "output_tokens": 169
+     },
+     {
+      "ttft_ms": 1306.2965839999379,
+      "headers_ms": 502.0084589996259,
+      "input_tokens": 1275,
+      "output_tokens": 245
+     },
+     {
+      "ttft_ms": 925.1846250044764,
+      "headers_ms": 543.9311660011299,
+      "input_tokens": 1275,
+      "output_tokens": 71
+     },
+     {
+      "ttft_ms": 573.4861669989186,
+      "headers_ms": 190.26250000024447,
+      "input_tokens": 1275,
+      "output_tokens": 94
+     }
+    ]
+   },
+   "command": ".venv/bin/python scripts/model_call_ab.py --spec openai:gpt-6-luna --pairs 20 --max-tokens 600 (the route key in the environment)"
+  }
+ }
+}

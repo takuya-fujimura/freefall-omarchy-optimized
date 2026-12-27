@@ -58,10 +58,32 @@ def test_boolean_for_an_integer_field_is_rejected(tmp_path):
         load_config(write(tmp_path, "max_turns = true\n"))
 
 
+@pytest.mark.parametrize("value", ["nan", "+inf", "-inf", "1e999", "9" * 400])
+def test_float_settings_must_be_finite(tmp_path, value):
+    with pytest.raises(ConfigError, match="max_seconds.*finite"):
+        load_config(write(tmp_path, f"max_seconds = {value}\n"))
+
+
+def test_finite_override_replaces_nonfinite_file_value(tmp_path):
+    path = write(tmp_path, "max_seconds = nan\n")
+    assert load_config(path, {"max_seconds": 30}).max_seconds == 30.0
+
+
 def test_integer_is_accepted_for_a_float_field(tmp_path):
     # TOML users write fps = 4, not 4.0; keep that working, as a float.
     cfg = load_config(write(tmp_path, "fps = 4\n"))
     assert cfg.fps == 4.0 and isinstance(cfg.fps, float)
+
+
+def test_env_list_ignores_spaces_around_commas(tmp_path, monkeypatch):
+    """A space after a comma is how people write lists. The second id was
+    stored as " com.two", which never matches the real bundle id, so that
+    app stayed in the screenshot."""
+    monkeypatch.setenv("FREEFALL_EXCLUDE_BUNDLE_IDS", "com.one, com.two, , com.three")
+    monkeypatch.setenv("FREEFALL_ALLOWED_PROVIDERS", "openai, anthropic")
+    cfg = load_config(write(tmp_path, ""))
+    assert cfg.exclude_bundle_ids == ["com.one", "com.two", "com.three"]
+    assert cfg.allowed_providers == ["openai", "anthropic"]
 
 
 def test_valid_values_still_load(tmp_path):

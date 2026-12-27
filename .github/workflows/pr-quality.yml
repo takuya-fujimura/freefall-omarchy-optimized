@@ -1,0 +1,47 @@
+# Pull request quality: a pull request from outside shows its work (agent log,
+# demo video, before and after proof, impact, commands to reproduce) before it
+# is reviewed. The rules are in CONTRIBUTING.md, "What a PR needs"; the checks
+# are .github/scripts/pr_quality.py (tests/test_pr_quality.py).
+#
+# It runs on pull_request_target so its token can label, comment on and close
+# pull requests from forks. It never checks out or runs a pull request's code:
+# the checkout below is this repository's default branch, limited to
+# .github/scripts, with no credentials kept. The script reads the pull
+# request's description, labels, author and file list from the API.
+name: PR quality
+
+on:
+  pull_request_target:  # zizmor: ignore[dangerous-triggers] reads the pull request's text and metadata only
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+  schedule:
+    - cron: "17 * * * *"  # hourly: close pull requests whose time to add the missing parts is up
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pr-quality-${{ github.event.pull_request.number || 'sweep' }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read        # the default branch's copy of the script, and when the workflow landed
+      pull-requests: write  # read the file list, close and reopen
+      issues: write         # labels and the one comment
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # The default branch, not the pull request's base: a pull request
+          # against an old branch still runs today's script. Empty on a
+          # schedule, which checks out the default branch anyway.
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Check the pull request, or sweep the open ones
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/pr_quality.py

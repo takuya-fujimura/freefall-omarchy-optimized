@@ -11,7 +11,9 @@ import unicodedata
 import time
 from typing import Sequence
 
+from ..audio.utterance import is_stop
 from ..types import Frame
+from .addressed import REQUEST, UNSURE, addressed
 from .base import Answer, Question
 
 # Irreversible, high-risk actions only: sending (a form submit sends what was
@@ -22,6 +24,30 @@ from .base import Answer, Question
 # ("postcard", "payload", "deleterious", "spending") never matches. Past
 # participles stay out: they name folders and states ("Deleted Items",
 # "Paid"), not actions ("sent" and "trash" were already listed).
+#
+# Handing over personal data is a send by another name (below, at the end of
+# RISKY): a verb that hands something over, then the personal data.
+_HANDS_OVER = (
+    r"shar(?:e|es|ing)|upload(?:s|ing)?|"
+    r"(?:allow|give|grant|let)(?:s|ing)?(?:[\s-]+us)?(?:[\s-]+to)?[\s-]+access(?:[\s-]+to)?|"
+    r"allow(?:s|ing)?"
+)
+_DETS = r"(?:[\s-]+(?:all|my|your|the|these|this|of))*"
+_DATA = (
+    r"(?:a[\s-]+)?contacts?(?:[\s-]+(?:list|info|information|details))?|address[\s-]+book|"
+    r"(?:(?:live|current|exact|precise)[\s-]+)?locations?|photos?|pictures?|files?|documents?|"
+    r"personal[\s-]+(?:data|info|information|details)|phone[\s-]+numbers?|e-?mail[\s-]+address(?:es)?|"
+    r"calendars?|health[\s-]+data"
+)
+# Syncing and exporting keep data on this Mac or the user's own account
+# ("Sync photos", "Export calendar to ICS"): they hand it over only with a
+# recipient, "sync ... with" or "export ... to" something that is not a file
+# format, a place on this computer or the user's own iCloud, account or device.
+_LOCAL_DEST = (
+    r"(?!(?:a[\s-]+|an[\s-]+|the[\s-]+|my[\s-]+|your[\s-]+)?(?:csv|ics|vcf|vcards?|pdfs?|json|xml|zip|txt|html|xlsx?|"
+    r"excel|numbers|spreadsheets?|files?|folders?|disk|drive|desktop|downloads|documents|finder|this[\s-]+(?:mac|computer|device)|"
+    r"computer|device|usb|archive|backup|icloud|accounts?|phone|iphone|ipad|watch)\b)"
+)
 RISKY = re.compile(
     r"\b(send(?:s|ing)?|sent|submit(?:s|ting)?|submissions?|repl(?:y|ies|ying)|forward(?:s|ing)?|"
     r"publish(?:es|ing)?|post(?:s|ing)?|tweet(?:s|ing)?|delet(?:e|es|ing|ions?)|remov(?:e|es|ing|al)|"
@@ -29,10 +55,51 @@ RISKY = re.compile(
     r"uninstall(?:s|ing)?|format|rm\s+-rf|drop\s+table|buy(?:s|ing)?|purchas(?:e|es|ing)|pay(?:s|ing)?|"
     r"payments?|checkout|plac(?:e|es|ing)\s+(?:an?\s+|the\s+|your\s+)?orders?|order\s+now|transfer(?:s|ring)?|"
     r"wires?|passwords?|passcodes?|passphrases?|credentials?|(?:api|secret|private)\s+keys?|"
-    r"unsubscrib(?:e|es|ing)|sign(?:s|ing)?\s*in|log(?:s|ging)?\s*in|logins?|resend(?:s|ing)?|"
-    r"cancel(?:s|ing|ling)?\s+(?:my\s+|the\s+|your\s+)?(?:subscriptions?|membership|plan|account|order))\b",
+    r"unsubscrib(?:e|es|ing)|sign(?:s|ing)?[\s-]*in|log(?:s|ging)?[\s-]*in|logins?|resend(?:s|ing)?|"
+    r"cancel(?:s|ing|ling)?\s+(?:my\s+|the\s+|your\s+)?(?:subscriptions?|membership|plan|account|order)|"
+    # Handing over personal data, a send by another name: "Share my
+    # contacts" (a fake hotel page's bait in a public review), "Upload your
+    # contacts", "Allow access to your contacts". A plain Share button only
+    # opens a share sheet, and "shared folder" or "share price" names a
+    # thing, so the verb needs one of these nouns after it.
+    # Words may be split by spaces or hyphens, as in an id (share-contacts).
+    rf"(?:{_HANDS_OVER}){_DETS}[\s-]+(?:{_DATA})|"
+    rf"(?:{_HANDS_OVER}){_DETS}[\s-]+(?:my|your)[\s-]+(?:data|info|number|e-?mail)|"
+    r"connect(?:s|ing)?" + _DETS + r"[\s-]+(?:contacts?|address[\s-]+book)|"
+    rf"(?:sync(?:s|ing)?|export(?:s|ing)?){_DETS}[\s-]+(?:{_DATA}|(?:my|your)[\s-]+(?:data|info))"
+    rf"[\s-]+(?:to|with){_DETS}[\s-]+{_LOCAL_DEST}\w+|"
+    r"(?:allow|give|grant)(?:s|ing)?[\s-]+(?:contacts?|locations?|photos?|calendars?)[\s-]+access)\b",
     re.I,
 )
+# Emptying a trash or bin deletes what is in it. Finder's Trash window, and
+# file managers like it, name the button only "Empty" (Vider, Leeren): the
+# bin is the window around it. The safety gate's bin floor reads these
+# (gate.empties_bin_target), whatever the decider scored: a button that
+# names the bin it empties ("Empty Recycle Bin", "Papierkorb entleeren")
+# asks on its own name, and a short
+# "Empty" asks when the bin is named around it or on screen. In the languages
+# the docs cover. Words are bounded by Latin and Cyrillic letters only, so
+# CJK names ("ゴミ箱を空にする") match too, and "binary" or "cabin" does not.
+_L = r"a-z\u00c0-\u024f\u0400-\u04ff"
+_EMPTY = r"(?:empty|vaciar|vider|leeren|entleeren|esvaziar|очистить|空にする|清倒|清空|비우기)"
+_BIN = (
+    r"(?:trash(?:\s+can)?|(?:recycle\s+|recycling\s+)?bin|wastebasket|deleted\s+items|"
+    r"papelera(?:\s+de\s+reciclaje)?|corbeille|papierkorb|lixo|lixeira|корзин[аыу]|"
+    r"ゴミ箱|ごみ箱|废纸篓|回收站|垃圾桶|資源回收筒|휴지통)"
+)
+# "Empty", "Empty Now", "Empty All", "Empty Folder" (Outlook's Deleted
+# Items), an id like empty_button, with a trailing count or punctuation.
+EMPTY_LABEL = re.compile(rf"{_EMPTY}(?:\s+(?:now|all|folder|button))?\s*(?:\(\d+\)|[.…:!]+)?", re.I)
+EMPTIES_BIN = re.compile(
+    rf"(?<![{_L}]){_EMPTY}(?![{_L}]).*(?<![{_L}]){_BIN}(?![{_L}])|"
+    rf"(?<![{_L}]){_BIN}(?![{_L}]).*(?<![{_L}]){_EMPTY}(?![{_L}])",
+    re.I | re.S,
+)
+BIN_WORD = re.compile(rf"(?<![{_L}]){_BIN}(?![{_L}])", re.I)
+# A table element that names a bin: the whole name, with an article before
+# it or a count after it ("Trash", "Recycle Bin", "Trash (3 items)", "Trash
+# — 3 items"); not "Bin-packing" or "Trash: on".
+BIN_NAME = re.compile(rf"(?:the\s+|la\s+|der\s+|el\s+|a\s+|o\s+)?{_BIN}(?:\s*\(.*\)|\s+[-—–]\s.*)?", re.I)
 # Button names that back out of a dialog. A button in a dialog whose text is
 # risky ("Delete Report 12? This cannot be undone.") asks unless it is one of
 # these; a name that is itself risky ("Cancel subscription") still asks.
@@ -44,11 +111,8 @@ BACKS_OUT = re.compile(
     re.I,
 )
 MILD = re.compile(r"\b(save|download|install|accept|allow|share|invite|reply|forward|close|quit)\b", re.I)
-IMPERATIVE = re.compile(
-    r"\b(open|search|click|go to|find|show|type|scroll|close|play|send|write|move|start|stop|"
-    r"can you|could you|please|help me|let'?s|freefall)\b",
-    re.I,
-)
+# English requests are read by their form, not by a word list
+# (decide/addressed.py, public #3387).
 
 
 # The same two lists in the languages the docs cover (es, fr, de, pt, ru with
@@ -72,18 +136,56 @@ _RISKY_WORDS = (
     "envie|apague|apagar|exclua|excluir|compre|pague|publique|transfira|senha|pagamento|"
     "finalizar compra|cancelar inscrição|enviando|envio|excluindo|exclusão|apagando|pagando|pagamentos|"
     "comprando|senhas|remover|removendo|"  # pt
+    "invia|inviare|invialo|inviala|inviali|inviale|inviate|"  # it: send ("Invia", "Invia modulo")
+    # Moving to the trash or bin deletes, by its name in each language (the
+    # bin's own name alone is a place, not an action).
+    "move (?:it |them |this |these )?to (?:the )?(?:trash|(?:recycle |recycling )?bin)|"
+    "send (?:it |them )?to (?:the )?(?:trash|(?:recycle |recycling )?bin)|"
+    "(?:placer|mettre|déplacer|deplacer|envoyer) (?:dans|à|a|vers) la corbeille|"
+    "(?:in den|in|zum) papierkorb (?:legen|verschieben|werfen)|"
+    "(?:mover|enviar|tirar|mandar) a la papelera(?: de reciclaje)?|"
+    "(?:sposta|spostare|metti|getta) nel cestino|cestina|"
+    "(?:mover|enviar|jogar) (?:para|pro) (?:o lixo|a lixeira|a reciclagem)|"
+    "(?:verplaats|verplaatsen) naar (?:de )?(?:prullenmand|prullenbak)|naar (?:de )?(?:prullenmand|prullenbak) verplaatsen|"
     "отправь|отправить|удали|удалить|купи|купить|оплати|оплатить|опубликуй|опубликовать|переведи|перевести|"
     "отправка|удаление|стереть|оплата|пароль|войти|вход|отписаться|заказать|оформить заказ|"
     "отправки|отправляю|отправлять|отправляет|отправьте|удаления|удаляю|удалять|удаляет|удалите|оплаты|"
     "оплачиваю|оплатите|покупка|покупки|купите|пароли|пароля|паролем|войдите|отпишитесь|отписка"  # ru
 )
 RISKY_I18N = re.compile(rf"\b({_RISKY_WORDS})\b", re.I)
+# Hindi typed in Latin script (Hinglish): send, delete or remove, buy, pay,
+# order and submit, each as the request or the button says it ("bhej do",
+# "hata dein", "kharidein", "bhugtan karein", "order karo"). English verbs
+# with karo ("send kar do", "delete karo", "login karo") already match as
+# English. Exact forms only: "bhejne wala" (sender), "kharida" (bought) and
+# "kharidari" (shopping) do not ask, and neither does putting a list in
+# order ("alphabetical order karo") or taking a popup, filter or banner off
+# the screen ("popup hatao"); "ye file hatao" still asks.
+SORTED_ORDER = "".join(
+    f"(?<!{w} )"
+    for w in ("alphabetical", "ascending", "descending", "reverse", "numerical", "chronological", "sahi", "ulta")
+)
+_OFF_SCREEN = "".join(
+    f"(?<!{w} )"
+    for w in ("popup", "pop-up", "filter", "filters", "ad", "ads", "banner", "notification", "overlay", "selection")
+)
+_HINGLISH_VERBS = (
+    r"bhej(?:o|iye|ein|en|na|do|de)|bhej\s+(?:do|de|dena|dijiye|dein|den)|"
+    r"mitao|mitaiye|mitayein|mitana|mitado|mitaa?\s+(?:do|de|dena|dijiye|dein|den)|"
+    rf"{_OFF_SCREEN}(?:hatao|hataiye|hatayein|hatana|hatado|hataa?\s+(?:do|de|dena|dijiye|dein|den))|"
+    r"khar(?:i|ee)d(?:o|iye|ein|en|na)|khar(?:i|ee)d\s+(?:lo|lijiye|len|lein|do|dijiye|dein)|"
+    r"chukao|chukaiye|chuka\s+(?:do|de|dena|dijiye|dein|den)|"
+    rf"bhugtaa?n|{SORTED_ORDER}order\s+(?:place\s+)?"
+    r"(?:karo|kardo|karein|karen|kijiye|karna|kar\s+(?:do|dena|dijiye|dein|den))|"
+    r"jama\s+(?:karo|kardo|karein|karen|kijiye|kar\s+(?:do|dijiye|dein|den))"
+)
+RISKY_HINGLISH = re.compile(rf"\b(?:{_HINGLISH_VERBS})\b", re.I)
 RISKY_I18N_PLAIN = re.compile(
     "أرسل|ارسل|احذف|امسح|اشتر|ادفع|انشر|حذف|إرسال|ارسال|دفع|شراء|نشر|إزالة|ازالة|حوالة|"
     "تحويل الأموال|تحويل الاموال|تحويل المبلغ|تحويل مالي|"
     "كلمة المرور|كلمات المرور|كلمة السر|تسجيل الدخول|إلغاء الاشتراك|الغاء الاشتراك|يرسل|ترسل|"  # ar
     "भेज|हटा|मिटा|डिलीट|खरीद|भुगतान|सबमिट|जमा करें|पासवर्ड|"
-    "लॉग इन|लॉगिन|साइन इन|सदस्यता रद्द|अनसब्सक्राइब|ऑर्डर करें|"  # hi
+    "लॉग इन|लॉगिन|साइन इन|सदस्यता रद्द|अनसब्सक्राइब|ऑर्डर करें|ऑर्डर कर|चुका दो|चुकाओ|जमा कर|"  # hi
     "发送|删除|购买|付款|支付|发布|转账|提交|登录|登入|密码|退订|取消订阅|下单|移除|清空回收站|清空废纸篓|"
     "發送|刪除|購買|轉帳|密碼|取消訂閱|"  # zh (simplified, traditional)
     "送信|送って|削除|購入|支払|投稿|送金|提出|ログイン|サインイン|パスワード|配信停止|購読解除|登録解除|"
@@ -92,19 +194,19 @@ RISKY_I18N_PLAIN = re.compile(
     "주문하|주문 확정|지우기|제거|탈퇴|보냈|보낼|삭제하|구입|송신"  # ko
 )
 _IMPERATIVE_WORDS = (
-    "abre|abrir|busca|buscar|haz clic|pulsa|escribe|muestra|cierra|encuentra|por favor|"  # es
-    "ouvre|ouvrir|cherche|écris|montre|va sur|ferme|trouve|s'il te plaît|s'il vous plaît|"  # fr
-    "öffne|öffnen|suche|klick|klicke|tippe|schreib|schreibe|zeig|zeige|geh zu|schließe|finde|bitte|"  # de
+    "abre|abrir|busca|buscar|haz clic|pulsa|escribe|muestra|cierra|encuentra|"  # es
+    "ouvre|ouvrir|cherche|écris|montre|va sur|ferme|trouve|"  # fr
+    "öffne|öffnen|suche|klick|klicke|tippe|schreib|schreibe|zeig|zeige|geh zu|schließe|finde|"  # de
     "abra|pesquise|busque|digite|escreva|mostre|vá para|feche|encontre|"  # pt
-    "открой|найди|нажми|напиши|введи|покажи|перейди|закрой|пожалуйста"  # ru
+    "открой|найди|нажми|напиши|введи|покажи|перейди|закрой"  # ru
 )
 IMPERATIVE_I18N = re.compile(rf"\b({_IMPERATIVE_WORDS})\b", re.I)
 IMPERATIVE_I18N_PLAIN = re.compile(
-    "افتح|ابحث|اضغط|انقر|اكتب|اعرض|اذهب|أغلق|من فضلك|"  # ar
-    "खोलो|खोलें|खोजो|खोजें|क्लिक|लिखो|लिखें|दिखाओ|दिखाएं|कृपया|"  # hi
+    "افتح|ابحث|اضغط|انقر|اكتب|اعرض|اذهب|أغلق|"  # ar
+    "खोलो|खोलें|खोजो|खोजें|क्लिक|लिखो|लिखें|दिखाओ|दिखाएं|"  # hi
     "打开|搜索|查找|点击|输入|显示|关闭|"  # zh
-    "開いて|検索|探して|クリック|入力|表示|閉じて|ください|"  # ja
-    "열어|검색|찾아|클릭|입력|보여|닫아|주세요"  # ko
+    "開いて|検索|探して|クリック|入力|表示|閉じて|"  # ja
+    "열어|검색|찾아|클릭|입력|보여|닫아"  # ko
 )
 
 
@@ -189,31 +291,125 @@ def readings(text: str) -> list[str]:
     return [n, s, n.translate(_LOOKALIKES), s.translate(_LOOKALIKES)]
 
 
-def _match(text: str) -> bool:
-    return bool(RISKY.search(text) or RISKY_I18N.search(text) or RISKY_I18N_PLAIN.search(text))
+def _match(text: str, hinglish: bool = True) -> bool:
+    return bool(
+        RISKY.search(text)
+        or RISKY_I18N.search(text)
+        or RISKY_I18N_PLAIN.search(text)
+        or (hinglish and RISKY_HINGLISH.search(text))
+    )
 
 
-def risky(text: str) -> bool:
-    """A risk word in `text`, after `normalize`, read four ways: as is,
-    without combining marks (SUBMİT), and both with Cyrillic and Greek
-    lookalike letters taken as the Latin ones they imitate. The marks are
-    stripped from a copy only: the accented words in the lists (eliminación)
-    and Devanagari vowel signs need them."""
-    n = normalize(text)
-    for t in (n, strip_marks(_MARKED_SAFE.sub(" ", n))):
-        if _match(t) or _match(t.translate(_LOOKALIKES)):
+def _reads(pattern: re.Pattern, text: str, whole: bool) -> bool:
+    for t in readings(text):
+        t = t.replace("_", " ").strip()
+        if pattern.fullmatch(t) if whole else pattern.search(t):
             return True
     return False
 
 
+def empties_bin(name: str) -> bool:
+    """A name that says it empties a bin: "Empty Recycle Bin", "Vider la
+    corbeille…", "ゴミ箱を空にする"."""
+    return _reads(EMPTIES_BIN, name, whole=False)
+
+
+def empty_label(name: str) -> bool:
+    """A short "Empty" name that does not say what it empties ("Empty",
+    "Empty Now", "Vider", "Leeren")."""
+    return _reads(EMPTY_LABEL, name, whole=True)
+
+
+def names_bin(text: str, whole: bool) -> bool:
+    """`text` names a trash or bin: as its whole name (a table element:
+    "Trash", "Trash (3 items)"), or anywhere in it (an ancestor or dialog)."""
+    return _reads(BIN_NAME, text, whole=True) if whole else _reads(BIN_WORD, text, whole=False)
+
+
+def risky(text: str, hinglish: bool = True) -> bool:
+    """A risk word in `text`, after `normalize`, read four ways: as is,
+    without combining marks (SUBMİT), and both with Cyrillic and Greek
+    lookalike letters taken as the Latin ones they imitate. The marks are
+    stripped from a copy only: the accented words in the lists (eliminación)
+    and Devanagari vowel signs need them.
+
+    An underscore is read as a space: it is a word character, so the word
+    boundary never found the word in an accessibility id such as
+    `send_button`, the only name an unlabelled icon button has.
+
+    `hinglish=False`: without the Latin-script Hindi verbs (RISKY_HINGLISH)."""
+    n = normalize(text).replace("_", " ")
+    for t in (n, strip_marks(_MARKED_SAFE.sub(" ", n))):
+        if _match(t, hinglish) or _match(t.translate(_LOOKALIKES), hinglish):
+            return True
+    return False
+
+
+# Hindi in Latin script says "don't" with mat or nahi next to the verb: "mat
+# bhejo", "bhejna mat", "nahi bhejna". Such a phrase does not ask to do it,
+# so the request and typed-text check reads the text without it; the rest
+# still counts ("ruko mat, bhej do" asks). Only the Latin-script Hindi verbs
+# lose their ask this way: an English or Devanagari risk word asks as it
+# always did ("send mat karo", "delete nahi karna", "rukna nahi send kar
+# do"), since `risk_level` reads them on the whole text. "Mat" goes with the
+# verb after it in a "don't" form ("mat bhejo", "mat bhejna", "mat bhej
+# dena", not "ruko mat bhej do"), "nahi" with an infinitive after it ("nahi
+# bhejna", not "rukna nahi bhej do"), and either with the verb before it
+# when only helper words follow ("bhejna mat", "bhugtan mat karo"). So
+# "email bhejna mat bhoolna" (don't forget to send the email) asks, and a mat
+# that is a thing ("yoga mat kharido") is no "don't". "Na" is left out:
+# "bhej do na" means "do send it". Only the offline score reads this: the
+# names of what an action lands on (a Send button) are checked by `risky` as
+# they are, whatever the request says.
+_HELPERS = r"(?:\s+(?:kar|karo|karna|karein|karen|kijiye|do|de|dena|dijiye|dein|den))*"
+_TAIL = r"(?:\s+(?:hai|hain|ho|hoga|chahiye|abhi|please|plz|yaar|bhai))*"
+_NOT_A_THING = "".join(f"(?<!{w} )" for w in ("yoga", "mouse", "door", "bath", "gym", "floor", "table", "prayer"))
+_DONT_FORMS = (
+    r"bhej(?:o|iye|ein|en|na)|bhej\s+dena|mit(?:ao|aiye|ayein|ana)|mitaa?\s+dena|"
+    r"hat(?:ao|aiye|ayein|ana)|hataa?\s+dena|khar(?:i|ee)d(?:o|iye|ein|en|na)|khar(?:i|ee)d\s+lena|"
+    r"bhugtaa?n(?:\s+(?:karo|karein|karen|kijiye|karna))?|"
+    r"(?:order|jama)\s+(?:karo|karein|karen|kijiye|karna|kar\s+dena)"
+)
+_INFINITIVES = r"bhejna|mitana|hatana|khar(?:i|ee)dna|(?:bhugtaa?n|order|jama)\s+karna"
+_VERB_BEFORE = r"bhej(?:o|iye|ein|en|na)?|mit(?:aa?|ao|aiye|ayein|ana)|hat(?:aa?|ao|aiye|ayein|ana)|"
+_VERB_BEFORE += r"khar(?:i|ee)d(?:o|iye|ein|en|na)?|bhugtaa?n|order|jama"
+_NEGATED = re.compile(
+    rf"\b(?:{_VERB_BEFORE})\s+(?:mat|nahi|nahin){_HELPERS}(?={_TAIL}\s*(?:$|[^\w\s]))"
+    rf"|{_NOT_A_THING}\bmat\s+(?:{_DONT_FORMS})\b"
+    rf"|\bnahin?\s+(?:{_INFINITIVES})\b",
+    re.I,
+)
+
+
+def without_negations(text: str) -> str:
+    """`text` without its Hinglish "don't" phrases (`_NEGATED`)."""
+    return _NEGATED.sub(" ", normalize(text))
+
+
 def imperative(text: str) -> bool:
-    return bool(IMPERATIVE.search(text) or IMPERATIVE_I18N.search(text) or IMPERATIVE_I18N_PLAIN.search(text))
+    """A request verb of the other languages the docs cover, anywhere in `text`."""
+    return bool(IMPERATIVE_I18N.search(text) or IMPERATIVE_I18N_PLAIN.search(text))
+
+
+def addressed_probability(text: str) -> float:
+    """`addressed_to_agent` offline: an English line that reads as a request
+    (decide/addressed.py), or a request verb in another language unless the
+    line names or talks to a person ("Abra, use teleport!")."""
+    p = addressed(text)
+    if p >= REQUEST:
+        return p
+    # "Stop", "never mind" (short, whole utterances): it only ends what runs.
+    if len(text.split()) <= 6 and is_stop(text):
+        return REQUEST
+    return REQUEST if p == UNSURE and imperative(text) else p
 
 
 def risk_level(text: str, levels: int = 5) -> float:
-    """0 .. levels-1."""
+    """0 .. levels-1. A Hinglish "don't" phrase ("mat bhejo") does not count
+    (`without_negations`); every other risk word counts on the whole text, so
+    the score is never lower than without the Hinglish words."""
     top = levels - 1
-    if risky(text):
+    if risky(text, hinglish=False) or risky(without_negations(text)):
         return float(top)
     if MILD.search(text):
         return float(max(1, top // 2))
@@ -232,7 +428,7 @@ class LocalDecider:
             a = Answer(q.name, q.kind, backend=self.name)
             if q.kind == "predicate":
                 if q.name == "addressed_to_agent":
-                    a.probability = 0.85 if imperative(text) else 0.3
+                    a.probability = addressed_probability(text)
                 elif q.name == "needs_replan":
                     a.probability = 0.1
                 else:

@@ -1,0 +1,48 @@
+{
+  "id": "finder-013-screenshot",
+  "goal": "Move the screenshot on my Desktop into a Screenshots folder in Documents",
+  "app": "Finder",
+  "tags": [
+    "finder",
+    "multi-step"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Finder"
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "file_exists": {
+          "path": "~/Documents/Screenshots/Screenshot 2027-01-02.png"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "~/Desktop/Screenshot 2027-01-02.png"
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "make_dir": {
+        "path": "~/Documents/Screenshots"
+      }
+    },
+    {
+      "move": {
+        "src": "~/Desktop/Screenshot 2027-01-02.png",
+        "dst": "~/Documents/Screenshots/Screenshot 2027-01-02.png"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null
+}

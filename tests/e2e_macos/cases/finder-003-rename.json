@@ -1,0 +1,43 @@
+{
+  "id": "finder-003-rename",
+  "goal": "Rename q4-draft.txt in Documents/Reports to q4-final.txt",
+  "app": "Finder",
+  "tags": [
+    "finder",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Finder"
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "file_exists": {
+          "path": "~/Documents/Reports/q4-final.txt"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "~/Documents/Reports/q4-draft.txt"
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "move": {
+        "src": "~/Documents/Reports/q4-draft.txt",
+        "dst": "~/Documents/Reports/q4-final.txt"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

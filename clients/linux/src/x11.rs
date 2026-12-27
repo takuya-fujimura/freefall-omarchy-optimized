@@ -12,8 +12,8 @@ use std::sync::mpsc::Sender;
 use std::time::Instant;
 
 use freefall_client_core::backend::{Capture, Frame, Input};
-use freefall_client_core::plan::PlannedEvent;
-use freefall_client_core::privacy::{CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
+use freefall_client_core::plan::{Held, PlannedEvent};
+use freefall_client_core::privacy::{CapturePlan, ProcessProbe, TargetBinding, WindowInfo, black_out};
 use freefall_client_core::protocol::{DisplayInfo, Mode};
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::Event;
@@ -286,26 +286,85 @@ impl X11 {
             let Some(start_time) = probe.start_time(pid) else {
                 continue;
             };
-            let mut names = crate::proc::names(pid);
-            let class = self
-                .conn
-                .get_property(false, w.id, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)
-                .ok()
-                .and_then(|c| c.reply().ok())
-                .map(|r| r.value)
-                .unwrap_or_default();
-            names.extend(
-                class
-                    .split(|b| *b == 0)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| String::from_utf8_lossy(s).into_owned()),
-            );
             out.push(Candidate {
                 binding: TargetBinding { pid, start_time },
-                names,
+                names: self.app_names(&w),
             });
         }
         out
+    }
+
+    /// The names a window's app goes by: /proc name, executable, WM_CLASS.
+    fn app_names(&self, w: &X11Window) -> Vec<String> {
+        let mut names = w.pid.map(crate::proc::names).unwrap_or_default();
+        let class = self
+            .conn
+            .get_property(false, w.id, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map(|r| r.value)
+            .unwrap_or_default();
+        names.extend(
+            class
+                .split(|b| *b == 0)
+                .filter(|s| !s.is_empty())
+                .map(|s| String::from_utf8_lossy(s).into_owned()),
+        );
+        names
+    }
+
+    /// WM_NAME, the title most toolkits also set (any type, read as text).
+    fn title(&self, id: Window) -> String {
+        self.conn
+            .get_property(false, id, AtomEnum::WM_NAME, AtomEnum::ANY, 0, 256)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map(|r| String::from_utf8_lossy(&r.value).into_owned())
+            .unwrap_or_default()
+    }
+
+    /// The visible parts of password manager windows
+    /// (windows::password_manager_rects_for). A window above covers one only
+    /// when the window manager manages it (not a popup or an overlay) and
+    /// its depth is not 32 bits (a 32-bit window may be translucent).
+    pub fn password_manager_windows(&self) -> Vec<[f64; 4]> {
+        self.password_manager_windows_for(None)
+    }
+
+    pub fn password_manager_windows_for(&self, target_pid: Option<u32>) -> Vec<[f64; 4]> {
+        self.password_manager_windows_with(target_pid, &|_| true)
+    }
+
+    pub fn password_manager_windows_with(
+        &self,
+        target_pid: Option<u32>,
+        target_painted: &dyn Fn(Window) -> bool,
+    ) -> Vec<[f64; 4]> {
+        let managed: HashSet<Window> = self
+            .prop32(self.root, self.atoms.client_list_stacking, AtomEnum::WINDOW, 4096)
+            .into_iter()
+            .collect();
+        let covers = |w: &X11Window| {
+            // In Private mode an unpainted target window is skipped when
+            // compositing, so it must not carve a hole in a vault below it.
+            if target_pid.is_some_and(|pid| w.pid == Some(pid)) && !target_painted(w.frame) {
+                return false;
+            }
+            let depth = self
+                .conn
+                .get_geometry(w.frame)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .map(|g| g.depth);
+            (managed.is_empty() || managed.contains(&w.id)) && depth.is_some_and(|d| d < 32)
+        };
+        windows::password_manager_rects_for(
+            &self.list(),
+            target_pid,
+            &|w| self.app_names(w),
+            &|id| self.title(id),
+            &covers,
+        )
     }
 }
 
@@ -570,9 +629,22 @@ impl Capture for X11Capture {
         windows::private_infos(&owned, self.target, |frame| tracked && paint.painted(frame))
     }
 
+    fn password_manager_windows(&self) -> Vec<[f64; 4]> {
+        self.x.password_manager_windows()
+    }
+
+    fn password_manager_windows_for(&self, target_pid: Option<u32>) -> Vec<[f64; 4]> {
+        let paint = self.paint.borrow();
+        self.x
+            .password_manager_windows_with(target_pid, &|frame| paint.painted(frame))
+    }
+
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
-        let (canvas, owner) = self.grab_canvas(display, plan)?;
-        let canvas = canvas.fit_width(pixels::MAX_FRAME_WIDTH);
+        let (mut canvas, owner) = self.grab_canvas(display, plan)?;
+        // Password manager windows, before scaling and JPEG.
+        let hide = plan.hidden_after_grab(|| self.password_manager_windows_for(plan.target_pid));
+        black_out(&mut canvas.rgb, canvas.width, canvas.height, 3, plan.region, &hide);
+        let canvas = canvas.fit_width(pixels::frame_width());
         Ok(Frame {
             jpeg: canvas.jpeg(pixels::JPEG_QUALITY)?,
             width: canvas.width,
@@ -585,9 +657,11 @@ impl Capture for X11Capture {
 // ------------------------------------------------------------------ drive-mode input
 
 /// XTest input for drive mode only: it moves the user's pointer and goes to
-/// the focused window. Refuses while the user holds a modifier.
+/// the focused window. Refuses while the user holds a modifier, tracks what
+/// the agent holds and lets go of it on a stop.
 pub struct XTestInput {
     x: X11,
+    held: Held,
 }
 
 impl XTestInput {
@@ -596,12 +670,16 @@ impl XTestInput {
             .extension_information(x11rb::protocol::xtest::X11_EXTENSION_NAME)
             .map_err(e)?
             .ok_or("the X server lacks XTest")?;
-        Ok(XTestInput { x })
+        Ok(XTestInput {
+            x,
+            held: Held::default(),
+        })
     }
 
+    /// A modifier is down that the agent did not press.
     fn user_holds_modifier(&self) -> Result<bool, String> {
         let keys = self.x.conn.query_keymap().map_err(e)?.reply().map_err(e)?.keys;
-        for sym in keysyms::MODIFIERS {
+        for sym in input::user_modifiers(&self.held) {
             for (code, _) in self.x.keycodes_for(sym)? {
                 if keys[(code / 8) as usize] & (1 << (code % 8)) != 0 {
                     return Ok(true);
@@ -611,65 +689,99 @@ impl XTestInput {
         Ok(false)
     }
 
-    fn fake(&self, kind: u8, detail: u8, x: i16, y: i16) -> Result<(), String> {
-        self.x
-            .conn
-            .xtest_fake_input(kind, detail, 0, self.x.root, x, y, 0)
-            .map_err(e)?;
-        Ok(())
+    fn release_with(&mut self, events_for: fn(&Held) -> Vec<PlannedEvent>) -> Result<Vec<String>, String> {
+        let x = &self.x;
+        let released = input::release_with(&mut self.held, events_for, |event| send_event(x, event));
+        let _ = x.conn.sync();
+        released
     }
+}
 
-    fn key(&self, keysym: u32, press: bool) -> Result<(), String> {
-        let kind = if press {
-            xproto::KEY_PRESS_EVENT
+fn fake(x: &X11, kind: u8, detail: u8, px: i16, py: i16) -> Result<(), String> {
+    x.conn.xtest_fake_input(kind, detail, 0, x.root, px, py, 0).map_err(e)?;
+    Ok(())
+}
+
+fn key(x: &X11, keysym: u32, press: bool) -> Result<(), String> {
+    let kind = if press {
+        xproto::KEY_PRESS_EVENT
+    } else {
+        xproto::KEY_RELEASE_EVENT
+    };
+    if let Some((code, shift)) = x.keycodes_for(keysym)?.into_iter().min_by_key(|(_, s)| *s) {
+        let shift_code = if shift {
+            x.keycodes_for(0xffe1)?.first().map(|(c, _)| *c)
         } else {
-            xproto::KEY_RELEASE_EVENT
+            None
         };
-        if let Some((code, shift)) = self.x.keycodes_for(keysym)?.into_iter().min_by_key(|(_, s)| *s) {
-            let shift_code = if shift {
-                self.x.keycodes_for(0xffe1)?.first().map(|(c, _)| *c)
-            } else {
-                None
-            };
-            if let (Some(s), true) = (shift_code, press) {
-                self.fake(xproto::KEY_PRESS_EVENT, s, 0, 0)?;
-            }
-            self.fake(kind, code, 0, 0)?;
-            if let (Some(s), false) = (shift_code, press) {
-                self.fake(xproto::KEY_RELEASE_EVENT, s, 0, 0)?;
-            }
-            return Ok(());
+        if let (Some(s), true) = (shift_code, press) {
+            fake(x, xproto::KEY_PRESS_EVENT, s, 0, 0)?;
         }
-        // Not on the keyboard: borrow an unused keycode for this keysym, as
-        // xdotool does, and give it back after the release.
-        let (min, per, syms) = self.x.keyboard_map()?;
-        let per_n = per.max(1) as usize;
-        let spare = syms
-            .chunks(per_n)
-            .enumerate()
-            .rev()
-            .find(|(_, c)| c.iter().all(|s| *s == 0))
-            .map(|(i, _)| min + i as u8)
-            .ok_or("bad_command: no free keycode for this character")?;
-        let set = |sym: u32| -> Result<(), String> {
-            self.x
-                .conn
-                .change_keyboard_mapping(1, spare, per, &vec![sym; per_n])
-                .map_err(e)?
-                .check()
-                .map_err(e)
-        };
-        if press {
-            set(keysym)?;
-            self.x.conn.sync().map_err(e)?;
-            self.fake(kind, spare, 0, 0)?;
-        } else {
-            self.fake(kind, spare, 0, 0)?;
-            self.x.conn.sync().map_err(e)?;
-            set(0)?;
+        fake(x, kind, code, 0, 0)?;
+        if let (Some(s), false) = (shift_code, press) {
+            fake(x, xproto::KEY_RELEASE_EVENT, s, 0, 0)?;
         }
-        Ok(())
+        return Ok(());
     }
+    // Not on the keyboard: borrow an unused keycode for this keysym, as
+    // xdotool does, and give it back after the release.
+    let (min, per, syms) = x.keyboard_map()?;
+    let per_n = per.max(1) as usize;
+    let spare = syms
+        .chunks(per_n)
+        .enumerate()
+        .rev()
+        .find(|(_, c)| c.iter().all(|s| *s == 0))
+        .map(|(i, _)| min + i as u8)
+        .ok_or("bad_command: no free keycode for this character")?;
+    let set = |sym: u32| -> Result<(), String> {
+        x.conn
+            .change_keyboard_mapping(1, spare, per, &vec![sym; per_n])
+            .map_err(e)?
+            .check()
+            .map_err(e)
+    };
+    if press {
+        set(keysym)?;
+        x.conn.sync().map_err(e)?;
+        fake(x, kind, spare, 0, 0)?;
+    } else {
+        fake(x, kind, spare, 0, 0)?;
+        x.conn.sync().map_err(e)?;
+        set(0)?;
+    }
+    Ok(())
+}
+
+/// Post one planned event through XTest.
+fn send_event(x: &X11, event: &PlannedEvent) -> Result<(), String> {
+    for op in input::ops(std::slice::from_ref(event))? {
+        match op {
+            Op::Motion { x: px, y: py } => {
+                fake(x, xproto::MOTION_NOTIFY_EVENT, 0, px.floor() as i16, py.floor() as i16)?;
+            }
+            Op::Button { button, press } => {
+                let kind = if press {
+                    xproto::BUTTON_PRESS_EVENT
+                } else {
+                    xproto::BUTTON_RELEASE_EVENT
+                };
+                fake(x, kind, keysyms::x_button(button), 0, 0)?;
+            }
+            Op::Scroll { x_button, count } => {
+                for _ in 0..count {
+                    fake(x, xproto::BUTTON_PRESS_EVENT, x_button, 0, 0)?;
+                    fake(x, xproto::BUTTON_RELEASE_EVENT, x_button, 0, 0)?;
+                }
+            }
+            Op::Key { keysym, press } => key(x, keysym, press)?,
+            Op::Sleep { ms } => {
+                x.conn.flush().map_err(e)?;
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+            }
+        }
+    }
+    Ok(())
 }
 
 impl Input for XTestInput {
@@ -689,34 +801,22 @@ impl Input for XTestInput {
         if self.user_holds_modifier()? {
             return Err("bad_command: the user holds a modifier key".into());
         }
-        for op in input::ops(events)? {
-            match op {
-                Op::Motion { x, y } => {
-                    self.fake(xproto::MOTION_NOTIFY_EVENT, 0, x.floor() as i16, y.floor() as i16)?;
-                }
-                Op::Button { button, press } => {
-                    let kind = if press {
-                        xproto::BUTTON_PRESS_EVENT
-                    } else {
-                        xproto::BUTTON_RELEASE_EVENT
-                    };
-                    self.fake(kind, keysyms::x_button(button), 0, 0)?;
-                }
-                Op::Scroll { x_button, count } => {
-                    for _ in 0..count {
-                        self.fake(xproto::BUTTON_PRESS_EVENT, x_button, 0, 0)?;
-                        self.fake(xproto::BUTTON_RELEASE_EVENT, x_button, 0, 0)?;
-                    }
-                }
-                Op::Key { keysym, press } => self.key(keysym, press)?,
-                Op::Sleep { ms } => {
-                    self.x.conn.flush().map_err(e)?;
-                    std::thread::sleep(std::time::Duration::from_millis(ms));
-                }
-            }
-        }
-        self.x.conn.sync().map_err(e)?;
-        Ok("hid-events")
+        let x = &self.x;
+        let via = input::drive_post(&mut self.held, events, |event| send_event(x, event))?;
+        x.conn.sync().map_err(e)?;
+        Ok(via)
+    }
+
+    fn held(&self) -> Vec<String> {
+        self.held.names()
+    }
+
+    fn release_all(&mut self) -> Result<Vec<String>, String> {
+        self.release_with(Held::release_events)
+    }
+
+    fn let_go(&mut self) -> Result<Vec<String>, String> {
+        self.release_with(Held::let_go_events)
     }
 }
 

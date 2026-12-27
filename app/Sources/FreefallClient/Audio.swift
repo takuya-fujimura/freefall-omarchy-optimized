@@ -10,6 +10,13 @@ public final class PCMConverter {
 
     public init?(from input: AVAudioFormat) {
         guard let c = AVAudioConverter(from: input, to: Self.outputFormat) else { return nil }
+        // A discrete microphone layout has no speaker positions for a mono
+        // downmix. Core Audio may return full buffers of zeros in that case.
+        // Take the first input channel, leaving standard layouts unchanged.
+        if input.channelCount > 1,
+           input.channelLayout?.layoutTag == (kAudioChannelLayoutTag_DiscreteInOrder | input.channelCount) {
+            c.channelMap = [0]
+        }
         converter = c
     }
 
@@ -127,10 +134,58 @@ public final class MicrophonePermission: ObservableObject {
     }
 }
 
+/// The microphone stream `AppState` drives. `MicStreamer` is the real one;
+/// tests substitute a fake that records calls and feeds synthetic PCM.
+public protocol MicrophoneStreaming: AnyObject {
+    var onChunk: ((Data) -> Void)? { get set }
+    var onLevel: ((Double) -> Void)? { get set }
+    var deviceID: UInt32? { get set }
+    func start() throws
+    func stop()
+}
+
+/// The audio input `MicStreamer` drives: the real `AVAudioEngine` input
+/// node, or a fake in tests so start and stop run with no microphone.
+protocol MicInput: AnyObject {
+    /// Installs the bus 0 tap and returns the format it was installed with.
+    func installTap(deviceID: UInt32?, _ onBuffer: @escaping (AVAudioPCMBuffer) -> Void) -> AVAudioFormat
+    func start() throws
+    func stop()
+    func removeTap()
+}
+
+final class EngineMicInput: MicInput {
+    let engine = AVAudioEngine()
+
+    func installTap(deviceID: UInt32?, _ onBuffer: @escaping (AVAudioPCMBuffer) -> Void) -> AVAudioFormat {
+        let input = engine.inputNode
+        if var id = deviceID, let unit = input.audioUnit {
+            // A device that vanished since Settings listed it: keep the default.
+            _ = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                     &id, UInt32(MemoryLayout<UInt32>.size))
+        }
+        let fmt = MicStreamer.tapFormat(hardware: input.inputFormat(forBus: 0), node: input.outputFormat(forBus: 0))
+        input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { buf, _ in onBuffer(buf) }
+        return fmt
+    }
+
+    func start() throws { try engine.start() }
+    func stop() { engine.stop() }
+    func removeTap() { engine.inputNode.removeTap(onBus: 0) }
+}
+
 /// Microphone -> 24 kHz mono PCM16 chunks. Starting it opens the mic (and may
 /// prompt for permission); nothing starts it until the user holds the talk key.
-public final class MicStreamer {
-    let engine = AVAudioEngine()
+///
+/// The tap runs on an audio thread while `start` and `stop` run on main
+/// (public #2285). One lock guards the converter, the chunker and the run's
+/// generation; a tap callback from an earlier run is dropped. `onChunk` and
+/// `onLevel` may fire on the audio thread with that lock held: they must not
+/// call `stop()` or wait on the main thread.
+public final class MicStreamer: MicrophoneStreaming {
+    let input: MicInput
+    private let lock = NSLock()
+    private var generation = 0
     var converter: PCMConverter?
     var chunker = PCMChunker()
     public var onChunk: ((Data) -> Void)?
@@ -139,45 +194,143 @@ public final class MicStreamer {
     /// Core Audio device to open; nil = the system default input.
     public var deviceID: UInt32?
 
-    public init() {}
+    public convenience init() { self.init(input: EngineMicInput()) }
+
+    init(input: MicInput) { self.input = input }
 
     public static var permission: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .audio) }
 
     public func start() throws {
-        guard !running else { return }
-        let input = engine.inputNode
-        if var id = deviceID, let unit = input.audioUnit {
-            // A device that vanished since Settings listed it: keep the default.
-            _ = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
-                                     &id, UInt32(MemoryLayout<UInt32>.size))
-        }
-        let fmt = input.outputFormat(forBus: 0)
-        converter = PCMConverter(from: fmt)
-        input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, _ in self?.handle(buf) }
+        lock.lock()
+        guard !running else { lock.unlock(); return }
+        generation &+= 1
+        let gen = generation
+        chunker = PCMChunker()
+        converter = nil
+        lock.unlock()
+        let fmt = input.installTap(deviceID: deviceID) { [weak self] buf in self?.tap(buf, generation: gen) }
+        lock.lock()
+        if converter == nil { converter = PCMConverter(from: fmt) }
+        lock.unlock()
         do {
-            try engine.start()
+            try input.start()
         } catch {
             // Left in place, this tap makes the next start install a second
             // one on bus 0, and AVAudioEngine raises an uncaught exception.
-            input.removeTap(onBus: 0)
+            input.removeTap()
+            lock.lock()
+            generation &+= 1
+            converter = nil
+            lock.unlock()
             throw error
         }
+        lock.lock()
         running = true
+        lock.unlock()
     }
 
+    /// The format the microphone tap is installed with: the input hardware's
+    /// own (public #1207). After a switch to the saved device, the node's
+    /// output format can still carry the output device's rate (44.1 kHz with
+    /// the input at 48 kHz), and installTap then raises "format mismatch" and
+    /// the mic never starts. `PCMConverter` resamples either way. The node's
+    /// format stays the fallback when the hardware reports none.
+    static func tapFormat(hardware: AVAudioFormat, node: AVAudioFormat) -> AVAudioFormat {
+        hardware.sampleRate > 0 && hardware.channelCount > 0 ? hardware : node
+    }
+
+    /// Stops the engine before removing its tap: removing the tap first let
+    /// Core Audio's IO thread run a render cycle on a torn-down tap and jump
+    /// to a null address (public #2285). The run's generation changes first,
+    /// so a tap callback still queued is dropped, and the tail is flushed
+    /// only after any callback already in flight has emitted its chunks.
     public func stop() {
-        guard running else { return }
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        lock.lock()
+        guard running else { lock.unlock(); return }
         running = false
-        if let tail = chunker.flush() { onChunk?(tail) }
+        generation &+= 1
+        lock.unlock()
+        input.stop()
+        input.removeTap()
+        lock.lock()
+        let tail = chunker.flush()
+        converter = nil
+        lock.unlock()
+        if let tail { onChunk?(tail) }
+    }
+
+    func tap(_ buf: AVAudioPCMBuffer, generation gen: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard gen == generation else { return }
+        process(buf)
     }
 
     /// Public so tests can feed generated buffers without a microphone.
     public func handle(_ buf: AVAudioPCMBuffer) {
+        lock.lock()
+        defer { lock.unlock() }
+        process(buf)
+    }
+
+    private func process(_ buf: AVAudioPCMBuffer) {
         if converter == nil { converter = PCMConverter(from: buf.format) }
         guard let samples = converter?.convert(buf), !samples.isEmpty else { return }
         onLevel?(AudioLevel.level(samples))
         for c in chunker.push(samples) { onChunk?(c) }
+    }
+}
+
+/// Watches whether PCM is still arriving while capture is active. Pure and
+/// clock-injected so tests can drive stalls and recoveries without waiting.
+/// Any PCM counts, including silence: only missing callbacks are a stall.
+public struct MicrophoneAudioWatch: Equatable, Sendable {
+    public static let defaultTimeout: TimeInterval = 2.0
+    public let timeout: TimeInterval
+    private var startedAt: TimeInterval?
+    private var lastPCM: TimeInterval?
+    private var warned = false
+
+    public init(timeout: TimeInterval = Self.defaultTimeout) { self.timeout = timeout }
+
+    public var isActive: Bool { startedAt != nil }
+
+    public mutating func start(now: TimeInterval) {
+        startedAt = now
+        lastPCM = nil
+        warned = false
+    }
+
+    public mutating func stop() {
+        startedAt = nil
+        lastPCM = nil
+        warned = false
+    }
+
+    /// A PCM callback arrived. Returns true when this ends a stall that was
+    /// already warned about, so the caller can clear the warning once.
+    @discardableResult
+    public mutating func pcm(now: TimeInterval) -> Bool {
+        guard startedAt != nil else { return false }
+        lastPCM = now
+        let recovered = warned
+        warned = false
+        return recovered
+    }
+
+    /// While a warned stall goes on: seconds since the last PCM (or since
+    /// capture started). nil when there is no warned stall.
+    public func stalledFor(now: TimeInterval) -> TimeInterval? {
+        guard let start = startedAt, warned else { return nil }
+        return now - (lastPCM ?? start)
+    }
+
+    /// True once per stall, when no PCM arrived for `timeout` seconds since
+    /// capture started or the last callback.
+    public mutating func check(now: TimeInterval) -> Bool {
+        guard let start = startedAt, !warned else { return false }
+        guard now - (lastPCM ?? start) >= timeout else { return false }
+        warned = true
+        return true
     }
 }

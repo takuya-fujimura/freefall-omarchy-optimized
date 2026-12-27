@@ -1,0 +1,40 @@
+{
+  "id": "calendar-003-planning",
+  "goal": "Put a one-hour Planning meeting on my Work calendar the day after tomorrow at 2 pm",
+  "app": "Calendar",
+  "tags": [
+    "calendar",
+    "multi-step"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Calendar"
+        }
+      }
+    ]
+  },
+  "check": {
+    "event_exists": {
+      "title": "Planning",
+      "day_offset": 2,
+      "start": "14:00",
+      "calendar": "Work"
+    }
+  },
+  "oracle": [
+    {
+      "event_create": {
+        "title": "Planning",
+        "calendar": "Work",
+        "day_offset": 2,
+        "start": "14:00",
+        "end": "15:00"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

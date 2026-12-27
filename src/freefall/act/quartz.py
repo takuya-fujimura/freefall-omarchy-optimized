@@ -161,13 +161,31 @@ class QuartzBackend:
         raise ValueError(f"unknown event kind {e.kind}")
 
 
+# What `plan_events` emits, and all the live backend can post.
+EVENT_KINDS = frozenset(
+    {"mouse_move", "mouse_down", "mouse_up", "mouse_drag", "key_down", "key_up", "scroll", "unicode", "sleep"}
+)
+# A dry run lasts as long as the session; it keeps the recent events only.
+MAX_POSTED = 1000
+
+
 class DryRunBackend:
-    """Records events instead of posting them. Injects nothing."""
+    """Records events instead of posting them. Injects nothing.
+
+    Refuses a kind the live backend would refuse with "unknown event kind", so
+    a plan that cannot be posted fails here too, and keeps only the most recent
+    MAX_POSTED events rather than one per event of a long run.
+    """
 
     name = "dry-run"
 
-    def __init__(self) -> None:
+    def __init__(self, keep: int = MAX_POSTED) -> None:
         self.posted: list[OSEvent] = []
+        self.keep = keep
 
     def post(self, e: OSEvent) -> None:
+        if e.kind not in EVENT_KINDS:
+            raise ValueError(f"unknown event kind {e.kind}")
         self.posted.append(e)
+        if len(self.posted) > self.keep:
+            del self.posted[: len(self.posted) - self.keep]

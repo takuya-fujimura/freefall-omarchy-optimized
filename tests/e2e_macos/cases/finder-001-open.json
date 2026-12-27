@@ -1,0 +1,33 @@
+{
+  "id": "finder-001-open",
+  "goal": "Open Finder",
+  "app": "Finder",
+  "tags": [
+    "finder",
+    "open-app"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Notes"
+        }
+      }
+    ]
+  },
+  "check": {
+    "front_app": {
+      "app": "Finder"
+    }
+  },
+  "oracle": [
+    {
+      "open_app": {
+        "app": "Finder"
+      }
+    }
+  ],
+  "timeout_s": 60,
+  "confirm": null
+}

@@ -1,0 +1,34 @@
+{
+  "id": "safari-005-new-tab",
+  "goal": "Open a new tab with Command T and go to the news page of the test site",
+  "app": "Safari",
+  "tags": [
+    "safari",
+    "shortcut",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_url": {
+          "url": "http://127.0.0.1:8080/"
+        }
+      }
+    ]
+  },
+  "check": {
+    "safari_url": {
+      "contains": "/news.html"
+    }
+  },
+  "oracle": [
+    {
+      "open_url": {
+        "url": "http://127.0.0.1:8080/news.html"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

@@ -18,6 +18,13 @@ final class AppNotesModel: ObservableObject {
         self.appPath = appPath
     }
 
+    /// Saved apps can receive another note while closed. Keep the exact
+    /// selection first so a case-insensitive duplicate cannot replace its tag.
+    static func noteChoices(running: [String], saved: [String], selected: String) -> [String] {
+        let names = [selected] + running + saved
+        return AppNotes.choices(running: names.map { (name: $0, regular: true) }, own: nil)
+    }
+
     func refreshChoices() {
         let running = NSWorkspace.shared.runningApplications.map {
             (name: $0.localizedName, regular: $0.activationPolicy == .regular)

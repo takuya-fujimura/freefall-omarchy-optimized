@@ -1,0 +1,33 @@
+{
+  "id": "finder-010-open-projects",
+  "goal": "Open my Projects folder",
+  "app": "Finder",
+  "tags": [
+    "finder",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_file": {
+          "path": "~/Documents"
+        }
+      }
+    ]
+  },
+  "check": {
+    "finder_window": {
+      "path": "~/Projects"
+    }
+  },
+  "oracle": [
+    {
+      "open_file": {
+        "path": "~/Projects"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

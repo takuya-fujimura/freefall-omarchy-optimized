@@ -1,0 +1,35 @@
+{
+  "id": "editor-010-heading",
+  "goal": "In the web project, change the heading in index.html to Hello there and save",
+  "app": "Code editor",
+  "tags": [
+    "editor",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Code editor"
+        }
+      }
+    ]
+  },
+  "check": {
+    "file_contains": {
+      "path": "~/Projects/web/index.html",
+      "text": "<h1>Hello there</h1>"
+    }
+  },
+  "oracle": [
+    {
+      "write_file": {
+        "path": "~/Projects/web/index.html",
+        "text": "<h1>Hello there</h1>\n<p>Our site.</p>\n"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null
+}

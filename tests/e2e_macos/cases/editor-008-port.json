@@ -1,0 +1,34 @@
+{
+  "id": "editor-008-port",
+  "goal": "What port does config.json use?",
+  "app": "Code editor",
+  "tags": [
+    "editor",
+    "read-only"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_file": {
+          "path": "~/Projects/hello/config.json",
+          "app": "Code editor"
+        }
+      }
+    ]
+  },
+  "check": {
+    "answer_has": {
+      "text": "8000"
+    }
+  },
+  "oracle": [
+    {
+      "agent_answer": {
+        "text": "It uses port 8000."
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

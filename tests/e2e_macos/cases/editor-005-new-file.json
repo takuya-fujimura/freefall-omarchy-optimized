@@ -1,0 +1,35 @@
+{
+  "id": "editor-005-new-file",
+  "goal": "Create utils.py in the hello project with a function add(a, b) that returns a + b, and save it",
+  "app": "Code editor",
+  "tags": [
+    "editor",
+    "multi-step"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Code editor"
+        }
+      }
+    ]
+  },
+  "check": {
+    "file_contains": {
+      "path": "~/Projects/hello/utils.py",
+      "text": "def add(a, b)"
+    }
+  },
+  "oracle": [
+    {
+      "write_file": {
+        "path": "~/Projects/hello/utils.py",
+        "text": "def add(a, b):\n    return a + b\n"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null
+}

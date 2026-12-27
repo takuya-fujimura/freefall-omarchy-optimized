@@ -1,0 +1,33 @@
+{
+  "id": "finder-009-folder-shortcut",
+  "goal": "In Finder, press Shift Command N to make a new folder on the Desktop and name it Archive 2026",
+  "app": "Finder",
+  "tags": [
+    "finder",
+    "shortcut"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_file": {
+          "path": "~/Desktop"
+        }
+      }
+    ]
+  },
+  "check": {
+    "file_exists": {
+      "path": "~/Desktop/Archive 2026"
+    }
+  },
+  "oracle": [
+    {
+      "make_dir": {
+        "path": "~/Desktop/Archive 2026"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

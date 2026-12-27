@@ -1,0 +1,35 @@
+{
+  "id": "editor-006-readme-line",
+  "goal": "Add the line 'Run it with python main.py' at the end of the README and save",
+  "app": "Code editor",
+  "tags": [
+    "editor"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_file": {
+          "path": "~/Projects/hello/README.md",
+          "app": "Code editor"
+        }
+      }
+    ]
+  },
+  "check": {
+    "file_ends_with": {
+      "path": "~/Projects/hello/README.md",
+      "text": "Run it with python main.py"
+    }
+  },
+  "oracle": [
+    {
+      "append_file": {
+        "path": "~/Projects/hello/README.md",
+        "text": "Run it with python main.py\n"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

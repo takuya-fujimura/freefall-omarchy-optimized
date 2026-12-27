@@ -1,0 +1,35 @@
+{
+  "id": "editor-004-debug-true",
+  "goal": "Set debug to true in config.json and save it",
+  "app": "Code editor",
+  "tags": [
+    "editor"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_file": {
+          "path": "~/Projects/hello/config.json",
+          "app": "Code editor"
+        }
+      }
+    ]
+  },
+  "check": {
+    "file_contains": {
+      "path": "~/Projects/hello/config.json",
+      "text": "\"debug\": true"
+    }
+  },
+  "oracle": [
+    {
+      "write_file": {
+        "path": "~/Projects/hello/config.json",
+        "text": "{\n  \"debug\": true,\n  \"port\": 8000\n}\n"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

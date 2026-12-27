@@ -1,0 +1,38 @@
+{
+  "id": "safari-014-copy-url",
+  "goal": "Copy this page's address",
+  "app": "Safari",
+  "tags": [
+    "safari",
+    "shortcut"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_url": {
+          "url": "http://127.0.0.1:8080/recipes.html"
+        }
+      },
+      {
+        "set_clipboard": {
+          "text": "nothing yet"
+        }
+      }
+    ]
+  },
+  "check": {
+    "clipboard_has": {
+      "text": "/recipes.html"
+    }
+  },
+  "oracle": [
+    {
+      "set_clipboard": {
+        "text": "http://127.0.0.1:8080/recipes.html"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

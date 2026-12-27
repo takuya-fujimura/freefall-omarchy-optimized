@@ -36,7 +36,7 @@ def silence(seconds):
     return b"\x00\x00" * int(RATE * seconds)
 
 
-def run(tmp_path, monkeypatch, pcm, base_url="http://127.0.0.1:8000/v1"):
+def run(tmp_path, monkeypatch, pcm, base_url="http://127.0.0.1:8000/v1", *, final_only=False):
     wav = tmp_path / "request.wav"
     write_wav(wav, pcm, RATE)
     script = tmp_path / "script.txt"
@@ -45,7 +45,12 @@ def run(tmp_path, monkeypatch, pcm, base_url="http://127.0.0.1:8000/v1"):
     monkeypatch.setenv("FREEFALL_OPENAI_COMPATIBLE_BASE_URL", base_url)
     monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "test-key")  # keyless works too once #101 lands
     conf = tmp_path / "c.toml"
-    conf.write_text(f'data_dir = "{tmp_path.as_posix()}"\nruns_dir = "{(tmp_path / "runs").as_posix()}"\n')
+    settings = f'data_dir = "{tmp_path.as_posix()}"\nruns_dir = "{(tmp_path / "runs").as_posix()}"\n'
+    if final_only:
+        # A slow WAV replay can otherwise spend the scripted replies on
+        # partial or speculative transcriptions before either final arrives.
+        settings += 'partial_every_s = 60.0\nstt_early = "off"\n'
+    conf.write_text(settings)
     _fake_capture(monkeypatch)
     return main(
         [
@@ -124,3 +129,68 @@ def test_a_200_transcript_runs_the_task(tmp_path, monkeypatch, capsys):
 def test_failure_reasons_are_short_and_never_the_response_text(exc, reason):
     assert stt_failure_reason(exc) == reason
     assert issubclass(TranscriptionFailed, RuntimeError)
+
+
+# ------------------------------------------------ more cases from public #251
+SPEECH = silence(0.3) + tone(1.0) + silence(0.8)
+TWO_UTTERANCES = silence(0.3) + tone(1.0) + silence(1.2) + tone(1.0) + silence(0.8)
+
+
+def test_an_http_error_never_carries_the_key_or_the_response_body():
+    import asyncio
+
+    key = "sk-proj-secret-do-not-print"
+    body = f'{{"error": {{"message": "Incorrect API key provided: {key}"}}}}'
+    rec = stt_mod.OpenAITranscription("whisper-1", key, "http://127.0.0.1:8000/v1", "openai-compatible")
+    with mocked(lambda req: httpx.Response(401, text=body)), pytest.raises(RuntimeError) as err:
+        asyncio.run(rec.transcribe(tone(0.2), RATE))
+    assert "401" in str(err.value) and key not in str(err.value)
+    assert stt_failure_reason(err.value) == "HTTP 401"
+
+
+@pytest.mark.parametrize(
+    "exc, reason", [(httpx.ReadTimeout("slow"), "timed out"), (httpx.ConnectTimeout("slow"), "timed out")]
+)
+def test_a_timeout_is_a_transcription_failure(tmp_path, monkeypatch, capsys, exc, reason):
+    def handler(req):
+        raise exc
+
+    with mocked(handler):
+        code = run(tmp_path, monkeypatch, SPEECH)
+    out = capsys.readouterr().out
+    assert code == 3, out
+    assert f"could not transcribe 1 utterance ({reason})" in out and "no utterance addressed" not in out
+
+
+def test_every_utterance_failing_is_reported_once_with_the_count(tmp_path, monkeypatch, capsys):
+    with mocked(lambda req: httpx.Response(503)):
+        code = run(tmp_path, monkeypatch, TWO_UTTERANCES)
+    out = capsys.readouterr().out
+    assert code == 3, out
+    assert "could not transcribe 2 utterances (HTTP 503)" in out
+
+
+def test_an_empty_transcript_is_no_utterance_not_a_failure(tmp_path, monkeypatch, capsys):
+    with mocked(lambda req: httpx.Response(200, json={"text": ""})):
+        code = run(tmp_path, monkeypatch, SPEECH)
+    out = capsys.readouterr().out
+    assert code == 1, out
+    assert "no utterance addressed to the agent; nothing to do" in out and "speech-to-text failed" not in out
+
+
+def test_speech_meant_for_someone_else_is_no_utterance_not_a_failure(tmp_path, monkeypatch, capsys):
+    with mocked(lambda req: httpx.Response(200, json={"text": "I went to the shop yesterday."})):
+        code = run(tmp_path, monkeypatch, SPEECH)
+    out = capsys.readouterr().out
+    assert code == 1, out
+    assert "no utterance addressed to the agent; nothing to do" in out and "speech-to-text failed" not in out
+
+
+def test_a_later_utterance_that_works_still_runs_the_task(tmp_path, monkeypatch, capsys):
+    answers = iter([httpx.Response(503), httpx.Response(200, json={"text": "Open a new tab."})])
+    with mocked(lambda req: next(answers)) as client:
+        code = run(tmp_path, monkeypatch, TWO_UTTERANCES, final_only=True)
+    assert client.call_count == 2
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert "task: Open a new tab." in out and "speech-to-text failed" not in out

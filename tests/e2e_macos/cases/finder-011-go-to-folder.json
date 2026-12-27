@@ -1,0 +1,34 @@
+{
+  "id": "finder-011-go-to-folder",
+  "goal": "Use Go to Folder to open ~/Projects/web",
+  "app": "Finder",
+  "tags": [
+    "finder",
+    "shortcut",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_file": {
+          "path": "~/Documents"
+        }
+      }
+    ]
+  },
+  "check": {
+    "finder_window": {
+      "path": "~/Projects/web"
+    }
+  },
+  "oracle": [
+    {
+      "open_file": {
+        "path": "~/Projects/web"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

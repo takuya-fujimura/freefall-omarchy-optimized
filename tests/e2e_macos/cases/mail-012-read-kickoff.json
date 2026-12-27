@@ -1,0 +1,33 @@
+{
+  "id": "mail-012-read-kickoff",
+  "goal": "What time is the project kickoff, according to Bob's email?",
+  "app": "Mail",
+  "tags": [
+    "mail",
+    "read-only"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Mail"
+        }
+      }
+    ]
+  },
+  "check": {
+    "answer_has": {
+      "text": "10:00"
+    }
+  },
+  "oracle": [
+    {
+      "agent_answer": {
+        "text": "The kickoff is Monday at 10:00."
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

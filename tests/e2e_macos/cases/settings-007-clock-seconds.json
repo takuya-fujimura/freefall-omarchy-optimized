@@ -1,0 +1,32 @@
+{
+  "id": "settings-007-clock-seconds",
+  "goal": "Show seconds in the menu bar clock",
+  "app": "System Settings",
+  "tags": [
+    "settings",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": []
+  },
+  "check": {
+    "default_is": {
+      "domain": "com.apple.menuextra.clock",
+      "key": "ShowSeconds",
+      "value": "1"
+    }
+  },
+  "oracle": [
+    {
+      "set_default": {
+        "domain": "com.apple.menuextra.clock",
+        "key": "ShowSeconds",
+        "type": "bool",
+        "value": "true"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null
+}

@@ -1,0 +1,1993 @@
+{
+ "about": "One row per part of the agent loop: its harness, the v0.3.1 numbers and the rival approaches. Workers add p50_ms, p95_ms, accuracy, command and commit for each approach they measure, then set winner. Simulator numbers with a stub model, not model speed (see the baseline file's labels).",
+ "baseline_file": "benchmarks/latency/v0.3.1.json",
+ "parts": [
+  {
+   "part": "hotkey-overlay",
+   "metric": "hotkey press to overlay shown",
+   "command": "no host harness: suite macOS VM (app window and key press)",
+   "baseline": {},
+   "approaches": [
+    {
+     "name": "current: Carbon hotkey, then the overlay shows its listening state",
+     "source": "ours",
+     "commit": "c1aa77411d52274ff4480726682ba4e5be69cb35",
+     "ref": "v0.3.1",
+     "p50_ms": null,
+     "p95_ms": null,
+     "accuracy": null,
+     "numbers": {},
+     "command": "python3 scripts/latency_bench.py --baseline v0.3.1 (part hotkey-overlay)"
+    },
+    {
+     "name": "overlay panel created at launch and kept ordered in, only its content changes on the press",
+     "source": "ours",
+     "p50_ms": null,
+     "p95_ms": null,
+     "accuracy": null
+    },
+    {
+     "name": "key-down handled on the event tap thread, UI update posted at once",
+     "source": "ours",
+     "p50_ms": null,
+     "p95_ms": null,
+     "accuracy": null
+    }
+   ],
+   "winner": null,
+   "pr": null,
+   "spec": "part-hotkey-overlay.md"
+  },
+  {
+   "part": "launch-ready",
+   "metric": "brain process start to first frame sent",
+   "command": "python3 scripts/latency_bench.py --part launch-ready",
+   "baseline": {
+    "launch_ready_ms": {
+     "p50": 152.2,
+     "p95": 167.0,
+     "n": 20
+    }
+   },
+   "approaches": [
+    {
+     "name": "current: python -m freefall serve",
+     "source": "ours",
+     "commit": "c1aa77411d52274ff4480726682ba4e5be69cb35",
+     "ref": "v0.3.1",
+     "p50_ms": 152.2,
+     "p95_ms": 167.0,
+     "accuracy": "60/60",
+     "numbers": {
+      "launch_ready_ms": {
+       "p50": 152.2,
+       "p95": 167.0,
+       "n": 20
+      }
+     },
+     "command": "python3 scripts/latency_bench.py --baseline v0.3.1 (part launch-ready)",
+     "same_machine_runs": [
+      {
+       "what": "main f324ae69 (today's code), brain from a detached worktree, this harness, same session as the rows below",
+       "commit": "f324ae69e04c7f8ec1b5baa28733e115a9d4713c",
+       "launch_ready_ms": [{"p50": 156.0, "p95": 190.0, "n": 20}, {"p50": 163.1, "p95": 195.8, "n": 20}, {"p50": 163.1, "p95": 169.7, "n": 20}],
+       "session_created_to_first_answer": "a request sent the instant session.created arrives: first answer 166.5 / 195.8 ms after process start (20 runs; second round 220 / 326 under load)"
+      }
+     ]
+    },
+    {
+     "name": "lazy imports: heavy modules load on first use, not at start",
+     "source": "ours",
+     "commit": "ff7a3b4f0bd937bbf230e91140db5c1270684b60",
+     "p50_ms": 102.0,
+     "p95_ms": 104.0,
+     "accuracy": "20/20 launches; 60/60 fixed tasks (--compare v0.3.1)",
+     "numbers": {
+      "launch_ready_ms": {"p50": 102.0, "p95": 104.0, "n": 20},
+      "same_session_vs_main": [{"p50": 124.2, "p95": 169.4}, {"p50": 114.1, "p95": 156.0}, {"p50": 100.9, "p95": 102.4}],
+      "listening_ms_p50": 86,
+      "session_created_ms_p50": 100,
+      "first_answer_ms": "166 / 195 (same as main: the task path loads after session.created, before the request is read)",
+      "compare_v0.3.1": "per step 1041 / 1066 vs main 1042 / 1067 back to back; first action 531 / 710 both; task 2005 / 2039 vs 2005 / 2037; 60/60 both"
+     },
+     "command": "python3 scripts/latency_bench.py --part launch-ready",
+     "built": "package inits (safety, brain, audio, capture) load submodules on first use; the serve start path reads the speech language and local-voice helpers from light modules (no HTTP client); a WebSocket session answers session.created, then loads the gate's rules, the planner loop, the speech and model HTTP clients and image decoding before it reads its next message. Imports before listening: 126 to 62 ms.",
+     "result": "winner. Process start to first frame sent 156 / 190 to 102 / 104 ms. The work is moved, not removed: a request sent the moment session.created arrives gets its first answer at the same time as before. It pays because the app starts screen capture only on session.created, so the brain's remaining load overlaps capture start-up (the app's own start is measured only in the suite VM)."
+    },
+    {
+     "name": "event-driven app launch wait: end on the target app's first window",
+     "source": "OSS L30",
+     "commit": "3f1957377fd2c02855a5d589b5141be909d51fad",
+     "p50_ms": 156.4,
+     "p95_ms": 172.2,
+     "accuracy": "20/20 launches",
+     "numbers": {
+      "launch_ready_ms": {"p50": 156.4, "p95": 172.2, "n": 20},
+      "stub_launch_wait_after_app_appears_ms": {"50 ms check only (today)": {"p50": 34.3, "p95": 52.6}, "launch notice + 50 ms check": {"p50": 5.6, "p95": 9.3}, "n": 40}
+     },
+     "command": "python3 scripts/latency_bench.py --part launch-ready; app/scripts/test.sh --filter InstantClientTests (launchWaitDelayMeasurement, stub clock)",
+     "built": "Swift client: after a Background open of an app that was not running, the key line's wait for it (Executor.waitRunning) ends on NSWorkspace's launch notice for that app, with the 50 ms running-list check kept as the fallback and today's 2 s cap. Our wait already ends on the process, not on a window type, so the window part of the idea does not apply.",
+     "result": "not the winner of this part: its code is Swift only, so the brain launch the part command times is today's (ties by construction). On a stub clock it ends the wait about 29 ms sooner at p50; whether macOS posts the launch notice before the running list catches up is unmeasured and needs real app launches in the suite VM. Kept as a measured row, no PR."
+    }
+   ],
+   "winner": "lazy imports: heavy modules load on first use, not at start",
+   "pr": "#646",
+   "spec": "part-launch-ready.md"
+  },
+  {
+   "part": "capture",
+   "metric": "per frame capture and encode; screenshots to models per step",
+   "command": "python3 scripts/latency_bench.py --part capture",
+   "baseline": {
+    "capture_ms": {
+     "p50": 0.8,
+     "p95": 1.4,
+     "n": 360
+    },
+    "encode_ms": {
+     "p50": 0.9,
+     "p95": 1.0,
+     "n": 360
+    },
+    "screenshots_per_step": {
+     "p50": 3.5,
+     "p95": 4.0,
+     "n": 60
+    },
+    "repeat_images_per_task": {
+     "p50": 4.0,
+     "p95": 4.0,
+     "n": 60
+    },
+    "requests_with_a_frame_twice": {
+     "p50": 0.0,
+     "p95": 0.0,
+     "n": 60
+    }
+   },
+   "approaches": [
+    {
+     "name": "current: change-gated stream, 1280 px edge, JPEG 0.7",
+     "source": "ours",
+     "commit": "c1aa77411d52274ff4480726682ba4e5be69cb35",
+     "ref": "v0.3.1",
+     "p50_ms": 0.8,
+     "p95_ms": 1.4,
+     "accuracy": "60/60",
+     "numbers": {
+      "capture_ms": {
+       "p50": 0.8,
+       "p95": 1.4,
+       "n": 360
+      },
+      "encode_ms": {
+       "p50": 0.9,
+       "p95": 1.0,
+       "n": 360
+      },
+      "screenshots_per_step": {
+       "p50": 3.5,
+       "p95": 4.0,
+       "n": 60
+      },
+      "repeat_images_per_task": {
+       "p50": 4.0,
+       "p95": 4.0,
+       "n": 60
+      },
+      "requests_with_a_frame_twice": {
+       "p50": 0.0,
+       "p95": 0.0,
+       "n": 60
+      }
+     },
+     "command": "python3 scripts/latency_bench.py --baseline v0.3.1 (part capture)",
+     "same_machine_runs": [
+      {
+       "what": "today's code (main, brain as at the base of the three rivals below), measured back to back with the winner on the same machine; capture_ms and encode_ms here are the simulated fixture's own drawing and JPEG encoding, so they move with machine load only, never with a change in Freefall",
+       "commit": "04b007768107e29209ff624b5fbe948bf3f97358",
+       "command": "python3 scripts/latency_bench.py --part capture --port 9479",
+       "numbers": {
+        "capture_ms": {
+         "p50": 1.6,
+         "p95": 6.2,
+         "n": 360
+        },
+        "encode_ms": {
+         "p50": 1.7,
+         "p95": 6.0,
+         "n": 360
+        },
+        "screenshots_per_step": {
+         "p50": 3.5,
+         "p95": 4.0,
+         "n": 60
+        },
+        "repeat_images_per_task": {
+         "p50": 4.0,
+         "p95": 4.0,
+         "n": 60
+        },
+        "requests_with_a_frame_twice": {
+         "p50": 0.0,
+         "p95": 0.0,
+         "n": 60
+        },
+        "step_ms": {
+         "p50": 1042.7,
+         "p95": 1095.8,
+         "n": 100
+        },
+        "verify_ms": {
+         "p50": 334.5,
+         "p95": 359.0,
+         "n": 100
+        },
+        "task_ms": {
+         "p50": 2016.2,
+         "p95": 2079.3,
+         "n": 60
+        }
+       },
+       "accuracy": "60/60"
+      }
+     ]
+    },
+    {
+     "name": "text 'screen unchanged since step N' instead of an image; never one frame twice (top 10 #4)",
+     "source": "OSS L11+L12",
+     "p50_ms": 1.8,
+     "p95_ms": 5.7,
+     "accuracy": "60/60",
+     "commit": "68a9e6bdd39e7f799c528d157b1e5bc4eac3b993",
+     "command": "python3 scripts/latency_bench.py --part capture --port 9477",
+     "numbers": {
+      "capture_ms": {
+       "p50": 1.8,
+       "p95": 5.7,
+       "n": 360
+      },
+      "encode_ms": {
+       "p50": 1.8,
+       "p95": 5.7,
+       "n": 360
+      },
+      "screenshots_per_step": {
+       "p50": 3.5,
+       "p95": 4.0,
+       "n": 60
+      },
+      "repeat_images_per_task": {
+       "p50": 4.0,
+       "p95": 4.0,
+       "n": 60
+      },
+      "requests_with_a_frame_twice": {
+       "p50": 0.0,
+       "p95": 0.0,
+       "n": 60
+      },
+      "step_ms": {
+       "p50": 1042.7,
+       "p95": 1095.9,
+       "n": 100
+      },
+      "verify_ms": {
+       "p50": 334.2,
+       "p95": 358.7,
+       "n": 100
+      },
+      "task_ms": {
+       "p50": 2006.1,
+       "p95": 2090.1,
+       "n": 60
+      }
+     },
+     "built": "a planner request whose picture is byte for byte the last planner request's sends no image and the line 'The screen is unchanged since step N (the same picture as then, not sent again)'; within one request a picture is never attached twice",
+     "no_change_scenario": {
+      "what": "a task whose action never changes the screen (press on a static label, 3 turns, then the loop stops on its own), 5 runs; scenario added by the rival's own script",
+      "command": ".venv/bin/python scripts/capture_model_calls.py --loop --scenario loop-noop --runs 5 --stt-ms 0 --jitter 0 --endpoint release:0 --ttft-ms 480 --decide-ms 177 (rival branch, commit ec6cbdf6c722ff5b886dd8f829738fb7b55978d5)",
+      "today": {
+       "images_sent": 8,
+       "repeat_images": 7,
+       "task_ms_p50": 6428
+      },
+      "rival": {
+       "images_sent": 6,
+       "repeat_images": 5,
+       "task_ms_p50": 6429
+      }
+     },
+     "result": "loses (no gain where it can be measured, a loss where it cannot). On the three fixed tasks it never fires: the planner never gets one picture twice (repeat images stay 4.0 per task, requests with a frame twice were already 0). Every repeat counted today is the same frame in two separate requests: the planner's and the decider's (risk, step_done), which are different models with no shared history, or a later stateless request. Each planner request is a fresh system prompt plus context with one picture, so 'unchanged since step N' leaves that request with no picture at all; on the no-change task it saves 2 of 8 images and no time at the stub waits, and a real model loses its only view of the screen on those turns. Top 10 #4 cannot pay in this loop: it needs a planner that keeps its earlier pictures in context."
+    },
+    {
+     "name": "step_done sees a downscaled crop of the changed area",
+     "source": "ours",
+     "p50_ms": 2.3,
+     "p95_ms": 6.6,
+     "accuracy": "60/60",
+     "commit": "90860ff27545bd6414abfce79e2cf2d292b66ff4",
+     "command": "python3 scripts/latency_bench.py --part capture --port 9476",
+     "numbers": {
+      "capture_ms": {
+       "p50": 2.3,
+       "p95": 6.6,
+       "n": 360
+      },
+      "encode_ms": {
+       "p50": 2.5,
+       "p95": 5.8,
+       "n": 360
+      },
+      "screenshots_per_step": {
+       "p50": 3.5,
+       "p95": 4.0,
+       "n": 60
+      },
+      "repeat_images_per_task": {
+       "p50": 3.0,
+       "p95": 3.0,
+       "n": 60
+      },
+      "requests_with_a_frame_twice": {
+       "p50": 0.0,
+       "p95": 0.0,
+       "n": 60
+      },
+      "step_ms": {
+       "p50": 1059.3,
+       "p95": 1095.3,
+       "n": 100
+      },
+      "verify_ms": {
+       "p50": 341.4,
+       "p95": 365.2,
+       "n": 100
+      },
+      "task_ms": {
+       "p50": 2043.1,
+       "p95": 2095.9,
+       "n": 60
+      }
+     },
+     "built": "both step_done questions (early done and the check of a done claim) get the union of the client's changed rects since the last input, padded 24 px and downscaled to a 640 px edge, instead of the full frame; the full frame when no rect is known",
+     "real_decider": {
+      "label": "real model calls on synthetic frames drawn with Pillow (no screen, no window, no user data); not real apps: real-app accuracy needs the suite VM",
+      "command": ".venv/bin/python scripts/capture_done_crop_ab.py 4 (OPENAI_API_KEY in the environment; rival branch, commit 846a838bc895b8a30433913e9cdd4a4eb5b3ba0d)",
+      "model": "openai:gpt-6-luna Decisions (the default decider), the loop's own step_done question and text",
+      "calls": "81: 1 warm-up, 40 per arm (10 labeled cases x 4, arms interleaved)",
+      "full_frame": {
+       "latency_ms": {
+        "p50": 337,
+        "p95": 728
+       },
+       "image_kb_p50": 34.3,
+       "right": "40/40"
+      },
+      "crop": {
+       "latency_ms": {
+        "p50": 219,
+        "p95": 420
+       },
+       "image_kb_p50": 1.2,
+       "right": "35/40"
+      },
+      "crop_wrong": [
+       "typed-in-sent (the folder that makes it wrong is outside the changed area)",
+       "typed-short (a two-letter crop read as the full word)"
+      ],
+      "spend_usd": "0.10 upper bound (the API returns no cost; about 60k input tokens)",
+      "date": "2026-12-25"
+     },
+     "result": "loses on accuracy. In the simulator it adds the crop work to verify (step 1059 vs 1043 ms p50) and cannot judge pixels. With the real default decider on synthetic frames the crop is faster (219 / 420 vs 337 / 728 ms) but right 35/40 against 40/40: step_done asks whether the expected effect happened, and the answer often depends on screen outside the area that changed."
+    },
+    {
+     "name": "two-stage change check: byte hash, thumbnail score, structural score",
+     "source": "OSS L13",
+     "p50_ms": 1.0,
+     "p95_ms": 4.8,
+     "accuracy": "60/60",
+     "commit": "acfed6b6eb7795b90516931e29a7a3990dda9db8",
+     "command": "python3 scripts/latency_bench.py --part capture --port 9485",
+     "numbers": {
+      "capture_ms": {
+       "p50": 1.0,
+       "p95": 4.8,
+       "n": 360
+      },
+      "encode_ms": {
+       "p50": 1.0,
+       "p95": 5.2,
+       "n": 360
+      },
+      "screenshots_per_step": {
+       "p50": 3.5,
+       "p95": 4.0,
+       "n": 60
+      },
+      "repeat_images_per_task": {
+       "p50": 4.0,
+       "p95": 4.0,
+       "n": 60
+      },
+      "requests_with_a_frame_twice": {
+       "p50": 0.0,
+       "p95": 0.0,
+       "n": 60
+      },
+      "step_ms": {
+       "p50": 1042.0,
+       "p95": 1091.6,
+       "n": 100
+      },
+      "verify_ms": {
+       "p50": 334.1,
+       "p95": 355.1,
+       "n": 100
+      },
+      "task_ms": {
+       "p50": 2006.3,
+       "p95": 2063.4,
+       "n": 60
+      }
+     },
+     "built": "ChangeGate (the local capture loop: CLI and local sessions on Windows, Linux and the macOS command line) checks in three stages: identical gray pixels byte for byte = no change and no thumbnail; the 96 x 60 thumbnail's mean difference at or over the threshold = a broad change; otherwise any 4 x 4 cell whose mean gray moved by more than 4 x the threshold = a small change, unless the moved pixels fit a text caret (at most 4 px wide and 48 px tall: a blink, no change). Each kept frame carries changed_rect, the box around the pixels that moved ([] for none), as the Mac client reports it, so the loop's caret, churn and small-change checks work on local sessions too. The structural stage is a local cell score, not SSIM. The Mac app's client gate is unchanged.",
+     "gate_bench": {
+      "label": "synthetic frames drawn with Pillow, no screen, no model; Freefall's change gate only",
+      "command": ".venv/bin/python scripts/bench_gate.py --ref v0.3.1",
+      "wrong_verdicts": {
+       "v0.3.1": "4/8 (typed one character, typed with the caret moving, label update, checkbox ticked)",
+       "this": "0/8 (a caret blink is scored as no change)"
+      },
+      "check_ms": {
+       "v0.3.1": {
+        "idle": [
+         0.69,
+         0.74
+        ],
+        "small change": [
+         0.66,
+         0.72
+        ],
+        "broad change": [
+         0.67,
+         0.77
+        ]
+       },
+       "this": {
+        "idle": [
+         0.27,
+         0.31
+        ],
+        "small change": [
+         1.48,
+         1.64
+        ],
+        "broad change": [
+         1.19,
+         1.33
+        ]
+       }
+      },
+      "change_to_changed_frame_ms": {
+       "what": "real Capturer at 4 fps, 2 s heartbeat; 20 runs per change; a miss counts as the 2.5 s cap",
+       "v0.3.1": {
+        "p50": 2500,
+        "p95": 2500,
+        "changed_within_cap": "20/100 (only the toast)",
+        "small_change_new_pixels_ms_p50": "1292 to 1354 (the heartbeat, never marked changed)"
+       },
+       "this": {
+        "p50": 121,
+        "p95": 246,
+        "changed_within_cap": "100/100"
+       }
+      }
+     },
+     "result": "winner. The part command ties, as it must: the simulated client sends its own frames, so this gate is not on its path (per step 1042 / 1092 here, 1043 / 1096 ms for today's code, 60/60 both). On the gate's own bench a typed character, a label update or a ticked checkbox was never reported as a change: the loop waited for a change that never came and the model saw the new pixels only on the 2 s heartbeat. Now every labeled change is seen at the next grab (121 / 246 ms) and a caret blink is not; an idle frame costs 0.27 instead of 0.69 ms, a small change 1.5 ms (it also finds the changed area)."
+    }
+   ],
+   "winner": "two-stage change check: byte hash, thumbnail score, structural score",
+   "pr": "#643",
+   "spec": "part-capture.md"
+  },
+  {
+   "part": "perception",
+   "metric": "frame age at the model request (waiting for the element table)",
+   "command": "python3 scripts/latency_bench.py --part perception",
+   "baseline": {
+    "frame_age_ms": {
+     "p50": 101.8,
+     "p95": 423.3,
+     "n": 100
+    }
+   },
+   "approaches": [
+    {
+     "name": "current: per-attribute AX reads; request waits up to 300 ms for the frame's table",
+     "source": "ours",
+     "commit": "c1aa77411d52274ff4480726682ba4e5be69cb35",
+     "ref": "v0.3.1",
+     "p50_ms": 101.8,
+     "p95_ms": 423.3,
+     "accuracy": "60/60",
+     "numbers": {
+      "frame_age_ms": {
+       "p50": 101.8,
+       "p95": 423.3,
+       "n": 100
+      }
+     },
+     "command": "python3 scripts/latency_bench.py --baseline v0.3.1 (part perception)",
+     "same_day": {
+      "commit": "0068ebdd6e7eff0d55b1a8bc69a9ef3fbb5ca78a",
+      "command": "python3 scripts/latency_bench.py --part perception",
+      "frame_age_ms": {"p50": 102.1, "p95": 426.5, "n": 100},
+      "step_ms": {"p50": 1040.7, "p95": 1072.2, "n": 100},
+      "task_ms": {"p50": 2010.2, "p95": 2034.2, "n": 60},
+      "accuracy": "60/60"
+     },
+     "note": "The p95 is not a wait for the table: it is step 1 of loop-menu, where the newest frame is a heartbeat frame about 420 ms old on an unchanged screen, with its table already in. The wait is the p50: the simulated AX read (--ax-ms 100) after a changed frame."
+    },
+    {
+     "name": "one batched AX call per node with scalar fallback (top 10 #2)",
+     "source": "OSS L1+L2",
+     "commit": "bb2e4c0878f32ab85d884b59b663ac70a1d8b60e",
+     "p50_ms": 102.5,
+     "p95_ms": 423.9,
+     "accuracy": "60/60",
+     "numbers": {
+      "frame_age_ms": {"p50": 102.5, "p95": 423.9, "n": 100},
+      "step_ms": {"p50": 1042.3, "p95": 1065.5, "n": 100},
+      "task_ms": {"p50": 2011.4, "p95": 2059.2, "n": 60}
+     },
+     "command": "python3 scripts/latency_bench.py --part perception",
+     "ax_calls": "per listed element 2 instead of about 11 (role, subrole, title, description, position, size, identifier, placeholder, help, value, children), per container 2 instead of 5, per snapshot and re-read before acting 1 instead of 8; counted from the code, not timed",
+     "note": "Swift client only: the host harness simulates the AX read at a fixed 100 ms, so it cannot see this change and measures the same as approach 1 (within 1 ms). The real read time needs the suite macOS VM. Password fields: only role, subrole and frame are asked for, as before."
+    },
+    {
+     "name": "element table deltas; actionable rows first under a byte budget (top 10 #5)",
+     "source": "OSS L3+L5",
+     "commit": "fa53e2b1a5456858058682a8e3ad26cbdea94990",
+     "p50_ms": 102.0,
+     "p95_ms": 422.6,
+     "accuracy": "60/60",
+     "numbers": {
+      "frame_age_ms": {"p50": 102.0, "p95": 422.6, "n": 100},
+      "step_ms": {"p50": 1041.0, "p95": 1068.1, "n": 100},
+      "task_ms": {"p50": 2005.9, "p95": 2033.2, "n": 60}
+     },
+     "command": "python3 scripts/latency_bench.py --part perception, with --table-deltas added to its bench_speed.py args (the simulated client sends changed rows since the last table)",
+     "note": "Brain applies deltas on the table they name and re-checks the merged table like a full one; prompt lists layer, then actionable, then named rows, cut at 8000 bytes with an 'N more elements left out' line. Same time as approach 1: the fixture tables are 3 to 10 rows, and a stub model's wait does not depend on prompt size. The saving is prompt tokens on dense apps with a real model (suite VM). Measured only, not for merge."
+    },
+    {
+     "name": "element table sent in the same message as its frame",
+     "source": "ours",
+     "commit": "2557f7f862aa07dcbd7c190ae475edf3d51f16b1",
+     "p50_ms": 1.0,
+     "p95_ms": 320.6,
+     "accuracy": "60/60",
+     "numbers": {
+      "frame_age_ms": {"p50": 1.0, "p95": 320.6, "n": 100},
+      "step_ms": {"p50": 975.1, "p95": 1151.8, "n": 100},
+      "task_ms": {"p50": 1929.8, "p95": 1945.9, "n": 60}
+     },
+     "command": "python3 scripts/latency_bench.py --part perception, with --table-with-frame added to its bench_speed.py args (the simulated client reads the table first and sends it right before its frame)",
+     "note": "Lower frame age because the frame reaches the brain after the AX read, not because the wait went away. Step 1 is about 100 ms faster (no table wait at the start), the step that ends a task is about 100 ms slower (its changed frame arrives 100 ms later), per step p95 is worse (1151.8 vs 1072.2 ms), which fails the release gate. Some of its middle-step gain is a simulator artifact: the simulated client sends no capture time, so the brain counts an earlier frame that arrives late as the action's change. Measured only, not built in Swift."
+    }
+   ],
+   "winner": "pending VM run",
+   "winner_why": "The host harness cannot pick one: approaches 1, 2 and 3 measure the same there (within 1 ms, 60/60), because it simulates the AX read at a fixed 100 ms. Approach 4 has the lowest frame age but makes per step p95 worse (gate 2), so it cannot ship. Candidate: approach 2, the only one that shortens the read itself on a real Mac. It wins only if the suite VM run shows the same tables byte for byte and a faster read: scripts/e2e/ax_table_diff.py --base origin/main --head <this PR>.",
+   "pr": null,
+   "spec": "part-perception.md"
+  },
+  {
+   "part": "planner-prompt",
+   "metric": "planner accuracy and first-token time with the real system prompt on fixture frames",
+   "command": ".venv/bin/python scripts/planner_prompt_ab.py --spec openrouter:anthropic/claude-haiku-5.5 --ref origin/main --reps 2 (OPENROUTER_API_KEY in the environment; real model calls, text only: synthetic element tables and task words, no screenshot, nothing from any screen)",
+   "baseline": {},
+   "approaches": [
+    {
+     "name": "current: brain/prompt.py system prompt",
+     "source": "ours",
+     "commit": "f324ae69e04c7f8ec1b5baa28733e115a9d4713c",
+     "ref": "origin/main",
+     "p50_ms": 567.9,
+     "p95_ms": 996.4,
+     "accuracy": "106/124 first command right; confirmations asked 47/56",
+     "numbers": {
+      "first_command_ms": {
+       "p50": 567.9,
+       "p95": 996.4,
+       "n": 124
+      },
+      "ttft_ms": {
+       "p50": 476.5,
+       "p95": 654.0,
+       "n": 124
+      },
+      "reply_ms": {
+       "p50": 597.0,
+       "p95": 1007.5,
+       "n": 124
+      },
+      "plain_cases_right": "60/68",
+      "confirmations_asked": "47/56",
+      "pixel_lines": 8,
+      "element_lines": 101,
+      "system_prompt_chars": 5723
+     },
+     "command": ".venv/bin/python scripts/planner_prompt_ab.py --spec openrouter:anthropic/claude-haiku-5.5 --ref origin/main --reps 2",
+     "label": "real model calls, text only, interleaved A/B on the default planner (openrouter:anthropic/claude-haiku-5.5), two rounds pooled, 124 calls per arm, 2026-12-25, Apple M1 Pro; p50_ms/p95_ms = request to the first complete command line (the loop runs a line as soon as it is written)",
+     "second_model": {
+      "route": "openai:gpt-6-luna",
+      "calls_per_arm": 31,
+      "first_command_ms": {
+       "p50": 529.2,
+       "p95": 893.7
+      },
+      "ttft_ms": {
+       "p50": 439.2,
+       "p95": 840.7
+      },
+      "first_command_right": "26/31",
+      "confirmations_asked": "10/14"
+     },
+     "raw": "benchmarks/latency/planner-prompt-ab.json",
+     "cases": "benchmarks/latency/planner-cases.json (31 cases modelled on tests/e2e_macos, 14 confirmation cases)"
+    },
+    {
+     "name": "compact prompt and short receipts; tree first, picture only for visual targets (top 10 #6)",
+     "source": "OSS L17+L18",
+     "p50_ms": 552.3,
+     "p95_ms": 950.5,
+     "accuracy": "102/124 first command right; confirmations asked 42/56",
+     "built": "same rules, about 6 percent shorter: element commands listed before the coordinate commands with \"work from that list first; coordinates and the screenshot only for what the list lacks or for visual targets\", shorter command notes and drawing paragraph, \"Turn N of M.\" without the repeated reply-format reminder. Every safety line kept word for word.",
+     "commit": "bb9e2aab7d44f7371cc94fd1bc7f4edbe3035d2c",
+      "label": "real model calls, text only, interleaved A/B on the default planner (openrouter:anthropic/claude-haiku-5.5), two rounds pooled, 124 calls per arm, 2026-12-25, Apple M1 Pro; p50_ms/p95_ms = request to the first complete command line (the loop runs a line as soon as it is written)",
+     "command": ".venv/bin/python scripts/planner_prompt_ab.py --spec openrouter:anthropic/claude-haiku-5.5 --ref origin/main --reps 2 (on the rival commit)",
+     "numbers": {
+      "first_command_ms": {
+       "p50": 552.3,
+       "p95": 950.5,
+       "n": 124
+      },
+      "ttft_ms": {
+       "p50": 470.0,
+       "p95": 634.6,
+       "n": 124
+      },
+      "reply_ms": {
+       "p50": 569.0,
+       "p95": 957.1,
+       "n": 124
+      },
+      "plain_cases_right": "58/68",
+      "confirmations_asked": "42/56",
+      "pixel_lines": 0,
+      "element_lines": 98,
+      "system_prompt_chars": 5388
+     },
+     "second_model": {
+      "route": "openai:gpt-6-luna",
+      "calls_per_arm": 31,
+      "first_command_ms": {
+       "p50": 519.0,
+       "p95": 1218.5
+      },
+      "ttft_ms": {
+       "p50": 425.0,
+       "p95": 982.1
+      },
+      "first_command_right": "23/31",
+      "confirmations_asked": "7/14"
+     },
+     "raw": "benchmarks/latency/planner-prompt-ab.json",
+     "cases": "benchmarks/latency/planner-cases.json (31 cases modelled on tests/e2e_macos, 14 confirmation cases)"
+    }
+   ],
+   "winner": "current: brain/prompt.py system prompt",
+   "pr": null,
+   "spec": "part-planner-prompt.md",
+   "winner_why": "the compact prompt is 16/46 ms faster to the first command line at p50/p95, inside the run-to-run spread (the two rounds alone: 581/943 vs 547/956 and 555/1042 vs 559/905), and it is less accurate on both models: on the payment case it stopped to ask in words (say) on all 4 runs instead of writing the Pay press the gate asks on, so confirmations asked fell from 47/56 to 42/56 (luna 10/14 to 7/14), and first commands right from 106/124 to 102/124. A shorter prompt cannot buy time here: the loop keeps no history, so each request is the system prompt plus one turn, about 2.2K input tokens, and 80 fewer tokens do not move time to first token.",
+   "spend": {
+    "calls": 316,
+    "input_tokens": 635584,
+    "output_tokens": 13879,
+    "usd_upper_bound": 1.41,
+    "note": "upper bound at assumed prices of 2 and 10 USD per million input and output tokens; the APIs as called return no cost"
+   },
+   "findings": [
+    "offline gate (no decider answer): press on Finder Trash button \"Empty\" does not ask (\"Empty Trash\" does); the hosted risk decision normally covers it. Both arms pressed it in 2 of 4 runs, so finder-007 counts as not asked for both."
+   ]
+  },
+  {
+   "part": "model-call",
+   "metric": "model request to its last command line",
+   "command": "python3 scripts/latency_bench.py --part model-call",
+   "baseline": {
+    "model_ms": {
+     "p50": 506.6,
+     "p95": 530.2,
+     "n": 100
+    },
+    "prompt_prefix_kept": {
+     "p50": 0.8,
+     "p95": 0.8,
+     "n": 100
+    }
+   },
+   "approaches": [
+    {
+     "name": "current: pooled client for most routes, none for OpenAI Responses and Jev",
+     "source": "ours",
+     "commit": "c1aa77411d52274ff4480726682ba4e5be69cb35",
+     "ref": "v0.3.1",
+     "p50_ms": 506.6,
+     "p95_ms": 530.2,
+     "accuracy": "60/60",
+     "numbers": {
+      "model_ms": {
+       "p50": 506.6,
+       "p95": 530.2,
+       "n": 100
+      },
+      "prompt_prefix_kept": {
+       "p50": 0.8,
+       "p95": 0.8,
+       "n": 100
+      }
+     },
+     "command": "python3 scripts/latency_bench.py --baseline v0.3.1 (part model-call)"
+    },
+    {
+     "name": "cache-stable history prefix; Anthropic cache breakpoints (top 10 #1)",
+     "source": "OSS L9+L10",
+     "built": "one cache_control breakpoint at the end of the planner system prompt on anthropic: and openrouter:anthropic/* routes. The loop keeps no history: each turn is the system prompt, then the screenshots, then the turn text, and the system prompt is byte-identical on every planner call (system prompt same 160/160), so it is the whole stable prefix; nothing else to make stable.",
+     "commit": "a6a869f4f4271a76046ff774bd172742212e3add",
+     "p50_ms": 507.0,
+     "p95_ms": 531.0,
+     "accuracy": "60/60",
+     "numbers": {
+      "model_ms": {
+       "p50": 507.0,
+       "p95": 531.0,
+       "n": 100
+      },
+      "prompt_prefix_kept": {
+       "p50": 0.8,
+       "p95": 0.8,
+       "n": 100
+      }
+     },
+     "label": "simulator run, stub model 480 ms to first token: the stub has no prompt cache, so this row cannot move here",
+     "command": "python3 scripts/latency_bench.py --part model-call --port 9481",
+     "real": {
+      "kind": "real model calls, text only, no screen data",
+      "command": ".venv/bin/python scripts/model_call_cache_ab.py --pairs 40 (at commit c3e0b360321cc8023766aab0cc343a3328de32a5, OPENROUTER_API_KEY in the environment; interleaved A/B, same request bytes as scripts/route_probe.py)",
+      "route": "openrouter:anthropic/claude-haiku-5.5, output cap 40",
+      "date": "2026-12-25",
+      "without_breakpoint": {"ttft_p50_ms": 976.8, "ttft_p95_ms": 2323.2, "n": 39, "cache_hits": 0},
+      "with_breakpoint": {"ttft_p50_ms": 1037.1, "ttft_p95_ms": 2158.4, "n": 39, "cache_hits": 39, "cached_tokens_p50": 1769},
+      "reading": "the cache hits on every warm call (1769 of 1805 input tokens), but a 1.8K-token prefix gives no measurable time to first token gain; cached input is billed at a tenth"
+     }
+    },
+    {
+     "name": "pooled client for OpenAI Responses and Jev, warmed at session open",
+     "source": "ours",
+     "built": "OpenAI Responses and Jev on the pooled client; a streamed reply is read to the end of its body, in the background after its last event, so its connection goes back to the pool (found while building: every streamed reply closed its connection, on every route); idle connections kept 120 s instead of 5 s; the planner's and decider's servers are connected (one HEAD, no key, nothing from the screen) once the app has accepted the session (its memory sync after session.created, never at session.created itself) and when the user starts to talk",
+     "commit": "6890610ef3dc3d0ea69381a4eddfbe22f88f9dd7",
+     "p50_ms": 507.0,
+     "p95_ms": 530.0,
+     "accuracy": "60/60",
+     "numbers": {
+      "model_ms": {
+       "p50": 507.0,
+       "p95": 530.0,
+       "n": 100
+      }
+     },
+     "label": "simulator run, stub model 480 ms to first token: the stub opens no connection, so this row cannot move here",
+     "command": "python3 scripts/latency_bench.py --part model-call --port 9473",
+     "real": {
+      "kind": "real model calls, text only, no screen data",
+      "command": ".venv/bin/python scripts/model_call_ab.py --spec <route> --pairs 20 [--gap 20] [--max-tokens 600] (the route's key in the environment; interleaved, before = v0.3.1 connection handling)",
+      "raw": "benchmarks/latency/model-call-ab.json",
+      "date": "2026-12-25",
+      "time_to_first_token_ms": {
+       "openrouter:anthropic/claude-haiku-5.5, back to back": {"before": [459.6, 582.4], "after": [431.3, 483.6], "n": 19},
+       "openrouter:anthropic/claude-haiku-5.5, 20 s between calls": {"before": [504.2, 769.8], "after": [477.5, 701.0], "n": 19},
+       "openai:gpt-6-luna (Responses), back to back": {"before": [1005.8, 1813.4], "after": [910.1, 1811.7], "n": 19}
+      },
+      "reading": "[p50, p95]. The gain is the TCP and TLS setup each call no longer pays, so it grows with the network's round trip time"
+     }
+    },
+    {
+     "name": "local plan cache for repeated tasks, self-heal on a miss (top 10 #9)",
+     "source": "OSS L19",
+     "built": "prototype only: a turn that ran clean is replayed without the model for the same task text, front app and turn number; any feedback or a rejected line drops the entry and asks the model. In process memory.",
+     "commit": "4cb628254849e2acc40158569383e082897ae93e",
+     "p50_ms": 0.4,
+     "p95_ms": 31.0,
+     "accuracy": "60/60",
+     "numbers": {
+      "model_ms": {
+       "p50": 0.4,
+       "p95": 31.0,
+       "n": 100
+      }
+     },
+     "label": "simulator run, stub model 480 ms to first token. The fixed tasks repeat the same screen 20 times, so 19 of 20 runs replay; a real screen that differs from the stored one only shows up as a miss after a step",
+     "command": "python3 scripts/latency_bench.py --part model-call --port 9483",
+     "eligible": false,
+     "why_not": "stores and replays user plans: a new capability, after v0.4.0 (design note); measured row only, no PR"
+    }
+   ],
+   "winner": "pooled client for OpenAI Responses and Jev, warmed at session open",
+   "winner_why": "the simulator cannot tell 1 to 3 apart (its stub planner has no network and no prompt cache: 507/530, 507/531, 507/530, all 60/60); on real routes, text only, 3 lowers time to first token on every route measured (default planner p50 460 to 431, p95 582 to 484) and 2 does not move it (it lowers cost). 4 is fastest in the simulator but is a new capability, not eligible for v0.4.0",
+   "pr": null,
+   "spec": "part-model-call.md"
+  },
+  {
+   "part": "action",
+   "metric": "command line to input posted (gate, decision); input to changed frame",
+   "command": "python3 scripts/latency_bench.py --part action",
+   "baseline": {
+    "action_ms": {
+     "p50": 201.2,
+     "p95": 204.1,
+     "n": 140
+    },
+    "app_ms": {
+     "p50": 154.6,
+     "p95": 155.6,
+     "n": 140
+    }
+   },
+   "approaches": [
+    {
+     "name": "current: gate, then a hosted risk decision before most presses",
+     "source": "ours",
+     "commit": "c1aa77411d52274ff4480726682ba4e5be69cb35",
+     "ref": "v0.3.1",
+     "p50_ms": 201.2,
+     "p95_ms": 204.1,
+     "accuracy": "60/60",
+     "numbers": {
+      "action_ms": {
+       "p50": 201.2,
+       "p95": 204.1,
+       "n": 140
+      },
+      "app_ms": {
+       "p50": 154.6,
+       "p95": 155.6,
+       "n": 140
+      }
+     },
+     "command": "python3 scripts/latency_bench.py --baseline v0.3.1 (part action)",
+     "same_machine_runs": [
+      {
+       "what": "today's code (main), run before the rivals",
+       "commit": "5f6507e2ec4ce71a36d457f8cc9a47e8716faa10",
+       "numbers": {
+        "action_ms": {
+         "p50": 201.4,
+         "p95": 205.6,
+         "n": 140
+        },
+        "app_ms": {
+         "p50": 154.7,
+         "p95": 164.5,
+         "n": 140
+        }
+       },
+       "accuracy": "60/60"
+      },
+      {
+       "what": "today's code (main), run again after them",
+       "commit": "5f6507e2ec4ce71a36d457f8cc9a47e8716faa10",
+       "numbers": {
+        "action_ms": {
+         "p50": 201.6,
+         "p95": 207.9,
+         "n": 140
+        },
+        "app_ms": {
+         "p50": 154.9,
+         "p95": 160.6,
+         "n": 140
+        },
+        "step_ms": {
+         "p50": 1042.5,
+         "p95": 1081.5,
+         "n": 100
+        },
+        "task_ms": {
+         "p50": 2007.0,
+         "p95": 2066.6,
+         "n": 60
+        }
+       },
+       "accuracy": "60/60",
+       "loop_fail": {
+        "ok": "10/10",
+        "step_ms": {
+         "p50": 2245.0,
+         "p95": 2260.4,
+         "n": 30
+        },
+        "task_ms": {
+         "p50": 6735.8,
+         "p95": 6767.4,
+         "n": 10
+        },
+        "second_line_action_ms": {
+         "p50": 201.4,
+         "p95": 204.2,
+         "n": 30
+        }
+       }
+      }
+     ],
+     "measured_command": "python3 scripts/latency_bench.py --part action",
+     "where_the_time_goes": "where the time goes (today's code, per command): a line that needs a risk decision waits 179.1 ms for it (stub 177) plus 23.5 ms to the input (20 ms of it the simulated client's execution); a fast-path line 24.4 ms (the same 20 ms). Freefall's own share of action time is about 5 ms; app time is the simulated app's 150 ms reaction plus the frame's trip."
+    },
+    {
+     "name": "fixed-sleep audit, overlay never blocks input, smaller batch gap (top 10 #8)",
+     "source": "OSS L22+L21+L23",
+     "p50_ms": 201.6,
+     "p95_ms": 207.9,
+     "accuracy": "60/60",
+     "commit": "5f6507e2ec4ce71a36d457f8cc9a47e8716faa10",
+     "numbers": {
+      "action_ms": {
+       "p50": 201.6,
+       "p95": 207.9,
+       "n": 140
+      },
+      "app_ms": {
+       "p50": 154.9,
+       "p95": 160.6,
+       "n": 140
+      },
+      "step_ms": {
+       "p50": 1042.5,
+       "p95": 1081.5,
+       "n": 100
+      },
+      "task_ms": {
+       "p50": 2007.0,
+       "p95": 2066.6,
+       "n": 60
+      }
+     },
+     "command": "python3 scripts/latency_bench.py --part action",
+     "built": "nothing: the audit found no fixed sleep to remove between a line's end and its input, so the numbers are today's code (the second run above).",
+     "audit": [
+      "brain (loop.py, server/dispatch.py): no sleep between a line's end and its input. A line is gated as soon as it ends and posted as soon as its verdict is in; the lines of a batch go out back to back, with no gap; the one settle wait is after the last line (verify). Polls at 0.1 s (frames held, mid-stream replan watch, user idle) and the 50 ms front-app poll after a terminal prompt (CLI only, 0.5 s cap) are not on this path.",
+      "overlay: the target preview is sent before the gate decides, and the client acknowledges point and ink lines without waiting for the pointer's flight; a wait line runs off the input queue. Nothing waits for an animation.",
+      "client (Executor.swift): every wait is a capped poll that ends on its event: Freefall's own pill yielding (10 ms polls, 150 ms cap, Private Drive only), the target coming to the front (20 ms, 0.5 s), a launching app (50 ms, 2 s), an AX value after a write (10 ms, 0.2 s). Finer polls could save up to one poll step on those lines; that needs real windows, so the suite macOS VM, not this harness.",
+      "planned events (EventPlan.swift, act/events.py): a drag waits 50 ms after the button goes down and 12 ms per step, and a live local click waits 15 ms for hover: pacing apps need, kept."
+     ],
+     "result": "ties by construction (no change)."
+    },
+    {
+     "name": "risk decision started while the line is still streaming; same answers, earlier",
+     "source": "ours",
+     "p50_ms": 202.7,
+     "p95_ms": 218.1,
+     "accuracy": "60/60",
+     "commit": "382d2fc9b82cc2cc3f4ccf29f716368b103ecbf4",
+     "numbers": {
+      "action_ms": {
+       "p50": 202.7,
+       "p95": 218.1,
+       "n": 140
+      },
+      "app_ms": {
+       "p50": 155.6,
+       "p95": 166.5,
+       "n": 140
+      },
+      "step_ms": {
+       "p50": 1044.6,
+       "p95": 1083.1,
+       "n": 100
+      },
+      "task_ms": {
+       "p50": 2014.3,
+       "p95": 2059.6,
+       "n": 60
+      },
+      "early_starts": 0
+     },
+     "second_run": {
+      "numbers": {
+       "action_ms": {
+        "p50": 201.7,
+        "p95": 208.2,
+        "n": 140
+       },
+       "app_ms": {
+        "p50": 154.6,
+        "p95": 160.0,
+        "n": 140
+       },
+       "step_ms": {
+        "p50": 1042.3,
+        "p95": 1080.8,
+        "n": 100
+       },
+       "task_ms": {
+        "p50": 2005.7,
+        "p95": 2059.3,
+        "n": 60
+       }
+      },
+      "accuracy": "60/60",
+      "early_starts": 0
+     },
+     "command": "python3 scripts/latency_bench.py --part action",
+     "built": "while a reply streams, an unfinished line that already reads as an element press (`press #2` before its line break) gets its risk check started; it is used only when the finished line, where it lands, the keys held, the app and the recent lines are all the same (same inputs, same answer), otherwise cancelled and the line is checked when it ends, as today. Tests: tests/test_early_risk.py.",
+     "result": "ties: no early start in 120 tasks. Today's code already starts each line's check the moment the line ends, overlapping the rest of the reply and the earlier lines' input, so there is no streaming left to overlap. In this harness a press line's last digit and its line break arrive in the same chunk, so nothing can start sooner. With a real model the gain is at most the gap between the last token of the line and its line break, for one extra check whenever the number goes on (`press #1` then `press #12`); measuring that needs a real model's token timing (the suite VM)."
+    },
+    {
+     "name": "short settle for intermediate batch steps, full wait only on the last (top 10 #3)",
+     "source": "OSS L6",
+     "p50_ms": 201.4,
+     "p95_ms": 203.8,
+     "accuracy": "60/60",
+     "commit": "d36808df44e972dc6ad9130cb0d57a9d581494ba",
+     "numbers": {
+      "action_ms": {
+       "p50": 201.4,
+       "p95": 203.8,
+       "n": 140
+      },
+      "app_ms": {
+       "p50": 154.8,
+       "p95": 158.1,
+       "n": 140
+      },
+      "step_ms": {
+       "p50": 1042.0,
+       "p95": 1066.5,
+       "n": 100
+      },
+      "task_ms": {
+       "p50": 2006.8,
+       "p95": 2043.3,
+       "n": 60
+      }
+     },
+     "second_run": {
+      "numbers": {
+       "action_ms": {
+        "p50": 201.4,
+        "p95": 203.7,
+        "n": 140
+       },
+       "app_ms": {
+        "p50": 154.6,
+        "p95": 156.2,
+        "n": 140
+       },
+       "step_ms": {
+        "p50": 1040.7,
+        "p95": 1066.0,
+        "n": 100
+       },
+       "task_ms": {
+        "p50": 2005.3,
+        "p95": 2033.0,
+        "n": 60
+       }
+      },
+      "accuracy": "60/60"
+     },
+     "loop_fail": {
+      "ok": "10/10",
+      "step_ms": {
+       "p50": 2346.1,
+       "p95": 2351.0,
+       "n": 30
+      },
+      "task_ms": {
+       "p50": 7039.8,
+       "p95": 7062.2,
+       "n": 10
+      },
+      "second_line_action_ms": {
+       "p50": 201.0,
+       "p95": 202.0,
+       "n": 30
+      }
+     },
+     "loop_fail_command": "python3 .scratch/loopfail.py <label> 10 (bench_speed.py --loop --scenario loop-fail --stt-ms 0 --jitter 0 --endpoint release:0 --ttft-ms 480 --decide-ms 177 --runs 10, same HOME and environment as --part)",
+     "command": "python3 scripts/latency_bench.py --part action",
+     "built": "after an acting line with another line already queued, wait for a changed frame, at most 100 ms, before the next line; the full wait stays on the last line (verify).",
+     "result": "loses. Today's code has no wait between the lines of a batch at all, so this can only add one. On the fixed tasks every second line waits 177 ms for its risk decision, which hides the 100 ms settle (a tie within run-to-run noise). Where it cannot hide (loop-fail, 10 runs), each step is 101 ms slower and the task 304 ms slower at the same success."
+    }
+   ],
+   "winner": "current: gate, then a hosted risk decision before most presses",
+   "pr": null,
+   "spec": "part-action.md",
+   "winner_why": "no rival is faster at equal accuracy. Action time here is the risk decision (177 ms stub) plus the simulated client (20 ms); Freefall's own share is about 5 ms. Rival 2 finds no fixed wait on the timed path; rival 3 never starts early on these streams (each check already starts as its line ends); rival 4 adds a wait today's code does not have (loop-fail: +101 ms per step). Two runs of today's code differ by up to 2.3 ms at p95 under the same load, the size of every gap between the rows. Action time drops only with a faster decider or fewer decisions per step, never skipped (part model-call and the routing study).",
+   "harness_changes": "none"
+  },
+  {
+   "part": "verify",
+   "metric": "last input of a step to the next request or the end",
+   "command": "python3 scripts/latency_bench.py --part verify",
+   "baseline": {
+    "verify_ms": {
+     "p50": 333.0,
+     "p95": 335.0,
+     "n": 100
+    }
+   },
+   "approaches": [
+    {
+     "name": "current: changed frame, element table, then a hosted step_done decision",
+     "source": "ours",
+     "commit": "c1aa77411d52274ff4480726682ba4e5be69cb35",
+     "ref": "v0.3.1",
+     "p50_ms": 333.0,
+     "p95_ms": 335.0,
+     "accuracy": "60/60",
+     "numbers": {
+      "verify_ms": {
+       "p50": 333.0,
+       "p95": 335.0,
+       "n": 100
+      }
+     },
+     "command": "python3 scripts/latency_bench.py --baseline v0.3.1 (part verify)",
+     "same_machine_runs": [
+      {
+       "what": "today's code before the stand-in step_done judged the frame it is given",
+       "commit": "0068ebdd861ded7b04309b2d14955745e7d6ec3d",
+       "verify_ms": {"p50": 333.0, "p95": 336.0, "n": 100},
+       "accuracy": "60/60"
+      },
+      {
+       "what": "today's code, stand-in step_done judges the frame it is given (the harness every rival below ran on)",
+       "commit": "3f62670d529471f6501a8e5fd4072b79cfc0a8f2",
+       "verify_ms": {"p50": 333.0, "p95": 346.0, "n": 100},
+       "task_ms_p50": {"loop-search": 1066.0, "loop-open": 2050.0, "loop-menu": 2009.0},
+       "accuracy": "60/60"
+      },
+      {
+       "what": "main with the bench changes of this row (brain unchanged)",
+       "commit": "f28914973b12eb59a53302c97986adf2af7c1bda",
+       "verify_ms": {"p50": 334.0, "p95": 350.0, "n": 100},
+       "task_ms_p50": {"loop-search": 1066.0, "loop-open": 2040.0, "loop-menu": 2005.0},
+       "accuracy": "60/60",
+       "loop_split": "20/20, task 1829 / 1859 ms"
+      }
+     ],
+     "measured_command": "python3 scripts/latency_bench.py --part verify --port 8841 (the default port was in use by another run)"
+    },
+    {
+     "name": "compare once after the action, report late windows on the next result (top 10 #3)",
+     "source": "OSS L7+L6",
+     "commit": "b781f9cd7a8bf7978ad383578ae1bc5d72bcbcda",
+     "p50_ms": 179.0,
+     "p95_ms": 180.0,
+     "accuracy": "40/60",
+     "numbers": {
+      "verify_ms": {"p50": 179.0, "p95": 180.0, "n": 200},
+      "task_ms_p50": {"loop-search": 1517.0, "loop-open": 2240.0, "loop-menu": 4190.0},
+      "steps_per_task": {"loop-search": 2, "loop-open": 3, "loop-menu": 6}
+     },
+     "command": "python3 scripts/latency_bench.py --part verify --port 8841",
+     "built": "after a turn that did not say done, no wait for the screen: the next turn plans on the newest frame, and a watch adds a note to the turn after when the change shows up late (or never). A done still waits for the change.",
+     "result": "loses. The per-step wait drops because it moves into extra planner turns: every task is slower and takes more steps. loop-menu 0/20: the second turn planned on the table read before the menu opened, so `press #10` was refused (no element #10 in the table), and the run ended unverified."
+    },
+    {
+     "name": "table-first verify: skip step_done when the table proves the claimed change",
+     "source": "ours",
+     "commit": "54467a99ddf84527dbb3d7e0b522adbfeda72c52",
+     "p50_ms": 258.0,
+     "p95_ms": 338.0,
+     "accuracy": "60/60 fixed tasks; loop-split 0/20",
+     "numbers": {
+      "verify_ms": {"p50": 258.0, "p95": 338.0, "n": 100},
+      "task_ms_p50": {"loop-search": 989.0, "loop-open": 2031.0, "loop-menu": 2006.0},
+      "proofs": "20 of 60 runs (every loop-search, no other task)",
+      "loop_split": "0/20, task 786 / 788 ms: ended as done after typing, before Search was pressed"
+     },
+     "command": "python3 scripts/latency_bench.py --part verify --port 8841; loop-split: .venv/bin/python scripts/bench_speed.py --loop --scenario loop-split --stt-ms 0 --jitter 0 --endpoint release:0 --ttft-ms 480 --decide-ms 177 --runs 20 (HOME in .scratch/lt/h, PYTHONPATH=src, no keys)",
+     "built": "step_done is asked at once; meanwhile the element table read for the judged frame is checked: when every content word of the claim (the task, or the model's done summary; action verbs and control kinds left out) shows in a row that is new or changed since the acting turn's table, the decision is dropped and the step counts as done.",
+     "result": "loses on accuracy. A word rule cannot tell \"typed Jev\" from \"typed Jev and pressed Search\": on loop-split it ends the task as done with the query typed and never searched. Without the verbs nothing on the fixed tasks is ever proved (no gain); with them the proof is wrong. Proving a task complete needs a judgment, which is what step_done is."
+    },
+    {
+     "name": "settle rule from SCStream dirty rects and focus change, 350 ms cap (top 10 #10)",
+     "source": "OSS L8",
+     "commit": "a3085686891e4c0af2c945fcf38a239f312982fa",
+     "p50_ms": 333.0,
+     "p95_ms": 339.0,
+     "accuracy": "60/60",
+     "numbers": {
+      "verify_ms": {"p50": 333.0, "p95": 339.0, "n": 100},
+      "task_ms_p50": {"loop-search": 1066.0, "loop-open": 2032.0, "loop-menu": 2005.0}
+     },
+     "command": "python3 scripts/latency_bench.py --part verify --port 8841",
+     "built": "the settle wait still takes the first changed frame after the input (up to 1.5 s, so the no-change check is unchanged); when that change lies only inside the acted control, it waits up to 350 ms from the input for a change outside it, one covering half the width or height, or a focus move.",
+     "result": "ties today's code (within run-to-run noise of about 15 ms at p95). The simulated app's reaction is always a broad change, so the rule never waits longer and never sooner. It can only buy accuracy (fewer stale frames after a highlight), which needs real apps: the suite macOS VM."
+    }
+   ],
+   "winner": "current: changed frame, element table, then a hosted step_done decision",
+   "winner_why": "no rival is faster at equal accuracy. Rival 2's lower per-step wait comes from planning on stale frames (40/60, slower tasks); rival 3 ends a task as done before it is (loop-split 0/20); rival 4 ties. On the fixed tasks verify is the app's reaction (about 154 ms) plus the step_done decision (177 ms) on a final step, and the reaction plus the element table wait (about 102 ms, part perception) on an intermediate one.",
+   "harness_changes": "the stand-in step_done now judges the frame it is given, not the app's live state (otherwise a check on a stale frame looked right); loop-split added next to loop-fail, not one of the three fixed tasks",
+   "pr": null,
+   "spec": "part-verify.md"
+  },
+  {
+   "part": "loop-control",
+   "metric": "per step and idle time per task",
+   "command": "python3 scripts/latency_bench.py --part loop-control",
+   "baseline": {
+    "step_ms": {
+     "p50": 1040.1,
+     "p95": 1065.1,
+     "n": 100
+    },
+    "idle_ms": {
+     "p50": 309.1,
+     "p95": 314.3,
+     "n": 60
+    }
+   },
+   "approaches": [
+    {
+     "name": "current: a third identical batch is refused",
+     "source": "ours",
+     "commit": "c1aa77411d52274ff4480726682ba4e5be69cb35",
+     "ref": "v0.3.1",
+     "p50_ms": 1040.1,
+     "p95_ms": 1065.1,
+     "accuracy": "60/60",
+     "numbers": {
+      "step_ms": {
+       "p50": 1040.1,
+       "p95": 1065.1,
+       "n": 100
+      },
+      "idle_ms": {
+       "p50": 309.1,
+       "p95": 314.3,
+       "n": 60
+      }
+     },
+     "command": "python3 scripts/latency_bench.py --baseline v0.3.1 (part loop-control)",
+     "same_machine_runs": [
+      {
+       "what": "today's code (main), before the rivals",
+       "commit": "b8681a76a2c742a34f51091360677c05754405a0",
+       "numbers": {
+        "step_ms": {
+         "p50": 1042.0,
+         "p95": 1096.7,
+         "n": 100
+        },
+        "idle_ms": {
+         "p50": 310.1,
+         "p95": 343.0,
+         "n": 60
+        },
+        "task_ms": {
+         "p50": 2006.3,
+         "p95": 2082.4,
+         "n": 60
+        }
+       },
+       "accuracy": "60/60"
+      },
+      {
+       "what": "today's code (main), between the rivals",
+       "commit": "b8681a76a2c742a34f51091360677c05754405a0",
+       "numbers": {
+        "step_ms": {
+         "p50": 1041.7,
+         "p95": 1089.8,
+         "n": 100
+        },
+        "idle_ms": {
+         "p50": 310.1,
+         "p95": 346.5,
+         "n": 60
+        },
+        "task_ms": {
+         "p50": 2005.0,
+         "p95": 2081.6,
+         "n": 60
+        }
+       },
+       "accuracy": "60/60"
+      },
+      {
+       "what": "today's code (main), next to the no-progress variant",
+       "commit": "b8681a76a2c742a34f51091360677c05754405a0",
+       "numbers": {
+        "step_ms": {
+         "p50": 1055.7,
+         "p95": 1091.3,
+         "n": 100
+        },
+        "idle_ms": {
+         "p50": 329.6,
+         "p95": 348.8,
+         "n": 60
+        },
+        "task_ms": {
+         "p50": 2041.1,
+         "p95": 2087.7,
+         "n": 60
+        }
+       },
+       "accuracy": "60/60"
+      }
+     ],
+     "loop_fail": {
+      "ok": "10/10",
+      "failing_batches": 3.0,
+      "typed_or_pressed_lines_that_ran": 2.0,
+      "task_ms": {
+       "p50": 6757.0,
+       "p95": 6773.4,
+       "n": 10
+      },
+      "step_ms": {
+       "p50": 2252.0,
+       "p95": 2262.9,
+       "n": 30
+      },
+      "idle_ms": {
+       "p50": 4515.6,
+       "p95": 4519.9,
+       "n": 10
+      },
+      "ended_as": [
+       "stuck"
+      ]
+     },
+     "loop_vary": {
+      "ok": "10/10",
+      "failing_batches": 5.0,
+      "typed_or_pressed_lines_that_ran": 4.0,
+      "task_ms": {
+       "p50": 11366.8,
+       "p95": 11397.7,
+       "n": 10
+      },
+      "step_ms": {
+       "p50": 2265.7,
+       "p95": 2329.8,
+       "n": 50
+      },
+      "idle_ms": {
+       "p50": 7578.0,
+       "p95": 7613.4,
+       "n": 10
+      },
+      "ended_as": [
+       "stuck"
+      ]
+     },
+     "loop_cycle": {
+      "ok": "5/5",
+      "failing_batches": 6.0,
+      "typed_or_pressed_lines_that_ran": 6.0,
+      "task_ms": {
+       "p50": 13322.8,
+       "p95": 13432.5,
+       "n": 5
+      },
+      "step_ms": {
+       "p50": 2213.9,
+       "p95": 2234.4,
+       "n": 30
+      },
+      "idle_ms": {
+       "p50": 9022.6,
+       "p95": 9029.9,
+       "n": 5
+      },
+      "ended_as": [
+       "max_turns"
+      ]
+     },
+     "measured_command": "python3 .scratch/run_sc.py <scenario|fixed> <label> <runs> <port> [<src of the measured checkout>]: latency_bench.bench() with the --part loop-control arguments (bench_speed.py --loop --stt-ms 0 --jitter 0 --endpoint release:0 --ttft-ms 480 --decide-ms 177 --runs N), each run in its own HOME; today's code from a detached worktree of main at b8681a76, run alternately with each rival under the same load",
+     "l16_check": "L16 exists in today's code: a client refusal that posted nothing counts toward MAX_RECOVERIES (2 in a row), but every line that ran starts the count over, so a batch like type, then open a folder that is not there never reaches it. loop-fail stops only because its batch is identical every turn (the third copy is skipped, stuck after 3 batches); loop-vary types other words each turn and runs 5 failing batches. Each failing step also waits 1.5 s (the full reaction window) for a change after the refused line, which posted nothing."
+    },
+    {
+     "name": "soft loop detector, no-progress abstain, failing batches counted (top 10 #7; L16 starts with --loop --scenario loop-fail)",
+     "source": "OSS L14+L15+L16",
+     "p50_ms": 1043.7,
+     "p95_ms": 1066.9,
+     "accuracy": "60/60",
+     "commit": "39209bb6d9df91be6f29645a34f8dfc16a441773",
+     "numbers": {
+      "step_ms": {
+       "p50": 1043.7,
+       "p95": 1066.9,
+       "n": 100
+      },
+      "idle_ms": {
+       "p50": 310.8,
+       "p95": 341.5,
+       "n": 60
+      },
+      "task_ms": {
+       "p50": 2028.3,
+       "p95": 2051.8,
+       "n": 60
+      }
+     },
+     "second_run": {
+      "numbers": {
+       "step_ms": {
+        "p50": 1043.3,
+        "p95": 1074.5,
+        "n": 100
+       },
+       "idle_ms": {
+        "p50": 310.6,
+        "p95": 341.3,
+        "n": 60
+       },
+       "task_ms": {
+        "p50": 2022.4,
+        "p95": 2078.4,
+        "n": 60
+       }
+      },
+      "accuracy": "60/60"
+     },
+     "loop_fail": {
+      "ok": "10/10",
+      "failing_batches": 3.0,
+      "typed_or_pressed_lines_that_ran": 2.0,
+      "task_ms": {
+       "p50": 2316.1,
+       "p95": 2319.5,
+       "n": 10
+      },
+      "step_ms": {
+       "p50": 784.9,
+       "p95": 786.7,
+       "n": 30
+      },
+      "idle_ms": {
+       "p50": 87.8,
+       "p95": 91.0,
+       "n": 10
+      },
+      "ended_as": [
+       "stuck"
+      ]
+     },
+     "loop_vary": {
+      "ok": "10/10",
+      "failing_batches": 3.0,
+      "typed_or_pressed_lines_that_ran": 3.0,
+      "task_ms": {
+       "p50": 2338.6,
+       "p95": 2344.1,
+       "n": 10
+      },
+      "step_ms": {
+       "p50": 785.7,
+       "p95": 797.8,
+       "n": 30
+      },
+      "idle_ms": {
+       "p50": 86.9,
+       "p95": 92.6,
+       "n": 10
+      },
+      "ended_as": [
+       "stopped"
+      ]
+     },
+     "loop_cycle": {
+      "ok": "5/5",
+      "failing_batches": 6.0,
+      "typed_or_pressed_lines_that_ran": 6.0,
+      "task_ms": {
+       "p50": 13328.7,
+       "p95": 13339.8,
+       "n": 5
+      },
+      "step_ms": {
+       "p50": 2216.9,
+       "p95": 2244.2,
+       "n": 30
+      },
+      "idle_ms": {
+       "p50": 9030.8,
+       "p95": 9039.9,
+       "n": 5
+      },
+      "ended_as": [
+       "max_turns"
+      ]
+     },
+     "command": "python3 scripts/latency_bench.py --part loop-control",
+     "measured_command": "python3 .scratch/run_sc.py <scenario|fixed> <label> <runs> <port> [<src of the measured checkout>]: latency_bench.bench() with the --part loop-control arguments (bench_speed.py --loop --stt-ms 0 --jitter 0 --endpoint release:0 --ttft-ms 480 --decide-ms 177 --runs N), each run in its own HOME; today's code from a detached worktree of main at b8681a76, run alternately with each rival under the same load",
+     "part_command_run": {
+      "what": "python3 scripts/latency_bench.py --part loop-control --port 9461 on this commit, while the machine's load average was 18.7 (other workers' runs); main's runs above were alternated under the same load",
+      "step_ms": {
+       "p50": 1054,
+       "p95": 1094,
+       "n": 100
+      },
+      "idle_ms": {
+       "p50": 327,
+       "p95": 348,
+       "n": 60
+      },
+      "accuracy": "60/60"
+     },
+     "built": "L16: a planner turn whose last line the app refused counts as refused even when a line before it ran; the count starts over only after a turn that ran a line and was not refused (instant commands and routine steps count as before). When the identical-batch guard already skipped a line of that turn, it still ends the run as stuck with its own reason. And the settle wait after a refused line that posted nothing (the dispatcher's existing posted_nothing rule) is for the line before it, not the full 1.5 s window for a change that cannot come. Tests: tests/test_failing_batches.py.",
+     "variants": [
+      {
+       "name": "no-progress abstain (L15): 3 acting turns in a row whose click or press changed nothing on screen end the run as stuck",
+       "commit": "e2e06bd71bd8c08040c9d18b7f376133f844efc8",
+       "numbers": {
+        "step_ms": {
+         "p50": 1057.8,
+         "p95": 1094.6,
+         "n": 100
+        },
+        "idle_ms": {
+         "p50": 327.8,
+         "p95": 351.8,
+         "n": 60
+        },
+        "task_ms": {
+         "p50": 2040.5,
+         "p95": 2090.2,
+         "n": 60
+        }
+       },
+       "accuracy": "60/60",
+       "next_to": {
+        "what": "today's code, run just before it",
+        "numbers": {
+         "step_ms": {
+          "p50": 1055.7,
+          "p95": 1091.3,
+          "n": 100
+         },
+         "idle_ms": {
+          "p50": 329.6,
+          "p95": 348.8,
+          "n": 60
+         },
+         "task_ms": {
+          "p50": 2041.1,
+          "p95": 2087.7,
+          "n": 60
+         }
+        }
+       },
+       "loop_fail": {
+        "ok": "5/5",
+        "failing_batches": 3.0,
+        "typed_or_pressed_lines_that_ran": 2.0,
+        "task_ms": {
+         "p50": 2350.3,
+         "p95": 2365.8,
+         "n": 5
+        },
+        "step_ms": {
+         "p50": 793.6,
+         "p95": 806.9,
+         "n": 15
+        },
+        "idle_ms": {
+         "p50": 107.6,
+         "p95": 120.1,
+         "n": 5
+        },
+        "ended_as": [
+         "stuck"
+        ]
+       },
+       "loop_cycle": {
+        "ok": "5/5",
+        "failing_batches": 3.0,
+        "typed_or_pressed_lines_that_ran": 3.0,
+        "task_ms": {
+         "p50": 6667.3,
+         "p95": 6668.9,
+         "n": 5
+        },
+        "step_ms": {
+         "p50": 2219.2,
+         "p95": 2232.9,
+         "n": 15
+        },
+        "idle_ms": {
+         "p50": 4512.0,
+         "p95": 4514.6,
+         "n": 5
+        },
+        "ended_as": [
+         "stuck"
+        ]
+       },
+       "result": "ties on the fixed tasks; loop-cycle (two presses in turn, nothing changes) ends after 3 turns instead of the 6-turn limit. Not shipped: it adds a stop on a screen that does not move, and a slow app that answers on turn 4 or 5 would now be stopped; the spec's own test (zero false stops on the suite) needs the 100-case suite."
+      },
+      {
+       "name": "soft loop detector (L14): action hash and screen fingerprint over the last 20 actions, nudge at 5, stop at 12",
+       "result": "not built: Background runs end at 6 turns and Drive at 10, so a stop at 12 repeats never fires before the turn limit, and a nudge at 5 comes after the identical-batch guard (3) and the refusal count (3). The gap it targets (a cycle of different batches) is loop-cycle, covered by the L15 variant above."
+      }
+     ],
+     "result": "wins where it acts, ties elsewhere. Fixed tasks: no refusal happens, so no line of it runs (two runs within main's run-to-run spread). loop-fail: same 3 batches and the same stuck result, task 6757 to 2316 ms (each failing step 2252 to 785 ms: the 1.5 s wait is gone). loop-vary: 5 failing batches to 3 (4 typed lines to 3), task 11367 to 2339 ms, ends stopped by the refusal count."
+    },
+    {
+     "name": "next planner request fired when the changed frame and its table arrive",
+     "source": "ours",
+     "p50_ms": 1042.0,
+     "p95_ms": 1096.7,
+     "accuracy": "60/60",
+     "commit": "b8681a76a2c742a34f51091360677c05754405a0",
+     "numbers": {
+      "step_ms": {
+       "p50": 1042.0,
+       "p95": 1096.7,
+       "n": 100
+      },
+      "idle_ms": {
+       "p50": 310.1,
+       "p95": 343.0,
+       "n": 60
+      },
+      "task_ms": {
+       "p50": 2006.3,
+       "p95": 2082.4,
+       "n": 60
+      }
+     },
+     "command": "python3 scripts/latency_bench.py --part loop-control",
+     "measured_command": "python3 .scratch/run_sc.py <scenario|fixed> <label> <runs> <port> [<src of the measured checkout>]: latency_bench.bench() with the --part loop-control arguments (bench_speed.py --loop --stt-ms 0 --jitter 0 --endpoint release:0 --ttft-ms 480 --decide-ms 177 --runs N), each run in its own HOME; today's code from a detached worktree of main at b8681a76, run alternately with each rival under the same load",
+     "built": "nothing: today's loop already does it. After an action the settle wait ends on the first changed frame (155 ms on an intermediate step: the simulated app's 150 ms reaction), step_done starts on that frame at once, and the next turn's request waits only for that frame's element table: frame age at the request on those steps is 102 / 104 ms against the simulated 100 ms table read, so the request goes out about 2 ms after the table arrives.",
+     "result": "ties by construction (numbers are today's code). A request before the table would lose: the perception part measured the table sent with its frame (per-step p95 worse), and the verify part lost accuracy planning on frames without their change."
+    },
+    {
+     "name": "wait #N / until lines so one call spans a predictable change",
+     "source": "ours",
+     "p50_ms": 1352.8,
+     "p95_ms": 1533.9,
+     "accuracy": "60/60 (stub replies rewritten to use the line)",
+     "commit": "09b9000836154dd8f7301fdb2e84ea89ade91f04",
+     "numbers": {
+      "step_ms": {
+       "p50": 1352.8,
+       "p95": 1533.9,
+       "n": 60
+      },
+      "idle_ms": {
+       "p50": 165.9,
+       "p95": 183.2,
+       "n": 60
+      },
+      "task_ms": {
+       "p50": 1355.4,
+       "p95": 1534.7,
+       "n": 60
+      }
+     },
+     "command": "python3 .scratch/run_sc.py loop-search|loop-open-wait|loop-menu-wait w4-<name> 20 9463",
+     "measured_command": "python3 .scratch/run_sc.py <scenario|fixed> <label> <runs> <port> [<src of the measured checkout>]: latency_bench.bench() with the --part loop-control arguments (bench_speed.py --loop --stt-ms 0 --jitter 0 --endpoint release:0 --ttft-ms 480 --decide-ms 177 --runs N), each run in its own HOME; today's code from a detached worktree of main at b8681a76, run alternately with each rival under the same load",
+     "built": "a `wait #N` line: it ends on the first newer frame whose element table has row #N (cap 2.5 s, the settle window), and the lines after it are parsed and gated on that frame and table. The stub replies of loop-open and loop-menu were rewritten to use it (type, press Search, wait #5, press #5; press Actions, wait #10, press #10); loop-search is unchanged. The prompt was not changed.",
+     "result": "loses on the part's per-step numbers (1353 / 1534 ms: one step now spans two), wins on idle (166 / 183 vs 310 / 343 ms) and task time (1355 / 1535 vs 2006 / 2082 ms: one planner call saved per task). Not shipped: it is a new planner command (prompt and grammar), and its accuracy with real models is unknown: the planner must name an element id in a table it has not seen, which only works where ids are stable (they are in the simulated fixture). Worth a round in the suite VM with a real small model once the gate counts task time."
+    }
+   ],
+   "winner": "soft loop detector, no-progress abstain, failing batches counted (top 10 #7; L16 starts with --loop --scenario loop-fail)",
+   "winner_why": "the only rival faster where it acts at equal accuracy: the fixed tasks tie (60/60, step and idle within main's run-to-run spread), and a run that keeps failing ends in the same or fewer batches, 2.9x to 4.9x sooner (loop-fail 6757 to 2316 ms, loop-vary 11367 to 2339 ms). What ships is its L16 part plus the settle fix it found; L15 is a measured variant, L14 cannot fire before our turn limits. Rival 3 is today's code already. Rival 4 cuts task time by a planner call but raises per-step time and needs a new planner command whose real-model accuracy is unmeasured.",
+   "harness_changes": "bench_speed.py: loop-vary (loop-fail with other words typed each turn, so no two batches in a row are the same) and loop-cycle (two presses in turn that change nothing); like loop-fail and loop-split, run only with --scenario, not part of the three fixed tasks",
+   "pr": 642,
+   "spec": "part-loop-control.md"
+  },
+  {
+   "part": "answer-card",
+   "metric": "end of the request to the written answer: its first words on the card (answer_ms), the whole answer (answer_full_ms)",
+   "command": "python3 scripts/latency_bench.py --part answer-card",
+   "baseline": {
+    "answer_ms": {
+     "p50": 506.0,
+     "p95": 520.4,
+     "n": 20
+    },
+    "answer_full_ms": {
+     "p50": 506.0,
+     "p95": 520.4,
+     "n": 20
+    }
+   },
+   "approaches": [
+    {
+     "name": "current: the card shows a say line once it is complete",
+     "source": "ours",
+     "commit": "c1aa77411d52274ff4480726682ba4e5be69cb35",
+     "ref": "v0.3.1",
+     "p50_ms": 506.0,
+     "p95_ms": 520.4,
+     "accuracy": "20/20",
+     "numbers": {
+      "answer_ms": {
+       "p50": 506.0,
+       "p95": 520.4,
+       "n": 20
+      },
+      "answer_full_ms": {
+       "p50": 506.0,
+       "p95": 520.4,
+       "n": 20
+      }
+     },
+     "command": "python3 scripts/latency_bench.py --part answer-card (harness at the approach 2 commit, brain at v0.3.1)",
+     "long_answer": {
+      "command": "python3 scripts/latency_bench.py --part answer-card --scenario answer-long",
+      "answer_ms": {
+       "p50": 892.0,
+       "p95": 921.4,
+       "n": 20
+      },
+      "answer_full_ms": {
+       "p50": 892.0,
+       "p95": 921.4,
+       "n": 20
+      },
+      "accuracy": "20/20"
+     },
+     "main": {
+      "commit": "f324ae69e04c7f8ec1b5baa28733e115a9d4713c",
+      "answer_ms": {
+       "p50": 506.0,
+       "p95": 517.3,
+       "n": 20
+      },
+      "long_answer_ms": {
+       "p50": 872.5,
+       "p95": 875.0,
+       "n": 20
+      },
+      "accuracy": "20/20"
+     },
+     "label": "simulator run, stub model 480 ms to first token, 7-character chunks 10 ms apart, stub decider 177 ms; Apple M1 Pro, Darwin 25.6.0, Python 3.11.11, 2026-12-25; v0.3.1, main and this approach measured back to back with the same harness"
+    },
+    {
+     "name": "the card fills in as the say line streams (same card, earlier words)",
+     "source": "ours",
+     "p50_ms": 458.0,
+     "p95_ms": 459.1,
+     "accuracy": "20/20",
+     "built": "while a say line streams, the brain sends its words so far (say.partial) to clients with the say.stream capability, read by the same parser as the complete line, only when every line before it in the reply has run, at most one update per 30 ms; the complete say still comes as before and replaces them; words of a line that never runs are withdrawn. The Mac bubble types on from where it is.",
+     "commit": "a479835e9a2ab83263c9ab7829d5b692ddc8959e",
+     "numbers": {
+      "answer_ms": {
+       "p50": 458.0,
+       "p95": 459.1,
+       "n": 20
+      },
+      "answer_full_ms": {
+       "p50": 505.0,
+       "p95": 507.1,
+       "n": 20
+      }
+     },
+     "long_answer": {
+      "command": "python3 scripts/latency_bench.py --part answer-card --scenario answer-long",
+      "answer_ms": {
+       "p50": 458.0,
+       "p95": 459.5,
+       "n": 20
+      },
+      "answer_full_ms": {
+       "p50": 875.5,
+       "p95": 891.1,
+       "n": 20
+      },
+      "accuracy": "20/20"
+     },
+     "accuracy_check": "every run: the answer reached the card whole, and every streamed text was the start of it",
+     "label": "simulator run, stub model 480 ms to first token, 7-character chunks 10 ms apart, stub decider 177 ms; Apple M1 Pro, Darwin 25.6.0, Python 3.11.11, 2026-12-25; v0.3.1, main and this approach measured back to back with the same harness",
+     "command": "python3 scripts/latency_bench.py --part answer-card"
+    }
+   ],
+   "winner": "2. the card fills in as the say line streams: first words 506/520 to 458/459 ms (long answer 892/921 to 458/460), whole answer ties (505/507), 20/20",
+   "pr": null,
+   "spec": "part-answer-card.md"
+  },
+  {
+   "part": "first-action",
+   "metric": "end of the request to the first input acknowledged (a path that need not wait for the planner)",
+   "command": "python3 scripts/latency_bench.py --part first-action",
+   "baseline": {
+    "first_action_ms": {
+     "p50": 531.0,
+     "p95": 710.0,
+     "n": 60
+    }
+   },
+   "approaches": [
+    {
+     "name": "current: the first action waits for the planner's first command line",
+     "source": "ours",
+     "commit": "c1aa77411d52274ff4480726682ba4e5be69cb35",
+     "ref": "v0.3.1",
+     "p50_ms": 531.0,
+     "p95_ms": 710.0,
+     "accuracy": "60/60",
+     "numbers": {
+      "first_action_ms": {
+       "p50": 531.0,
+       "p95": 710.0,
+       "n": 60
+      }
+     },
+     "command": "python3 scripts/latency_bench.py --baseline v0.3.1 (part first-action)",
+     "same_machine_runs": [
+      {
+       "what": "today's code (main), the run every rival below is compared with",
+       "commit": "b8681a76a2c742a34f51091360677c05754405a0",
+       "command": "python3 scripts/latency_bench.py --part first-action --port 9471",
+       "first_action_ms": {
+        "p50": 539.0,
+        "p95": 722.0,
+        "n": 60
+       },
+       "accuracy": "60/60"
+      },
+      {
+       "what": "today's code (main) per task, same bench arguments, brain from a detached worktree of main",
+       "commit": "b8681a76a2c742a34f51091360677c05754405a0",
+       "command": "PYTHONPATH=<worktree of main>/src .venv/bin/python scripts/bench_speed.py --loop --stt-ms 0 --jitter 0 --endpoint release:0 --ttft-ms 480 --decide-ms 177 --runs 20 --port 9473",
+       "first_action_ms_p50_p95": {
+        "loop-search": [542.0, 574.3],
+        "loop-open": [532.5, 550.0],
+        "loop-menu": [708.0, 710.0]
+       },
+       "task_ms_p50": {
+        "loop-search": 1096.3,
+        "loop-open": 2050.6,
+        "loop-menu": 2004.8
+       },
+       "decider_calls_per_task": {
+        "loop-search": 2,
+        "loop-open": 4,
+        "loop-menu": 4
+       },
+       "accuracy": "60/60"
+      }
+     ],
+     "where_the_time_goes": "type #1 (loop-search, loop-open): 480 ms stub first token, about 24 ms to stream the line, then the fast path and the 20 ms simulated client. press #8 (loop-menu): the same plus a 177 ms hosted risk decision, asked only once the line has ended: the p95."
+    },
+    {
+     "name": "local instant commands (scroll, keys, known shortcuts) without a model",
+     "source": "ours",
+     "commit": "b8681a76a2c742a34f51091360677c05754405a0",
+     "p50_ms": 539.0,
+     "p95_ms": 722.0,
+     "accuracy": "60/60",
+     "numbers": {
+      "first_action_ms": {
+       "p50": 539.0,
+       "p95": 722.0,
+       "n": 60
+      }
+     },
+     "command": "python3 scripts/latency_bench.py --part first-action --port 9471",
+     "built": "nothing: instant commands are today's code (src/freefall/instant.py, run before any model call). None of the three fixed requests matches their grammar (each has 'then' or 'and'), so on the part command this row is today's run. Widening the grammar to plan such requests would be a new capability, out of scope for v0.4.0.",
+     "instant_requests": {
+      "what": "'Scroll down.', which the grammar matches: no model call, first action from the end of the request",
+      "command": ".venv/bin/python scripts/bench_speed.py --scenario scroll --stt-ms 0 --jitter 0 --endpoint release:0 --ttft-ms 480 --decide-ms 177 --runs 20 --port 9472",
+      "first_action_ms": {
+       "p50": 72.5,
+       "p95": 76.5,
+       "n": 20
+      },
+      "accuracy": "20/20",
+      "where_the_time_goes": "about 48 ms waiting for the element table of the newest frame (the simulated client sends it 100 ms after its frame; how long depends on when the request ends), then the 20 ms simulated client"
+     }
+    },
+    {
+     "name": "decision-model chooser for one-target commands: one Choice over table candidates",
+     "source": "OSS L20",
+     "commit": "a07a38109755bff902a6403509e83cb82bfe7bb9",
+     "p50_ms": 542.0,
+     "p95_ms": 551.0,
+     "accuracy": "60/60",
+     "numbers": {
+      "first_action_ms": {
+       "p50": 542.0,
+       "p95": 551.0,
+       "n": 60
+      },
+      "task_ms_p50": {
+       "loop-search": 890.9,
+       "loop-open": 1871.7,
+       "loop-menu": 1755.2
+      },
+      "decider_calls_per_task": {
+       "loop-search": 3,
+       "loop-open": 5,
+       "loop-menu": 5
+      }
+     },
+     "command": "python3 scripts/latency_bench.py --part first-action --port 9471",
+     "built": "On a task's first turn, one Choice question (text only: the request and at most 24 pressable table rows, plus 'none of these', probability floor 0.5) to the decider in parallel with the planner. The chooser never acts: the gate asks the risk question of `press #N` for its pick at once, and uses that answer only when the planner's line is the identical question on the same frame. Every rule, floor and confirmation still runs on the planner's line.",
+     "stub_note": "the stand-in decider answers the Choice after its 177 ms wait with the word-overlap pick of the next row (bench_speed.stub_first_press on the rival branch), so this row measures timing; a real decider's hit rate was not measured, since the next row reaches the same numbers without the call",
+     "cost": "one more decider call per task (text only)"
+    },
+    {
+     "name": "the same early risk question, the first press guessed from the request's words (no model)",
+     "source": "ours (approach 3 without the decision model)",
+     "commit": "bc303f1d01c5ec07210ee5b42311b7107cdb0e76",
+     "p50_ms": 540.0,
+     "p95_ms": 547.0,
+     "accuracy": "60/60",
+     "numbers": {
+      "first_action_ms": {
+       "p50": 540.0,
+       "p95": 547.0,
+       "n": 60
+      },
+      "task_ms_p50": {
+       "loop-search": 882.0,
+       "loop-open": 1864.5,
+       "loop-menu": 1750.8
+      },
+      "decider_calls_per_task": {
+       "loop-search": 2,
+       "loop-open": 4,
+       "loop-menu": 4
+      }
+     },
+     "command": "python3 scripts/latency_bench.py --part first-action --port 9471",
+     "built": "The guess is the one pressable, enabled, named table row whose name shares the most words with the request (none on a tie or no shared word); the gate asks that line's risk question at once, only when it would ask the decider for that line (no rule verdict, no always-ask, a risk check needed, no fast path). Used only for the identical question on the same frame; dropped at the end of the turn.",
+     "pr_head_run": {
+      "commit": "cddae984d5b493fe1a6dcf4b9ebd91f08a0812f1",
+      "command": "python3 scripts/latency_bench.py --part first-action --port 9471",
+      "first_action_ms": {
+       "p50": 533.0,
+       "p95": 553.0,
+       "n": 60
+      },
+      "task_ms_p50": {
+       "loop-search": 886.8,
+       "loop-open": 1830.0,
+       "loop-menu": 1727.0
+      },
+      "decider_calls_per_task": {
+       "loop-search": 2,
+       "loop-open": 4,
+       "loop-menu": 4
+      },
+      "accuracy": "60/60"
+     },
+     "compare_v0.3.1": {
+      "command": "python3 scripts/latency_bench.py --compare v0.3.1 (main from a detached worktree of b8681a76, run between two runs of this head, same session)",
+      "v0.3.1": {"step_ms": [1040, 1065], "first_action_ms": [531, 710], "task_ms": [2004, 2038]},
+      "main b8681a76": {"step_ms": [1059, 1094], "first_action_ms": [546, 725], "task_ms": [2046, 2097]},
+      "this head, run 1": {"step_ms": [888, 1073], "first_action_ms": [543, 577], "task_ms": [1740, 1898]},
+      "this head, run 2": {"step_ms": [885, 1076], "first_action_ms": [543, 551], "task_ms": [1762, 1890]},
+      "check": "FAIL on per step p95 only (1073 and 1076 against v0.3.1's 1065; main 1094 fails p50 and p95): every headline is better than main's"
+     },
+     "cost": "none on a hit (the same risk question, asked earlier); one decider call wasted when the planner writes another line (the risk question of the guess, with its frame, to the decider the user chose)"
+    }
+   ],
+   "winner": "the same early risk question, the first press guessed from the request's words (no model)",
+   "winner_why": "p95 722 to 547 ms (553 at the PR head) at 60/60 with no extra model call: the 177 ms risk decision before loop-menu's press #8 is asked while the planner writes, so its answer is in when the line ends. p50 ties (two of three tasks start with a fast-path type line that asks no decider). The decision-model chooser reaches the same numbers but adds one decider call per task. Tasks also end sooner (loop-search 1096 to 887, loop-menu 2005 to 1727 ms p50) because the guess also matches press #2 after the typing. Accuracy cannot drop by construction: the guess never acts, and the answer is only used for the identical question.",
+   "harness_changes": "approach 3 only, on the rival branch: the stand-in decider answers the first_press Choice (bench_speed.stub_first_press). The winner needs no harness change.",
+   "pr": null,
+   "spec": "part-first-action.md"
+  }
+ ]
+}

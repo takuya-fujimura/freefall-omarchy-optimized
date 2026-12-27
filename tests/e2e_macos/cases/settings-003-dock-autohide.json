@@ -1,0 +1,31 @@
+{
+  "id": "settings-003-dock-autohide",
+  "goal": "Turn on automatically hide and show the Dock",
+  "app": "System Settings",
+  "tags": [
+    "settings"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": []
+  },
+  "check": {
+    "default_is": {
+      "domain": "com.apple.dock",
+      "key": "autohide",
+      "value": "1"
+    }
+  },
+  "oracle": [
+    {
+      "set_default": {
+        "domain": "com.apple.dock",
+        "key": "autohide",
+        "type": "bool",
+        "value": "true"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

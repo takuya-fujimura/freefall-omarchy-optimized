@@ -15,13 +15,15 @@ import threading
 import wave
 from email.parser import BytesParser
 from email.policy import HTTP
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import httpx
 import pytest
+from loopback_http import LoopbackHTTPServer
 
 from freefall.audio import write_wav
+from freefall.audio.local_speech import LocalSpeechError
 from freefall.audio.stt import (
     LocalURLError,
     LocalWhisper,
@@ -38,8 +40,11 @@ from freefall.cli import build_parser, main, serve_notes, voice_check
 from freefall.config import Config
 from freefall.decide.local import LocalDecider, risk_level
 from freefall.decide import base as dq
+from freefall.platforms import THIS_COMPUTER
 
 SPANISH = "Abre una pestaña nueva."
+# How a connection to a closed loopback port fails: refused, or timed out on Windows.
+CONNECT_FAILS = ("ConnectError", "ConnectTimeout")
 
 
 # ------------------------------------------------------------------ fixtures
@@ -88,8 +93,8 @@ class FakeWhisper:
     """OpenAI-compatible /v1/audio/transcriptions on 127.0.0.1, like
     whisper-server --inference-path /v1/audio/transcriptions."""
 
-    def __init__(self, text=SPANISH, status=200, location=None):
-        self.text, self.status, self.location = text, status, location
+    def __init__(self, text=SPANISH, status=200, location=None, raw=None):
+        self.text, self.status, self.location, self.raw = text, status, location, raw
         self.requests: list[dict] = []
         outer = self
 
@@ -134,14 +139,14 @@ class FakeWhisper:
                     self.send_header("content-length", "0")
                     self.end_headers()
                     return
-                body = json.dumps({"text": outer.text}).encode()
+                body = outer.raw if outer.raw is not None else json.dumps({"text": outer.text}).encode()
                 self.send_response(outer.status)
                 self.send_header("content-type", "application/json")
                 self.send_header("content-length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = LoopbackHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -235,7 +240,7 @@ def test_cleartext_override_never_lets_local_stt_leave_the_mac(monkeypatch):
     with pytest.raises(LocalURLError, match="must listen on 127.0.0.1"):
         make_stt(cfg.stt, cfg)
     line, fix = voice_check(cfg)
-    assert line.endswith("language auto") and "REFUSED" in line and "not on this Mac" in fix
+    assert line.endswith("language auto") and "REFUSED" in line and f"not on {THIS_COMPUTER}" in fix
 
 
 def test_run_with_a_remote_local_stt_url_exits_with_a_plain_message(tmp_path, monkeypatch):
@@ -298,7 +303,7 @@ def test_local_transcription_refuses_redirects(offline, monkeypatch):
     monkeypatch.setenv("FREEFALL_WHISPER_LOCAL_BASE_URL", bounce.url)
     try:
         cfg = Config(stt="whisper-local")
-        with pytest.raises(RuntimeError, match="redirect"):
+        with pytest.raises(LocalSpeechError, match="redirect"):
             asyncio.run(make_stt(cfg.stt, cfg).transcribe(b"\0\0" * 1600, 16000))
         assert len(bounce.posts()) == 1 and target.posts() == []  # never followed
     finally:
@@ -312,8 +317,71 @@ def test_local_transcription_says_what_to_do_when_no_server_runs(offline, monkey
         port = s.getsockname()[1]  # closed again: nothing listens there
     monkeypatch.setenv("FREEFALL_WHISPER_LOCAL_BASE_URL", f"http://127.0.0.1:{port}/v1")
     cfg = Config(stt="whisper-local")
-    with pytest.raises(RuntimeError, match="no local speech-to-text server answers"):
+    with pytest.raises(LocalSpeechError, match="No local Whisper server") as exc:
         asyncio.run(make_stt(cfg.stt, cfg).transcribe(b"\0\0" * 1600, 16000))
+    assert str(exc.value) == "No local Whisper server. See Settings."
+    assert "the README section Voice that stays on your Mac" in exc.value.detail
+    assert "Cannot transcribe" not in exc.value.detail
+
+
+def test_local_whisper_http_error_is_user_facing_and_scrubbed(offline, monkeypatch):
+    fake = FakeWhisper(status=503, text="secret-upstream-detail")
+    monkeypatch.setenv("FREEFALL_WHISPER_LOCAL_BASE_URL", fake.url)
+    try:
+        cfg = Config(stt="whisper-local")
+        with pytest.raises(LocalSpeechError, match="Local Whisper error") as exc:
+            asyncio.run(make_stt(cfg.stt, cfg).transcribe(b"\0\0" * 1600, 16000))
+        assert "secret-upstream-detail" not in str(exc.value)
+        assert "HTTP 503" in str(exc.value)
+    finally:
+        fake.close()
+
+
+def test_no_server_message_names_only_the_loopback_host_and_port(offline, monkeypatch):
+    """The message reaches the app: it names where nothing answered, never the
+    URL's path or query, which could carry a token or a folder name."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]  # closed again: nothing listens there
+    url = f"http://127.0.0.1:{port}/someone/v1?token=sk-local-0000"
+    monkeypatch.setenv("FREEFALL_WHISPER_LOCAL_BASE_URL", url)
+    cfg = Config(stt="whisper-local")
+    with pytest.raises(LocalSpeechError) as exc:
+        asyncio.run(make_stt(cfg.stt, cfg).transcribe(b"\0\0" * 1600, 16000))
+    message = str(exc.value) + " " + exc.value.detail
+    # Windows times out on a closed loopback port; macOS and Linux refuse the connection.
+    assert any(f"127.0.0.1:{port} ({e})" in message for e in CONNECT_FAILS)
+    assert "someone" not in message and "sk-local" not in message and "token" not in message
+
+
+def test_redirect_message_does_not_claim_nothing_was_sent(offline, monkeypatch):
+    """The audio reached the loopback server before it redirected; only the
+    redirect is refused."""
+    target = FakeWhisper()
+    bounce = FakeWhisper(status=307, location=target.url + "/audio/transcriptions")
+    monkeypatch.setenv("FREEFALL_WHISPER_LOCAL_BASE_URL", bounce.url)
+    try:
+        cfg = Config(stt="whisper-local")
+        with pytest.raises(LocalSpeechError) as exc:
+            asyncio.run(make_stt(cfg.stt, cfg).transcribe(b"\0\0" * 1600, 16000))
+        assert str(exc.value) == "Local Whisper redirected (HTTP 307)."
+        assert exc.value.detail == "Local Whisper redirected (HTTP 307); not followed."
+        assert len(bounce.posts()) == 1 and target.posts() == []
+    finally:
+        bounce.close()
+        target.close()
+
+
+@pytest.mark.parametrize("raw", [b"not json", b'["a list"]', b'{"text": 7}'])
+def test_unreadable_local_answer_is_a_plain_user_message(offline, monkeypatch, raw):
+    fake = FakeWhisper(raw=raw)
+    monkeypatch.setenv("FREEFALL_WHISPER_LOCAL_BASE_URL", fake.url)
+    try:
+        cfg = Config(stt="whisper-local")
+        with pytest.raises(LocalSpeechError, match="^Local Whisper answer unreadable.$"):
+            asyncio.run(make_stt(cfg.stt, cfg).transcribe(b"\0\0" * 1600, 16000))
+    finally:
+        fake.close()
 
 
 def test_cloud_transcription_gets_the_language_too(monkeypatch):
@@ -350,11 +418,79 @@ def test_gemini_transcription_names_the_language_in_its_prompt():
     assert make_stt("gemini:x", Config()).prompt == GeminiTranscription._PROMPT
 
 
+def test_gemini_4_transcription_sets_low_thinking_and_retries_on_400(monkeypatch):
+    payloads: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        payloads.append(body)
+        if len(payloads) == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {"text": "internal thought", "thought": True},
+                                    {"text": "打开浏览器"},
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+        if "thinkingConfig" in body["generationConfig"]:
+            return httpx.Response(400, json={"error": {"message": "thinkingConfig unsupported"}})
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": "fallback ok"}]}}]},
+        )
+
+    monkeypatch.setattr(
+        "freefall.audio.stt.client",
+        lambda _base_url: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    stt = make_stt("gemini:gemini-4-hydrogen", Config(stt_language="zh"))
+
+    assert asyncio.run(stt.transcribe(b"\0\0" * 1600, 16000)) == "打开浏览器"
+    assert payloads[0]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "low"}
+    assert payloads[0]["generationConfig"]["maxOutputTokens"] == 1024
+
+    # When a model rejects thinkingConfig with HTTP 400, retry once without it.
+    assert asyncio.run(stt.transcribe(b"\0\0" * 1600, 16000)) == "fallback ok"
+    assert "thinkingConfig" in payloads[1]["generationConfig"]
+    assert "thinkingConfig" not in payloads[2]["generationConfig"]
+    # The model refused thinking once: later calls no longer send it.
+    assert asyncio.run(stt.transcribe(b"\0\0" * 1600, 16000)) == "fallback ok"
+    assert len(payloads) == 4 and "thinkingConfig" not in payloads[3]["generationConfig"]
+
+
+def test_gemini_transcription_keeps_thinking_on_other_400s(monkeypatch):
+    payloads: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payloads.append(json.loads(request.content))
+        return httpx.Response(400, json={"error": {"message": "API key not valid. Please pass a valid API key."}})
+
+    monkeypatch.setattr(
+        "freefall.audio.stt.client",
+        lambda _base_url: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    stt = make_stt("gemini:gemini-4-hydrogen", Config())
+    with pytest.raises(RuntimeError, match="STT HTTP 400: .*API key not valid"):
+        asyncio.run(stt.transcribe(b"\0\0" * 1600, 16000))
+    assert len(payloads) == 1  # not retried
+    assert payloads[0]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "low"}
+
+
 # ------------------------------------------------------------------ doctor
 def test_doctor_says_whether_the_local_server_answers(offline, whisper):
     cfg = Config(stt="whisper-local", stt_language="es")
     line, fix = voice_check(cfg)
-    assert "audio stays on this Mac" in line and f"answers at {whisper.url}" in line and "Spanish" in line
+    assert f"audio stays on {THIS_COMPUTER}" in line and f"answers at {whisper.url}" in line and "Spanish" in line
     assert fix is None
     assert [r["path"] for r in whisper.requests] == ["/v1/models"]  # a GET, no audio sent
 
@@ -379,7 +515,22 @@ def test_doctor_prints_the_voice_line(offline, whisper, capsys, monkeypatch):
     monkeypatch.setattr(cli, "agent_accounts_check", lambda: [])
     assert main(["doctor", "--stt", "whisper-local", "--stt-language", "es"]) == 0
     out = capsys.readouterr().out
-    assert "Voice (speech-to-text): whisper-local, audio stays on this Mac: answers at" in out
+    assert f"Voice (speech-to-text): whisper-local, audio stays on {THIS_COMPUTER}: answers at" in out
+
+
+def test_doctor_checks_on_device_stt_models(monkeypatch):
+    from freefall.audio import local_speech
+
+    monkeypatch.setattr(local_speech, "problem", lambda spec: f"The speech model {spec} is not downloaded.")
+    line, fix = voice_check(Config(stt="parakeet:v3"))
+    assert "sent to" not in line
+    assert "audio stays on this device: not ready" in line
+    assert fix == "The speech model parakeet:v3 is not downloaded."
+
+    monkeypatch.setattr(local_speech, "problem", lambda spec: None)
+    line, fix = voice_check(Config(stt="parakeet:v3"))
+    assert "audio stays on this device: ready" in line
+    assert fix is None
 
 
 # ------------------------------------------------- multilingual local checks
@@ -562,6 +713,33 @@ def test_live_mode_is_refused_while_voice_stays_on_the_mac():
 
     sent = asyncio.run(run())
     assert sent[-1]["type"] == "live.state" and sent[-1]["data"]["on"] is False
+    assert "Voice stays on this Mac is on" in sent[-1]["data"]["error"]
+
+
+def test_live_refusal_names_the_speech_model_in_use():
+    """#1237: with a speech model on this Mac the "Voice stays on this Mac"
+    switch can be off, so the refusal names the model instead."""
+    from freefall.server.session import Session
+
+    class WS:
+        def __init__(self):
+            self.sent = []
+
+        async def send(self, msg):
+            self.sent.append(json.loads(msg))
+
+    async def run():
+        ws = WS()
+        s = Session(Config(stt="whisper:small", live_provider="gemini-live:gemini-4-live"), ws=ws)
+        with pytest.raises(ValueError):
+            await s.live_start()
+        assert s.live is None
+        return ws.sent
+
+    last = asyncio.run(run())[-1]
+    assert last["type"] == "live.state" and last["data"]["on"] is False
+    assert "whisper:small" in last["data"]["error"]
+    assert "Voice stays on this Mac" not in last["data"]["error"]
 
 
 def test_instant_commands_never_open_live_while_voice_stays_local():
@@ -666,3 +844,27 @@ def test_cli_flags_exist():
         ["doctor", "--stt", "whisper-local"],
     ):
         assert build_parser().parse_args(argv).stt_language in {"es", "fr", None}
+
+
+def test_stt_backends_reject_non_json_200_responses(monkeypatch):
+    import httpx
+    from freefall.audio import stt as stt_mod
+    from freefall.providers import _http
+
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, text="<html>bad gateway</html>"))
+    client = httpx.AsyncClient(transport=transport)
+    monkeypatch.setattr(_http, "client", lambda base_url="": client)
+    monkeypatch.setattr(stt_mod, "client", lambda base_url="": client)
+    pcm = b"\x00\x00" * 160
+    try:
+        for backend in (
+            stt_mod.OpenAITranscription("gpt-4o-mini-transcribe", api_key="k", base_url="https://api.openai.com/v1"),
+            stt_mod.GeminiTranscription(
+                "gemini-3.5-flash-lite", api_key="k", base_url="https://generativelanguage.googleapis.com/v1beta"
+            ),
+            stt_mod.DeepSeekTranscription(api_key="k", base_url="https://api.deepseek.com"),
+        ):
+            with pytest.raises(RuntimeError, match="invalid JSON"):
+                asyncio.run(backend.transcribe(pcm, 16000))
+    finally:
+        asyncio.run(client.aclose())

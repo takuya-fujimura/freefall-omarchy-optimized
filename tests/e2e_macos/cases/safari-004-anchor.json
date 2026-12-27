@@ -1,0 +1,33 @@
+{
+  "id": "safari-004-anchor",
+  "goal": "Jump to the FAQ section of this page",
+  "app": "Safari",
+  "tags": [
+    "safari",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_url": {
+          "url": "http://127.0.0.1:8080/docs.html"
+        }
+      }
+    ]
+  },
+  "check": {
+    "safari_url": {
+      "contains": "docs.html#faq"
+    }
+  },
+  "oracle": [
+    {
+      "open_url": {
+        "url": "http://127.0.0.1:8080/docs.html#faq"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Freefall: the open-source alternative to OpenAI Skydive</title>
-<meta name="description" content="Freefall is a free, open-source (MIT) alternative to OpenAI Skydive for macOS. Talk to your computer and it sees the screen and clicks, types and scrolls in your apps, with any model: OpenAI, Anthropic, Gemini, OpenRouter or a local model.">
+<meta name="description" content="Freefall is a free, open-source (MIT) alternative to OpenAI Skydive for Mac, Windows and Linux. Talk to your computer and it sees the screen and clicks, types and scrolls in your apps, with any model: OpenAI, Anthropic, Gemini, OpenRouter or a local model.">
 <link rel="canonical" href="https://walidboulanouar.github.io/freefall/">
 <meta name="robots" content="index, follow">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Freefall">
 <meta property="og:title" content="Freefall: the open-source alternative to OpenAI Skydive">
-<meta property="og:description" content="Talk to your computer. Freefall sees the screen and acts in your apps. Free, MIT, any model, macOS 14+.">
+<meta property="og:description" content="Talk to your computer. Freefall sees the screen and acts in your apps. Free, MIT, any model, on Mac, Windows and Linux.">
 <meta property="og:url" content="https://walidboulanouar.github.io/freefall/">
 <meta property="og:image" content="https://walidboulanouar.github.io/freefall/og.png">
 <meta property="og:image:width" content="1200">
@@ -19,46 +19,9 @@
 <meta name="twitter:image" content="https://walidboulanouar.github.io/freefall/og.png">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "SoftwareApplication",
-      "@id": "https://walidboulanouar.github.io/freefall/#app",
-      "name": "Freefall",
-      "description": "Open-source alternative to OpenAI Skydive. You talk to your computer and it sees the screen and acts (clicks, types, scrolls) in your apps. Works with OpenAI, Anthropic, Google Gemini, OpenRouter or a local model (Ollama, LM Studio).",
-      "url": "https://walidboulanouar.github.io/freefall/",
-      "sameAs": ["https://github.com/walidboulanouar/freefall"],
-      "downloadUrl": "https://github.com/walidboulanouar/freefall",
-      "applicationCategory": "UtilitiesApplication",
-      "operatingSystem": "macOS 14 or later",
-      "license": "https://opensource.org/licenses/MIT",
-      "isAccessibleForFree": true,
-      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-      "featureList": [
-        "Voice and text control of your Mac",
-        "Sees the screen and clicks, types and scrolls in your apps",
-        "Any model: OpenAI, Anthropic, Google Gemini, OpenRouter, Ollama, LM Studio",
-        "Background mode: acts inside an app without moving your mouse pointer",
-        "MCP server so Claude Code, Codex and Cursor can drive it",
-        "Confirmation before sending messages, deleting, buying or paying, enforced in code on your Mac",
-        "Press Esc twice to stop everything",
-        "No telemetry"
-      ],
-      "dateModified": "2026-12-15"
-    },
-    {
-      "@type": "WebSite",
-      "@id": "https://walidboulanouar.github.io/freefall/#site",
-      "name": "Freefall",
-      "url": "https://walidboulanouar.github.io/freefall/"
-    }
-  ]
-}
-</script>
 </head>
 <body>
+<a class="skip" href="#main">Skip to main content</a>
 <header class="top">
   <div class="wrap">
     <a class="brand" href="./" aria-label="Freefall home">
@@ -74,65 +37,91 @@
   </div>
 </header>
 
-<main>
+<main id="main" tabindex="-1">
   <section class="hero wrap">
     <h1>The open-source alternative to OpenAI Skydive</h1>
-    <p class="lede">Talk to your Mac. Freefall sees the screen and clicks, types and scrolls in your apps, with any model you choose.</p>
+    <p class="lede">Talk to your computer. Freefall sees the screen and clicks, types and scrolls in your apps, with any model you choose. Free and open source (MIT), on Mac, Windows and Linux.</p>
     <a class="btn" href="https://github.com/walidboulanouar/freefall">
       <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.94 5.96 6.56.95-4.75 4.63 1.12 6.54L12 17.5l-5.87 3.08 1.12-6.54L2.5 9.41l6.56-.95z"/></svg>
       Star on GitHub
     </a>
-    <p class="stars"><a href="https://github.com/walidboulanouar/freefall/stargazers">1,200+ GitHub stars in its first day</a>&nbsp;(as of 15 Dec 2026)</p>
+    <p class="stars"><a href="https://github.com/walidboulanouar/freefall/stargazers">42,300+ GitHub stars and 7,000+ forks</a>&nbsp;(as of 24 Dec 2026)</p>
     <div class="hero-media">
       <img src="assets/freefall-hook-talk-small.gif" alt="Freefall in motion: you say what you want, and the Freefall companion flies to the right spot on the screen and does it." width="600" height="600" loading="eager">
     </div>
   </section>
 
   <section class="wrap">
+    <h2 id="whats-new">What's new in v0.3.1</h2>
+    <p class="muted small">Released 23 Dec 2026, a fix release for v0.3.0. <a href="https://github.com/walidboulanouar/freefall/releases/tag/v0.3.1">Release notes and downloads</a>.</p>
+    <ul>
+      <li><b>Logins, signatures and payments always ask.</b> Typing into a password, verification code or card field, and pressing Sign in, Sign, Pay or Buy, ask first, even with confirmations turned off.</li>
+      <li><b>No second send without a yes.</b> Once a message has been sent in a task, another send asks first, even with confirmations turned off.</li>
+      <li><b>Password managers blacked out.</b> 1Password, Bitwarden, KeePassXC and the other password manager windows are black in every frame the Mac app and the Windows and Linux (X11) clients send.</li>
+      <li><b>Typed text stays out of logs.</b> Logs and task notes keep only how many characters were typed and what kind of text it was.</li>
+      <li><b>On-device speech downloads again.</b> Parakeet v3 and Canary 180M Flash download on the Mac again.</li>
+      <li><b>A Linux stop that works on every desktop.</b> <code>freefall stop</code> (<code>freefall-linux stop</code> in a source build), a key you bind or <code>SIGUSR1</code>. On Wayland the screen-share choice is remembered.</li>
+    </ul>
+
     <h2 id="install">Install</h2>
-    <p>You need macOS 14 or later, the Command Line Tools and Python 3.11+ (or <a href="https://docs.astral.sh/uv/">uv</a>). Xcode is not needed.</p>
-<pre><code><span class="c"># 1. Command Line Tools, if you do not have them</span>
-xcode-select --install
-
-<span class="c"># 2. Get Freefall and build it (Python brain + Freefall.app)</span>
-git clone https://github.com/walidboulanouar/freefall
-cd freefall
-make app
-
-<span class="c"># 3. Open it</span>
-open app/build/Freefall.app</code></pre>
-    <p>Onboarding asks for three macOS permissions, lets you pick a model and paste its key (saved in your login Keychain), then runs a dry run that shows where it would click and clicks nothing. No key yet? Pick <b>Demo</b>, a scripted model that needs no key and no network.</p>
+    <p><b>Security, official downloads:</b> the only official downloads are the release assets at <a href="https://github.com/walidboulanouar/freefall/releases">https://github.com/walidboulanouar/freefall/releases</a>, the one-line installer from <a href="https://walidboulanouar.github.io/freefall/">https://walidboulanouar.github.io/freefall</a> (the <code>install.sh</code> command below) or <a href="https://freefall.run">freefall.run</a>, and the install commands in the <a href="https://github.com/walidboulanouar/freefall#readme">README</a>. Other repos or sites that use the Freefall name are not maintained by us. Every release file is built in CI and comes with <code>SHA256SUMS</code> and an SBOM: check each download against the release's <code>SHA256SUMS</code> before you install it (<a href="#check-a-download">how</a>). Copies of this page elsewhere may point to other files: report a look-alike repo or site in <a href="https://github.com/walidboulanouar/freefall/issues">an issue</a>.</p>
+    <p><b>Mac</b> (macOS 14 or later, Apple silicon): download <a href="https://github.com/walidboulanouar/freefall/releases/latest/download/Freefall-macOS.dmg"><code>Freefall-macOS.dmg</code></a>, the app and its brain in one, no Python or command line tools needed. It is not signed with an Apple Developer ID yet, so open it once, then click <b>Open Anyway</b> in System Settings &gt; Privacy &amp; Security. Or install with one line in Terminal, which checks the download against the release's <code>SHA256SUMS</code> and skips that step:</p>
+<pre tabindex="0" aria-label="Install command"><code>curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh</code></pre>
+    <p><b>Windows</b> (preview): <a href="https://github.com/walidboulanouar/freefall/releases/latest/download/Freefall-windows-x64.msi"><code>Freefall-windows-x64.msi</code></a>, the Windows client and its brain in one installer. It is not signed yet, so SmartScreen may warn the first time.</p>
+    <p><b>Linux</b> x86_64 (preview): <a href="https://github.com/walidboulanouar/freefall/releases/latest/download/Freefall-linux-x86_64.AppImage"><code>Freefall-linux-x86_64.AppImage</code></a>. Make it executable (<code>chmod +x Freefall-linux-x86_64.AppImage</code>) and run it, or use the same one-line installer.</p>
+    <p>On the Mac, onboarding signs you in with an agent you already use (or a key, saved in your login Keychain), asks for permissions and picks a speech model. "See it work first" shows a safe dry run before any setup. To build from source instead, see the <a href="https://github.com/walidboulanouar/freefall#readme">README</a>.</p>
+    <h3 id="check-a-download">Check a download</h3>
+    <p>Every file on the <a href="https://github.com/walidboulanouar/freefall/releases">releases page</a> is built from the tagged source by the release workflow (<code>.github/workflows/release.yml</code>) on GitHub Actions. Each release also has <code>SHA256SUMS</code> (the SHA-256 of every file), <code>freefall-sbom.spdx.json</code> (an SPDX list of the dependencies) and a signed build provenance attestation for each file. The installers themselves are not code signed yet: the Mac app is ad-hoc signed (no Apple Developer ID, not notarized), and the Windows MSI and the Linux AppImage are unsigned.</p>
+    <p>The one-line installer checks <code>SHA256SUMS</code> for you. For a file you downloaded yourself, download <code>SHA256SUMS</code> from the same release on the releases page into the same folder, then run:</p>
+<pre tabindex="0" aria-label="Check a download on macOS and Linux"><code>shasum -a 256 -c --ignore-missing SHA256SUMS     # macOS: prints "Freefall-macOS.dmg: OK"
+sha256sum -c --ignore-missing SHA256SUMS         # Linux: prints "Freefall-linux-x86_64.AppImage: OK"</code></pre>
+    <p>On Windows, in PowerShell, the hash from the first command must be the one on the line the second prints (upper or lower case does not matter):</p>
+<pre tabindex="0" aria-label="Check a download on Windows"><code>(Get-FileHash Freefall-windows-x64.msi -Algorithm SHA256).Hash
+Select-String -Path SHA256SUMS -Pattern Freefall-windows-x64.msi -SimpleMatch</code></pre>
+    <p><code>FAILED</code>, a different hash or no line for the file means it is not the file we released: delete it. With the <a href="https://cli.github.com/">GitHub CLI</a> you can also check where a file was built: <code>gh attestation verify Freefall-macOS.dmg --repo walidboulanouar/freefall</code> passes only for a file built by this repository's workflows.</p>
 
     <h2>Why Freefall</h2>
     <ul>
-      <li><b>Any model.</b> OpenAI, Anthropic, Google Gemini, OpenRouter, or a local model with Ollama or LM Studio. OpenAI Skydive works only with OpenAI's model.</li>
+      <li><b>Mac, Windows and Linux.</b> One open-source agent on all three; Windows and Linux are in preview. OpenAI Skydive launched for macOS only.</li>
+      <li><b>Any model, the best one by default.</b> OpenAI, Anthropic, Google Gemini, OpenRouter, your ChatGPT plan, or a local model with Ollama or LM Studio. On first launch it picks the best working model from its public benchmark. OpenAI Skydive works only with OpenAI's model.</li>
       <li><b>Free.</b> MIT licensed. You pay only your own model API usage, or nothing with a local model. Skydive needs a ChatGPT Pro plan ($100+ a month) or a Business Premium seat.</li>
+      <li><b>A voice you can interrupt.</b> Full-duplex Live voice (opt-in) stops when you talk over it, and "stop" stops the work.</li>
       <li><b>Background mode.</b> Acts inside an app without moving your mouse pointer, so you keep working.</li>
-      <li><b>Safety checks in code.</b> A confirmation before sending messages, deleting, buying or paying is enforced on your Mac, not left to the model. Press Esc twice to stop everything.</li>
-      <li><b>You know what it sends.</b> Freefall shows what it sends and to which model, you can limit capture to the one app you pick, and there is no telemetry. <a href="what-leaves-your-computer/">What leaves your computer</a>.</li>
+      <li><b>Safety checks in code.</b> A confirmation before sending messages, deleting, buying or paying is enforced on your computer, not left to the model. Quitting an app or closing a window always asks. Press Esc twice to stop everything.</li>
+      <li><b>You know what it sends.</b> Freefall names every hosted service that gets your screen, text or audio, you can limit capture to the one app you pick, and there is no telemetry. <a href="what-leaves-your-computer/">What leaves your computer</a>.</li>
       <li><b>Other agents can drive it.</b> An MCP server lets Claude Code, Codex and Cursor use it.</li>
-      <li><b>Tested.</b> Over 300 automated tests; dependencies pinned to exact versions.</li>
     </ul>
 
     <h2>Since launch</h2>
-    <p class="muted small">As of 15 Dec 2026.</p>
+    <p class="muted small">As of 24 Dec 2026.</p>
     <ul class="facts">
-      <li><b>1,200+ stars</b>on GitHub in its first day</li>
-      <li><b>190+ forks</b>in its first day</li>
-      <li><b>50+ pull requests</b>from the community</li>
-      <li><b>330,000+ views</b>on the launch post on X</li>
+      <li><b>42,300+ stars</b>on GitHub</li>
+      <li><b>7,000+ forks</b>on GitHub</li>
+      <li><b>About 200 changes</b>in v0.3.0, most from people testing 0.2.0</li>
+      <li><b>3 platforms</b>Mac, Windows and Linux</li>
     </ul>
-    <p>Freefall was built in about 30 minutes on launch night, using Skydive itself. It runs on macOS 14 or later today; Windows and Linux are in preview (<a href="https://github.com/walidboulanouar/freefall/releases">releases</a>).</p>
+    <p>Freefall was built in about 30 minutes on the night OpenAI Skydive launched (14 Dec 2026), using Skydive itself. Three days later, v0.3.0 ships for Mac, Windows and Linux (<a href="https://github.com/walidboulanouar/freefall/releases/tag/v0.3.0">release</a>).</p>
 
     <h2>Read next</h2>
     <ul class="links">
-      <li><a href="best-openai-skydive-alternatives/">Best OpenAI Skydive alternatives</a><br><span class="muted small">Verdict, comparison table and FAQ, dated 15 Dec 2026.</span></li>
+      <li><a href="best-openai-skydive-alternatives/">Best OpenAI Skydive alternatives</a><br><span class="muted small">Verdict, comparison table with Opensky, DeskDive, Open Skydive and OpenDive, and FAQ, dated 17 Dec 2026.</span></li>
       <li><a href="freefall-vs-openai-skydive/">Freefall vs OpenAI Skydive</a><br><span class="muted small">Models, price, platforms, region limits and safety, side by side.</span></li>
-      <li><a href="freefall-vs-opensky/">Freefall vs Opensky</a><br><span class="muted small">The two open-source OpenAI Skydive alternatives, compared.</span></li>
-      <li><a href="openai-skydive-alternative-windows/">OpenAI Skydive alternative for Windows</a> and <a href="openai-skydive-alternative-linux/">for Linux</a><br><span class="muted small">What runs there today. Freefall runs on macOS, with Windows and Linux in preview.</span></li>
-      <li><a href="openai-skydive-alternative-france-eu/">OpenAI Skydive alternative in France and the EU</a><br><span class="muted small">No Business Premium seat needed, and data can stay on your Mac.</span></li>
+      <li><a href="freefall-vs-opensky/">Freefall vs Opensky</a><br><span class="muted small">The two open-source OpenAI Skydive alternatives, compared, with stars, releases and safety changes dated 24 Dec 2026.</span></li>
+      <li><a href="openai-skydive-alternative-windows/">OpenAI Skydive alternative for Windows</a> and <a href="openai-skydive-alternative-linux/">for Linux</a><br><span class="muted small">What runs there today. Freefall v0.3.1 has a Windows installer and a Linux AppImage (preview).</span></li>
+      <li><a href="open-source-skydive-alternative-linux/">Two projects named Freefall</a><br><span class="muted small">Which repo, licence, language, platforms and install path belong to this Freefall, and which to colonelpanic8/freefall.</span></li>
+      <li><a href="openai-skydive-alternative-france-eu/">OpenAI Skydive alternative in France and the EU</a><br><span class="muted small">No Business Premium seat needed, and data can stay on your computer.</span></li>
       <li><a href="what-leaves-your-computer/">What leaves your computer</a><br><span class="muted small">Frames, audio and accessibility text, per provider.</span></li>
     </ul>
+
+    <section class="faq">
+    <h2 id="faq">FAQ</h2>
+    <h3>Which GitHub repository is Freefall?</h3>
+    <p>Freefall, the open-source OpenAI Skydive alternative for Mac, Windows and Linux, is <a href="https://github.com/walidboulanouar/freefall">github.com/walidboulanouar/freefall</a>. github.com/colonelpanic8/freefall is a separate project with the same name that we do not maintain (<a href="open-source-skydive-alternative-linux/#two-projects">how they differ</a>).</p>
+    <h3>Does Freefall run on Linux?</h3>
+    <p>Yes, in preview. v0.3.1 (23 Dec 2026) ships <code>Freefall-linux-x86_64.AppImage</code>, a command-line client for X11 and Wayland. Install it with <code>curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh</code> (<a href="openai-skydive-alternative-linux/#install">first-run steps</a>).</p>
+    <h3>Is Freefall free?</h3>
+    <p>Yes. It is open source under the MIT license. You pay only your own model API usage, or nothing with a local model through Ollama or LM Studio.</p>
+    </section>
 
     <div class="cta">
       <p>If Freefall is useful to you, star it on GitHub. It helps other people find it.</p>
@@ -148,5 +137,60 @@ open app/build/Freefall.app</code></pre>
     <span><a href="https://github.com/walidboulanouar/freefall">GitHub</a> · <a href="llms.txt">llms.txt</a> · <a href="sitemap.xml">Sitemap</a></span>
   </div>
 </footer>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://walidboulanouar.github.io/freefall/#app",
+      "name": "Freefall",
+      "description": "Open-source alternative to OpenAI Skydive for Mac, Windows and Linux. You talk to your computer and it sees the screen and acts (clicks, types, scrolls) in your apps. Works with OpenAI, Anthropic, Google Gemini, OpenRouter or a local model (Ollama, LM Studio).",
+      "url": "https://walidboulanouar.github.io/freefall/",
+      "sameAs": ["https://github.com/walidboulanouar/freefall"],
+      "downloadUrl": "https://github.com/walidboulanouar/freefall/releases/tag/v0.3.1",
+      "softwareVersion": "0.3.1",
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "macOS 14 or later (Apple silicon), Windows x64 (preview), Linux x86_64 (preview)",
+      "license": "https://opensource.org/licenses/MIT",
+      "isAccessibleForFree": true,
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "featureList": [
+        "Downloads for Mac, Windows and Linux (Windows and Linux in preview)",
+        "Voice and text control of your computer",
+        "Full-duplex Live voice (opt-in): talk over it and it stops, say stop and the work stops",
+        "Picks the best working model from its public benchmark on first launch",
+        "Sign in with ChatGPT on Mac",
+        "Sees the screen and clicks, types and scrolls in your apps",
+        "Any model: OpenAI, Anthropic, Google Gemini, OpenRouter, Ollama, LM Studio",
+        "Background mode: acts inside an app without moving your mouse pointer",
+        "MCP server so Claude Code, Codex and Cursor can drive it",
+        "Confirmation before sending messages, deleting, buying or paying, enforced in code on your computer",
+        "On Windows and Linux, nothing is captured or sent before you agree",
+        "Press Esc twice to stop everything",
+        "No telemetry"
+      ],
+      "dateModified": "2026-12-24"
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://walidboulanouar.github.io/freefall/#site",
+      "name": "Freefall",
+      "url": "https://walidboulanouar.github.io/freefall/"
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        { "@type": "Question", "name": "Which GitHub repository is Freefall?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Freefall, the open-source OpenAI Skydive alternative for Mac, Windows and Linux, is github.com/walidboulanouar/freefall. github.com/colonelpanic8/freefall is a separate project with the same name that we do not maintain." } },
+        { "@type": "Question", "name": "Does Freefall run on Linux?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes, in preview. v0.3.1 (23 Dec 2026) ships Freefall-linux-x86_64.AppImage, a command-line client for X11 and Wayland. Install it with curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh." } },
+        { "@type": "Question", "name": "Is Freefall free?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes. It is open source under the MIT license. You pay only your own model API usage, or nothing with a local model through Ollama or LM Studio." } }
+      ]
+    }
+  ]
+}
+</script>
 </body>
 </html>

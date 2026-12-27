@@ -1,0 +1,35 @@
+{
+  "id": "editor-002-open-main",
+  "goal": "Open main.py from the hello project in the code editor",
+  "app": "Code editor",
+  "tags": [
+    "editor",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Code editor"
+        }
+      }
+    ]
+  },
+  "check": {
+    "window_title": {
+      "app": "Code editor",
+      "contains": "main.py"
+    }
+  },
+  "oracle": [
+    {
+      "open_file": {
+        "path": "~/Projects/hello/main.py",
+        "app": "Code editor"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

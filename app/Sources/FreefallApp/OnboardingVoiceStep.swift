@@ -28,9 +28,12 @@ extension OnboardingView {
 
             speechModelList
 
-            OBSwitch(title: "Also speak replies", detail: "Off by default. Answers are always written on screen; this reads them out loud too.",
-                     isOn: $state.voiceOn, hint: "Turns spoken replies on or off. Answers stay written on screen either way.")
-            if state.voiceOn {
+            // Freefall does not speak back in this version: no switch that would do nothing.
+            if Freefall.voiceOutput {
+                OBSwitch(title: "Also speak replies", detail: "Off by default. Answers are always written on screen; this reads them out loud too.",
+                         isOn: $state.voiceOn, hint: "Turns spoken replies on or off. Answers stay written on screen either way.")
+            }
+            if Freefall.voiceOutput && state.voiceOn {
                 HStack(spacing: 12) {
                     OBSegments(label: "Reply voice", options: [(SpeechSettings.Engine.system, "On this Mac"), (.openai, "OpenAI")],
                                selection: Binding(get: { state.voiceEngine }, set: { e in
@@ -85,7 +88,7 @@ extension OnboardingView {
     var speechNote: String {
         state.speechModel.isEmpty
             ? "Nothing downloads until you pick a model. You can continue without one and pick it later in Settings > Voice."
-            : "Your voice stays on this Mac. The text of what you say still goes to your model."
+            : "Your voice stays on this Mac, so Live mode stays off. The text of what you say still goes to your model."
     }
 
     func speechRow(_ m: LocalSpeechModel) -> some View {

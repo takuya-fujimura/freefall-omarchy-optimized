@@ -24,6 +24,7 @@ struct SettingsView: View {
     @ViewState var pane: Pane? = .general
     @StateObject var mic = MicrophonePermission()
     @StateObject var appNotes = AppNotesModel()
+    @ViewState var reportNote: String?
     @ViewState var noteApp = ""
     @ViewState var noteText = ""
     /// The app whose notes Remove is about to delete (asks first).
@@ -125,7 +126,7 @@ struct SettingsView: View {
             Toggle(isOn: $state.confirmRisky) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Ask before sending, deleting, paying or entering a password")
-                    Text("Everything else runs without asking. Off: Freefall never asks.").font(T.callout).foregroundStyle(P.ink2)
+                    Text("Off: Freefall asks only before quitting an app or closing a window or tab.").font(T.callout).foregroundStyle(P.ink2)
                 }
             }
             Stepper(value: $state.countdown, in: 1...10) {
@@ -157,11 +158,24 @@ struct SettingsView: View {
                 HStack(spacing: 8) {
                     statusDot
                     TextField("", text: $state.brainURL).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 230)
-                    if case .unreachable = state.status { Button("Retry") { state.connect() } }
+                    if state.offersRetry { Button("Retry") { state.connect() } }
                 }
+            }
+            if let remote = state.remoteBrainNote, state.brainNote?.hasPrefix(remote) != true {
+                Label(remote, systemImage: "network").font(T.callout).foregroundStyle(P.ink)
             }
             if let note = state.brainNote {
                 Text(note).font(T.callout).foregroundStyle(P.ink2).textSelection(.enabled)
+            }
+            if let host = state.lanHostAwaitingAllow {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Plain ws:// to \(host) is unencrypted: anyone on your network could see your screen frames.")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                    Button("Allow plain ws:// to \(host)") {
+                        state.allowedLANBrainHost = host
+                        state.connect()
+                    }
+                }
             }
             Toggle(isOn: $state.autoStartBrain) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -174,7 +188,7 @@ struct SettingsView: View {
                 HStack {
                     Picker("", selection: Binding(get: { state.provider }, set: { name in
                         state.provider = name
-                        state.model = BrainLaunch.provider(named: name).defaultModel
+                        state.model = ModelChoice.preselectedModel(provider: name)
                         state.brainSettingsChanged()
                     })) {
                         ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
@@ -183,6 +197,7 @@ struct SettingsView: View {
                         .onSubmit { state.brainSettingsChanged() }
                 }
             }
+            ModelPicksNote(provider: state.provider, model: state.model)
             ChatGPTPlanRow(state: state)
         }
     }
@@ -268,15 +283,25 @@ struct SettingsView: View {
             Section(header: FormHeader("What the model sees")) {
                 Toggle("Let the model see Freefall", isOn: $state.letModelSeeFreefall)
                 Text("Off: the buddy, pills and popover are hidden from screen capture.").font(T.callout).foregroundStyle(P.ink2)
+                Toggle("Hide password managers", isOn: $state.hidePasswordManagers)
+                Text("On: the visible part of 1Password, Bitwarden, KeePassXC, Dashlane, LastPass, Proton Pass, Keychain Access, Passwords and password prompt windows is black in every frame. Browser extension popups are not covered.")
+                    .font(T.callout).foregroundStyle(P.ink2)
             }
             memorySection
             appNotesSection
             Section(header: FormHeader("Permissions")) {
-                permissionRow("Screen Recording", CGPreflightScreenCaptureAccess()) {
+                let granted = state.currentPermissions()
+                permissionRow("Screen Recording", granted.screenRecordingWorks) {
                     PermissionsModel.open("Privacy_ScreenCapture")
                 }
-                permissionRow("Accessibility", AXIsProcessTrusted()) {
+                permissionRow(ControlPermission.name(), granted.accessibility) {
                     PermissionsModel.open("Privacy_Accessibility")
+                }
+                if let note = ControlPermission.note() {
+                    Text(note).font(T.callout).foregroundStyle(P.ink2)
+                }
+                if let stale = InputReadiness.staleGrantNote(granted) {
+                    Text(stale).font(T.callout).foregroundStyle(P.ink2)
                 }
                 permissionRow("Microphone", mic.status == .authorized,
                               button: mic.status == .notDetermined ? "Allow" : "Open") {
@@ -364,6 +389,11 @@ struct SettingsView: View {
                         Text("Voice stays on this Mac")
                         Text("Your speech is turned into text by a Whisper server on this Mac (\(BrainLaunch.Voice.localURL)), never sent to a cloud service. The text of your request still goes to the model you picked. Live mode stays off while this is on, because it streams your voice to its model. Set up the server once: the README section Voice that stays on your Mac.")
                             .font(T.callout).foregroundStyle(P.ink2)
+                        if let m = LocalSpeechModel.named(state.speechModel) {
+                            // The model wins over this switch, so off here does not mean Live can start.
+                            Text("\(m.name) is picked below, in Speech recognition. Live mode stays off while it is, even with this switch off.")
+                                .font(T.callout).foregroundStyle(P.ink2)
+                        }
                     }
                 }
                 Picker("Language", selection: Binding(get: { state.voiceLanguage }, set: { code in
@@ -376,52 +406,57 @@ struct SettingsView: View {
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             SpeechRecognitionSection(state: state)
-            Section(header: FormHeader("Spoken replies")) {
-                Toggle(isOn: $state.voiceOn) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Speak replies")
-                        Text("Off by default. Answers are always written on screen; this reads them out loud too.")
-                            .font(T.callout).foregroundStyle(P.ink2)
-                    }
-                }
-                Picker("Voice engine", selection: $state.voiceEngine) {
-                    Text("On this Mac").tag(SpeechSettings.Engine.system)
-                    Text("OpenAI (cloud)").tag(SpeechSettings.Engine.openai)
-                }
-                .disabled(!state.voiceOn)
-                .onChange(of: state.voiceEngine) { _, _ in state.voiceName = "" }
-                Picker("Voice", selection: $state.voiceName) {
-                    Text("Default").tag("")
-                    if state.voiceEngine == .system {
-                        ForEach(SystemSpeech.voices, id: \.id) { v in Text(v.name).tag(v.id) }
-                    } else {
-                        ForEach(SpeechSettings.cloudVoices, id: \.self) { Text($0.capitalized).tag($0) }
-                    }
-                }
-                .disabled(!state.voiceOn)
-                HStack {
-                    Text("Rate").accessibilityHidden(true)
-                    Spacer()
-                    Text("Slow").font(T.caption).foregroundStyle(P.ink3)
-                    Slider(value: $state.voiceRate, in: 0...1).frame(width: 150)
-                        .accessibilityLabel("Speech rate")
-                    Text("Fast").font(T.caption).foregroundStyle(P.ink3)
-                }
-                .disabled(!state.voiceOn)
-                LabeledContent("Test") {
-                    Button("Play a test reply") { state.playTestReply() }
-                        .accessibilityHint("Speaks one sample line in the chosen voice. No microphone needed.")
-                }
-                .disabled(!state.voiceOn)
-                Text(state.voiceEngine == .system
-                     ? "Spoken on this Mac: no key, nothing leaves your computer. The talk keys or Esc stop it at once."
-                     : (KeychainStore.has(account: "OPENAI_API_KEY")
-                        ? "Each reply's text goes to OpenAI with your OpenAI key and plays as it streams. The talk keys or Esc stop it at once."
-                        : "Needs an OpenAI key (Settings > Models). Until then replies are spoken on this Mac."))
-                    .font(T.callout).foregroundStyle(P.ink2)
-            }
+            // Only chooses an output voice: hidden while Freefall does not speak back.
+            if Freefall.voiceOutput { spokenReplies }
         }
         .onAppear { microphoneList = state.microphones.inputDevices() }
+    }
+
+    @ViewBuilder var spokenReplies: some View {
+        Section(header: FormHeader("Spoken replies")) {
+            Toggle(isOn: $state.voiceOn) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Speak replies")
+                    Text("Off by default. Answers are always written on screen; this reads them out loud too.")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                }
+            }
+            Picker("Voice engine", selection: $state.voiceEngine) {
+                Text("On this Mac").tag(SpeechSettings.Engine.system)
+                Text("OpenAI (cloud)").tag(SpeechSettings.Engine.openai)
+            }
+            .disabled(!state.voiceOn)
+            .onChange(of: state.voiceEngine) { _, _ in state.voiceName = "" }
+            Picker("Voice", selection: $state.voiceName) {
+                Text("Default").tag("")
+                if state.voiceEngine == .system {
+                    ForEach(SystemSpeech.voices, id: \.id) { v in Text(v.name).tag(v.id) }
+                } else {
+                    ForEach(SpeechSettings.cloudVoices, id: \.self) { Text($0.capitalized).tag($0) }
+                }
+            }
+            .disabled(!state.voiceOn)
+            HStack {
+                Text("Rate").accessibilityHidden(true)
+                Spacer()
+                Text("Slow").font(T.caption).foregroundStyle(P.ink3)
+                Slider(value: $state.voiceRate, in: 0...1).frame(width: 150)
+                    .accessibilityLabel("Speech rate")
+                Text("Fast").font(T.caption).foregroundStyle(P.ink3)
+            }
+            .disabled(!state.voiceOn)
+            LabeledContent("Test") {
+                Button("Play a test reply") { state.playTestReply() }
+                    .accessibilityHint("Speaks one sample line in the chosen voice. No microphone needed.")
+            }
+            .disabled(!state.voiceOn)
+            Text(state.voiceEngine == .system
+                 ? "Spoken on this Mac: no key, nothing leaves your computer. The talk keys or Esc stop it at once."
+                 : (KeychainStore.has(account: "OPENAI_API_KEY")
+                    ? "Each reply's text goes to OpenAI with your OpenAI key and plays as it streams. The talk keys or Esc stop it at once."
+                    : "Needs an OpenAI key (Settings > Models). Until then replies are spoken on this Mac."))
+                .font(T.callout).foregroundStyle(P.ink2)
+        }
     }
 
     @ViewState var launchAtLogin = false
@@ -507,11 +542,16 @@ struct SettingsView: View {
             }
             Picker("App", selection: $noteApp) {
                 Text("Choose a running app").tag("")
-                ForEach(appNotes.choices, id: \.self) { Text($0).tag($0) }
+                ForEach(AppNotesModel.noteChoices(running: appNotes.choices,
+                                                  saved: appNotes.answer.appNames,
+                                                  selected: noteApp), id: \.self) { Text($0).tag($0) }
             }
             TextField("Note", text: $noteText, prompt: Text("One line, up to 200 characters"))
             Button("Add note") {
-                appNotes.add(app: noteApp, note: noteText) { ok in if ok { noteText = "" } }
+                let app = noteApp, note = noteText
+                appNotes.add(app: app, note: note) { ok in
+                    if ok, noteApp == app, noteText == note { noteText = "" }
+                }
             }
             .disabled(appNotes.working || noteApp.isEmpty || noteText.trimmingCharacters(in: .whitespaces).isEmpty)
             if let why = appNotes.error { Text(why).font(T.callout).foregroundStyle(.red) }
@@ -545,6 +585,13 @@ struct SettingsView: View {
                         Text("Version \(Freefall.version). Open source, model-agnostic.").font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
+            }
+            Section(header: FormHeader("Something not working?")) {
+                HStack {
+                    Button("Copy a report") { reportNote = state.pasteboard.write(state.diagnosticReport()) ? "Copied" : "Could not copy" }
+                    if let reportNote { Text(reportNote).font(T.caption).foregroundStyle(P.ink2) }
+                }
+                Text(DiagnosticReport.contents).font(T.callout).foregroundStyle(P.ink2)
             }
         }
     }

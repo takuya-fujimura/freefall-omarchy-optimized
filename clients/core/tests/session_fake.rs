@@ -3,9 +3,11 @@
 
 use std::time::{Duration, Instant};
 
+use freefall_client_core::backend::{AxAction, Input};
 use freefall_client_core::fakes::{self, FakeHandles};
 use freefall_client_core::media;
-use freefall_client_core::privacy::{AxNode, CaptureScope, TargetBinding};
+use freefall_client_core::plan::PlannedEvent;
+use freefall_client_core::privacy::{self, AxNode, CaptureScope, TargetBinding};
 use freefall_client_core::protocol::*;
 use freefall_client_core::safety::{ConfirmPolicy, Decision, UserEvent, UserEventKind};
 use freefall_client_core::transport::{Incoming, MemTransport, Transport, mem_pair};
@@ -50,6 +52,14 @@ impl Brain {
 }
 
 fn session(mode: Mode, private: bool) -> (Client<MemTransport>, Brain, FakeHandles) {
+    session_with(mode, private, |_| {})
+}
+
+fn session_with(
+    mode: Mode,
+    private: bool,
+    tweak: impl FnOnce(&mut ClientConfig),
+) -> (Client<MemTransport>, Brain, FakeHandles) {
     let (client_end, brain_end) = mem_pair();
     let (backends, handles) = fakes::backends(private.then_some(APP));
     let mut cfg = ClientConfig::new("freefall-test/0.1");
@@ -61,6 +71,7 @@ fn session(mode: Mode, private: bool) -> (Client<MemTransport>, Brain, FakeHandl
             name: "FixtureApp".into(),
         };
     }
+    tweak(&mut cfg);
     let mut brain = Brain(brain_end);
     brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
     let mut c = Client::new(cfg, client_end, backends);
@@ -91,6 +102,52 @@ fn button(title: &str, rect: [i64; 4], enabled: bool) -> AxNode {
 }
 
 #[test]
+fn password_manager_windows_are_hidden_from_every_frame_unless_turned_off() {
+    // A 1Password-like window over the FixtureApp window, and one off the display.
+    let vault = [200.0, 150.0, 300.0, 200.0];
+    for private in [false, true] {
+        let (mut c, mut brain, h) = session(Mode::DryRun, private);
+        h.password_managers
+            .borrow_mut()
+            .extend([vault, [5000.0, 0.0, 10.0, 10.0]]);
+        assert!(c.capture_once().unwrap());
+        brain.expect("media");
+        assert_eq!(h.plans.borrow().last().unwrap().hide, vec![vault], "private={private}");
+        let target = if private { Some(APP.pid) } else { None };
+        assert_eq!(h.plans.borrow().last().unwrap().target_pid, target, "private={private}");
+        assert_eq!(
+            *h.password_manager_targets.borrow(),
+            vec![target, target],
+            "the session and the after-grab read use the plan's target, private={private}"
+        );
+    }
+    let (mut c, mut brain, h) = session_with(Mode::DryRun, false, |cfg| cfg.hide_password_managers = false);
+    h.password_managers.borrow_mut().push(vault);
+    h.opens_during_grab.borrow_mut().push([0.0, 0.0, 50.0, 50.0]);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    assert!(h.plans.borrow().last().unwrap().hide.is_empty());
+    assert!(
+        h.hidden.borrow().last().unwrap().is_empty(),
+        "turned off: nothing read after the grab either"
+    );
+}
+
+#[test]
+fn a_password_manager_that_opens_during_the_grab_is_hidden_too() {
+    // The list is read before the grab and again after it: a window that
+    // came up in between is blacked out in this frame, not the next one.
+    let (vault, prompt) = ([200.0, 150.0, 300.0, 200.0], [600.0, 100.0, 200.0, 120.0]);
+    let (mut c, mut brain, h) = session(Mode::DryRun, false);
+    h.password_managers.borrow_mut().push(vault);
+    h.opens_during_grab.borrow_mut().push(prompt);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    assert_eq!(h.plans.borrow().last().unwrap().hide, vec![vault]);
+    assert_eq!(*h.hidden.borrow().last().unwrap(), vec![vault, vault, prompt]);
+}
+
+#[test]
 fn frames_say_they_were_captured_after_the_inputs_before_them() {
     // The brain's settle counts a frame captured after a command's `at` as
     // showing that command, even when the frame beats the acknowledgement.
@@ -110,6 +167,36 @@ fn frames_say_they_were_captured_after_the_inputs_before_them() {
     let ts = brain.expect("media")["ts"].as_f64().unwrap();
     let captured = brain.expect("media.frame.meta")["captured"].as_f64().unwrap();
     assert!(at < captured && captured <= ts, "{at} < {captured} <= {ts}");
+}
+#[test]
+fn keyboard_and_text_commands_do_not_require_a_frame_mapping() {
+    let (mut c, mut brain, h) = session(Mode::DryRun, false);
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "type", "line": "type \"abc\"", "frame_seq": 9999, "mode": "dry-run"},
+            {"cmd_id": "press", "line": "press win", "frame_seq": 9999, "mode": "dry-run"},
+            {"cmd_id": "hold", "line": "hold shift", "frame_seq": 9999, "mode": "dry-run"},
+            {"cmd_id": "release", "line": "release shift", "frame_seq": 9999, "mode": "dry-run"},
+            {"cmd_id": "click", "line": "click 10 20", "frame_seq": 9999, "mode": "dry-run"}
+        ]),
+    );
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    assert_eq!(r[0]["observed"]["planned"], json!(["unicode 3 chars"]));
+    assert_eq!(r[1]["ok"], json!(true), "{r:?}");
+    assert_eq!(r[1]["observed"]["planned"], json!(["key_down cmd", "key_up cmd"]));
+    assert_eq!(r[2]["ok"], json!(true), "{r:?}");
+    assert_eq!(r[2]["observed"]["planned"], json!(["key_down shift"]));
+    assert_eq!(r[3]["ok"], json!(true), "{r:?}");
+    assert_eq!(r[3]["observed"]["planned"], json!(["key_up shift"]));
+    let pointer = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "click", "line": "click 10 20", "frame_seq": 9999, "mode": "dry-run"}]),
+    );
+    assert_eq!(pointer[0]["error"], json!("no_frame_mapping"));
+    assert!(h.posted.borrow().is_empty(), "dry-run never posts input");
 }
 
 #[test]
@@ -265,6 +352,59 @@ fn private_background_session_acts_on_the_target_without_the_pointer() {
 }
 
 #[test]
+fn background_refuses_focus_stealing_element_lines_and_says_why() {
+    // #747: in Background mode a focus line, or a press on a text field (which
+    // focuses it), would pull the target to the front. The client refuses it
+    // before the backend is called, and the refusal goes back to the brain as
+    // a failed result with a reason, never dropped.
+    let (mut c, mut brain, h) = session(Mode::Background, true);
+    let field = AxNode {
+        role: "field".into(),
+        title: Some("Name".into()),
+        enabled: true,
+        owner: Some(APP),
+        rect: [300, 400, 200, 30],
+        ..Default::default()
+    };
+    h.tree
+        .borrow_mut()
+        .extend([button("Search", [600, 300, 80, 30], true), field]);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    let table = brain.expect("ax.elements");
+    assert_eq!(table["elements"][0]["title"], json!("Search"));
+    assert_eq!(table["elements"][1]["role"], json!("field"));
+
+    let el = |n| json!({"table": "t1", "n": n});
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "c1", "line": "focus #1", "frame_seq": 1, "mode": "background", "element": el(1)},
+            {"cmd_id": "c2", "line": "press #2", "frame_seq": 1, "mode": "background", "element": el(2)},
+            {"cmd_id": "c3", "line": "focus #2", "frame_seq": 1, "mode": "background", "element": el(2)},
+            {"cmd_id": "c4", "line": "press #1", "frame_seq": 1, "mode": "background", "element": el(1)},
+            {"cmd_id": "c5", "line": "type #2 \"Ada\"", "frame_seq": 1, "mode": "background", "element": el(2)},
+        ]),
+    );
+    assert_eq!(r.len(), 5, "every line gets a result: {r:?}");
+    for (i, id) in ["c1", "c2", "c3"].iter().enumerate() {
+        assert_eq!(r[i]["cmd_id"], json!(id));
+        assert_eq!(r[i]["ok"], json!(false), "{id} is refused: {}", r[i]);
+        let why = r[i]["error"].as_str().expect("a refusal carries its reason");
+        assert!(why.starts_with("background_focus: "), "{why}");
+        assert!(why.contains("Drive mode"), "the reason says what to do instead: {why}");
+    }
+    // Pressing a button and typing into a field still run in Background.
+    assert_eq!(r[3]["observed"]["via"], json!("ax-press"));
+    assert_eq!(r[4]["observed"]["via"], json!("ax-insert"));
+    let acted = h.acted.borrow();
+    assert_eq!(acted.len(), 2, "the refused lines never reached the backend: {acted:?}");
+    assert!(acted.iter().all(|(_, a)| *a != AxAction::Focus));
+}
+
+#[test]
 fn private_capture_stops_for_good_when_the_pid_is_reused() {
     let (mut c, mut brain, h) = session(Mode::DryRun, true);
     assert!(c.capture_once().unwrap());
@@ -402,6 +542,94 @@ fn windows_private_session_announces_the_selected_display_before_the_first_frame
     );
     assert_eq!(r[0]["observed"]["planned"][0], "mouse_move -1269.5 -189.5");
     assert!(h.posted.borrow().is_empty());
+}
+
+#[test]
+fn each_capture_cycle_reads_the_live_display_layout() {
+    // Public #748: a monitor moved after startup. The session refreshes the
+    // layout before it reads bounds, so the frame's region follows the
+    // monitor instead of the startup coordinates (Private mode found no
+    // target window there before).
+    use freefall_client_core::backend::{Capture, Frame};
+    use freefall_client_core::privacy::{CapturePlan, WindowInfo};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct Moving {
+        inner: fakes::FakeCapture,
+        /// Where the OS has the monitor now; `live` catches up on refresh.
+        os: Rc<Cell<[f64; 2]>>,
+        live: [f64; 2],
+    }
+
+    impl Capture for Moving {
+        fn refresh(&mut self) {
+            self.live = self.os.get();
+        }
+        fn displays(&self) -> Vec<DisplayInfo> {
+            vec![DisplayInfo {
+                origin: self.live,
+                ..self.inner.display.clone()
+            }]
+        }
+        fn display_bounds(&self, _display: u32) -> Option<[f64; 4]> {
+            let d = &self.inner.display;
+            Some([self.live[0], self.live[1], d.width_pt, d.height_pt])
+        }
+        fn windows(&self) -> Vec<WindowInfo> {
+            // Windows are always read live, as on Windows.
+            let o = self.os.get();
+            vec![WindowInfo {
+                owner: APP,
+                rect: [o[0] + 10.0, o[1] + 10.0, 400.0, 300.0],
+                on_screen: true,
+            }]
+        }
+        fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
+            self.inner.grab(display, plan)
+        }
+    }
+
+    let os = Rc::new(Cell::new([0.0, 0.0]));
+    let (client_end, brain_end) = mem_pair();
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "test"}));
+    let (mut backends, _h) = fakes::backends(Some(APP));
+    backends.capture = Box::new(Moving {
+        inner: fakes::FakeCapture {
+            owner: Some(APP),
+            ..Default::default()
+        },
+        os: os.clone(),
+        live: [0.0, 0.0],
+    });
+    let mut cfg = ClientConfig::new("freefall-windows/0.1");
+    cfg.scope = CaptureScope::Private {
+        display: 1,
+        binding: APP,
+        name: "FixtureApp".into(),
+    };
+    let mut c = Client::new(cfg, client_end, backends);
+    c.start(T).unwrap();
+    brain.expect("session.create");
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    assert_eq!(
+        brain.expect("media.frame.meta")["region"],
+        json!([2.0, 2.0, 416.0, 316.0])
+    );
+    brain.expect("ax.elements");
+
+    // The user moves the monitor 1280 points right and 200 down. The
+    // window keeps its place on it; the region (8 points of padding)
+    // follows.
+    os.set([1280.0, 200.0]);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    assert_eq!(
+        brain.expect("media.frame.meta")["region"],
+        json!([1282.0, 202.0, 416.0, 316.0])
+    );
 }
 
 #[test]
@@ -756,4 +984,598 @@ fn stop_cuts_a_wait_short_and_drops_what_follows() {
     let posted: Vec<String> = h.posted.borrow().iter().map(|(_, e)| e.to_string()).collect();
     let once = ["key_down shift", "key_up shift"];
     assert_eq!(posted, [once, once].concat(), "never `press a`");
+}
+
+/// Accept a move between refusals. Leave input classification to the session.
+struct OffTargetInput {
+    inner: Box<dyn Input>,
+    error: &'static str,
+}
+
+impl Input for OffTargetInput {
+    fn name(&self) -> &'static str {
+        self.inner.name()
+    }
+
+    fn post(
+        &mut self,
+        events: &[PlannedEvent],
+        mode: Mode,
+        target: Option<TargetBinding>,
+    ) -> Result<&'static str, String> {
+        if matches!(events, [PlannedEvent::MouseMove { .. }]) {
+            self.inner.post(events, mode, target)
+        } else {
+            Err(self.error.into())
+        }
+    }
+
+    fn release_all(&mut self) -> Result<Vec<String>, String> {
+        self.inner.release_all()
+    }
+}
+
+fn off_target_session(client: &str, mode: Mode, error: &'static str) -> (Client<MemTransport>, Brain, FakeHandles) {
+    let (client_end, brain_end) = mem_pair();
+    let (mut backends, h) = fakes::backends(Some(APP));
+    backends.input = Box::new(OffTargetInput {
+        inner: backends.input,
+        error,
+    });
+    let mut cfg = ClientConfig::new(client);
+    cfg.mode = mode;
+    cfg.drive_consent = mode == Mode::Drive;
+    cfg.scope = CaptureScope::Private {
+        display: 1,
+        binding: APP,
+        name: "FixtureApp".into(),
+    };
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    let mut c = Client::new(cfg, client_end, backends);
+    c.start(T).unwrap();
+    brain.expect("session.create");
+    assert!(c.capture_once().unwrap());
+    while !brain.idle() {}
+    (c, brain, h)
+}
+
+#[test]
+fn background_off_target_window_refusals_get_distinct_local_hints() {
+    let (mut c, mut brain, h) = off_target_session("freefall-windows/0.1", Mode::Background, "off_target_window");
+    let bg = |id: &str, line: &str| json!({"cmd_id": id, "line": line, "frame_seq": 1, "mode": "background"});
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            bg("p1", "click 10 20"),
+            bg("ok", "move 30 40"),
+            bg("k1", r#"type "search words""#),
+            bg("k2", "press return"),
+            bg("p2", "scroll 20 30 0 1"),
+        ]),
+    );
+    assert_eq!(r.len(), 5);
+    for (res, id) in r.iter().zip(["p1", "ok", "k1", "k2", "p2"]) {
+        assert_eq!(res["cmd_id"], id);
+        assert_eq!(res["ok"], id == "ok");
+        if id == "ok" {
+            assert_eq!(res["observed"]["via"], "pid-events");
+        } else {
+            assert_eq!(res["error"], "off_target_window");
+            assert!(res.get("observed").is_none());
+        }
+    }
+    let pointer = "Background pointer input refused. Check that the requested point is inside the target window and unobstructed.";
+    let keyboard = "Background keyboard/text input refused. Check that the target window is still open and the intended field is selected.";
+    assert_eq!(
+        c.refusal_hints().collect::<Vec<_>>(),
+        [
+            format!("p1: {pointer}"),
+            format!("k1: {keyboard}"),
+            format!("k2: {keyboard}"),
+            format!("p2: {pointer}")
+        ]
+    );
+    assert!(c.log.is_empty() && c.said.is_empty());
+    assert_eq!(h.posted.borrow().len(), 1);
+    assert_eq!(h.released.borrow().len(), 4);
+}
+
+#[test]
+fn off_target_window_hints_stay_gated_to_exact_windows_background_post_failures() {
+    let windows = "freefall-windows/0.1";
+    for (client, mode, error) in [
+        ("freefall-linux/0.1", Mode::Background, "off_target_window"),
+        (windows, Mode::Drive, "off_target_window"),
+        (
+            windows,
+            Mode::Background,
+            "off_target_window: the target app is not in front",
+        ),
+        (windows, Mode::Background, "input: blocked part way (fake)"),
+    ] {
+        let (mut c, mut brain, _) = off_target_session(client, mode, error);
+        let r = command(
+            &mut brain,
+            &mut c,
+            json!([{"cmd_id": "c1", "line": "click 10 10", "frame_seq": 1}]),
+        );
+        assert_eq!(r[0]["error"], error);
+        assert!(c.refusal_hints().next().is_none());
+    }
+
+    let (mut c, mut brain, _) = off_target_session(windows, Mode::Background, "off_target_window");
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "c1", "line": "click 10 10", "frame_seq": 99},
+            {"cmd_id": "c2", "line": "press #1", "frame_seq": 1, "element": {"table": "t9", "n": 1}},
+        ]),
+    );
+    assert_eq!(r[0]["error"], "no_frame_mapping");
+    assert_eq!(r[1]["error"], "stale_target");
+    assert!(c.refusal_hints().next().is_none());
+
+    c.cfg.scope = CaptureScope::FullScreen { display: 1 };
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "c3", "line": "press return", "frame_seq": 1}]),
+    );
+    assert_eq!(r[0]["error"], "no_target_app");
+    assert!(c.refusal_hints().next().is_none());
+}
+
+fn login_tree() -> Vec<AxNode> {
+    let field = |title: &str, rect| AxNode {
+        role: "field".into(),
+        title: Some(title.into()),
+        enabled: true,
+        owner: Some(APP),
+        rect,
+        ..Default::default()
+    };
+    let mut password = field("Password", [100, 200, 200, 30]);
+    password.secure = true;
+    password.value = Some("hunter2".into());
+    vec![
+        field("User", [100, 100, 200, 30]),
+        password,
+        button("Sign in", [100, 300, 80, 30], true),
+    ]
+}
+
+#[test]
+fn a_password_field_is_listed_by_role_and_frame_and_never_typed_into_without_a_yes() {
+    let (mut c, mut brain, h) = session(Mode::Background, true);
+    h.tree.borrow_mut().extend(login_tree());
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    let table = brain.expect("ax.elements");
+    assert_eq!(
+        table["elements"][1],
+        json!({"n": 2, "role": "password", "x": 100, "y": 200, "w": 200, "h": 30}),
+        "role and frame only"
+    );
+    assert!(!table.to_string().contains("hunter2") && !table.to_string().contains("Password"));
+
+    let bg = |id: &str, line: &str| json!({"cmd_id": id, "line": line, "frame_seq": 1, "mode": "background"});
+    let yes = |id: &str, line: &str| json!({"cmd_id": id, "line": line, "frame_seq": 1, "mode": "background", "confirmed": true});
+    let el = |n| json!({"table": "t1", "n": n});
+    let posted = |h: &FakeHandles| h.posted.borrow().len();
+
+    // Click into the password field, then type: refused until the yes.
+    let r = command(&mut brain, &mut c, json!([bg("c1", "click 150 215")]));
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    let before = posted(&h);
+    let r = command(&mut brain, &mut c, json!([bg("c2", "type \"hunter2\"")]));
+    assert_eq!(
+        (r[0]["ok"].clone(), r[0]["error"].clone()),
+        (json!(false), json!("secure_field"))
+    );
+    assert_eq!(posted(&h), before, "nothing typed");
+    let r = command(
+        &mut brain,
+        &mut c,
+        // Return in the password field submits it: it needs its own yes.
+        json!([yes("c3", "type \"hunter2\""), yes("c4", "press return")]),
+    );
+    assert_eq!(
+        (r[0]["ok"].clone(), r[1]["ok"].clone()),
+        (json!(true), json!(true)),
+        "{r:?}"
+    );
+    assert!(posted(&h) > before, "typed after the yes");
+
+    // A click into the user field: typing there runs unasked.
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([bg("c5", "click 150 115"), bg("c6", "type \"ada\"")]),
+    );
+    assert_eq!(
+        (r[0]["ok"].clone(), r[1]["ok"].clone()),
+        (json!(true), json!(true)),
+        "{r:?}"
+    );
+
+    // Any element line on the password row, with or without the yes, is
+    // refused first in Background: it would focus the field and steal the
+    // foreground. So the brain never asks for a line that cannot run, and
+    // the hint says how: click it, then type.
+    let before = posted(&h);
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "c7", "line": "type #2 \"x\"", "frame_seq": 1, "mode": "background", "element": el(2)},
+            {"cmd_id": "c8", "line": "type #2 \"x\"", "frame_seq": 1, "mode": "background", "element": el(2), "confirmed": true},
+            {"cmd_id": "c9", "line": "press #2", "frame_seq": 1, "mode": "background", "element": el(2)},
+            {"cmd_id": "c9b", "line": "focus #2", "frame_seq": 1, "mode": "background", "element": el(2)},
+        ]),
+    );
+    for res in &r {
+        assert_eq!(res["error"], json!(privacy::SECURE_BACKGROUND_FOCUS), "{r:?}");
+    }
+    assert!(privacy::SECURE_BACKGROUND_FOCUS.ends_with("click it, then type"));
+    assert_eq!(posted(&h), before, "nothing typed");
+    assert!(h.acted.borrow().is_empty(), "not focused");
+
+    // A click into the user field: typing runs unasked.
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([bg("c10", "click 150 115"), bg("c11", "type \"y\"")]),
+    );
+    assert_eq!(
+        (r[0]["ok"].clone(), r[1]["ok"].clone()),
+        (json!(true), json!(true)),
+        "{r:?}"
+    );
+
+    // The OS reports the password field focused (Tab, autofocus): refused.
+    h.tree.borrow_mut()[1].focused = true;
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([bg("c12", "type \"y\""), yes("c13", "type \"y\"")]),
+    );
+    assert_eq!(r[0]["error"], json!("secure_field"));
+    assert_eq!(r[1]["ok"], json!(true));
+}
+
+fn login_session(mode: Mode) -> (Client<MemTransport>, Brain, FakeHandles) {
+    let (mut c, mut brain, h) = session(mode, true);
+    h.tree.borrow_mut().extend(login_tree());
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    brain.expect("ax.elements");
+    (c, brain, h)
+}
+
+#[test]
+fn a_confirmed_type_into_a_password_row_focuses_it_and_types_keys_in_drive() {
+    let (mut c, mut brain, h) = login_session(Mode::Drive);
+    c.cfg.drive_consent = true;
+    let drive = |id: &str, line: &str, confirmed: bool| json!({"cmd_id": id, "line": line, "frame_seq": 1, "mode": "drive", "element": {"table": "t1", "n": 2}, "confirmed": confirmed});
+    let before = h.posted.borrow().len();
+    let r = command(&mut brain, &mut c, json!([drive("d1", "type #2 \"x\"", false)]));
+    assert_eq!(r[0]["error"], json!("secure_field"), "{r:?}");
+    assert!(h.acted.borrow().is_empty(), "not even focused");
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            drive("d2", "type #2 \"x\"", true),
+            {"cmd_id": "d3", "line": "type \"more\"", "frame_seq": 1, "mode": "drive"},
+        ]),
+    );
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    assert_eq!(
+        *h.acted.borrow(),
+        vec![(String::new(), AxAction::Focus)],
+        "focused by role and frame only, never an AX value"
+    );
+    assert!(h.posted.borrow().len() > before, "typed as keys");
+    assert_eq!(r[1]["error"], json!("secure_field"), "focus is there now");
+}
+
+fn bg(id: &str, line: &str) -> Value {
+    json!({"cmd_id": id, "line": line, "frame_seq": 1, "mode": "background"})
+}
+
+fn yes(id: &str, line: &str) -> Value {
+    json!({"cmd_id": id, "line": line, "frame_seq": 1, "mode": "background", "confirmed": true})
+}
+
+/// Found in review: Return and Space into a focused password field were
+/// posted without a yes.
+#[test]
+fn return_or_space_into_a_password_field_needs_a_yes() {
+    let (mut c, mut brain, h) = login_session(Mode::Background);
+    h.tree.borrow_mut()[1].focused = true;
+    let before = h.posted.borrow().len();
+    let lines = [
+        "press return",
+        "press enter",
+        "press space",
+        "press shift+return",
+        "press cmd+return",
+        "hold return",
+        "hold space",
+    ];
+    for (i, line) in lines.iter().enumerate() {
+        let r = command(&mut brain, &mut c, json!([bg(&format!("c{i}"), line)]));
+        assert_eq!(r[0]["error"], json!("secure_field"), "{line}: {r:?}");
+    }
+    assert_eq!(h.posted.borrow().len(), before, "nothing posted");
+    let r = command(&mut brain, &mut c, json!([yes("y1", "press return")]));
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    // Other keys are not refused for the field: Tab moves on, Cmd+Space is a shortcut.
+    for (i, line) in ["press tab", "press cmd+space", "press escape"].iter().enumerate() {
+        let r = command(&mut brain, &mut c, json!([bg(&format!("o{i}"), line)]));
+        assert_eq!(r[0]["ok"], json!(true), "{line}: {r:?}");
+    }
+}
+
+/// Found in review: a focus read that fails (a timeout, a dead bus) counted as "not a
+/// password field", so the keys went out. It counts as one now.
+#[test]
+fn a_focus_read_that_fails_counts_as_a_password_field() {
+    let (mut c, mut brain, h) = login_session(Mode::Background);
+    *h.ax_fail.borrow_mut() = Some("probe: AX read timed out".into());
+    let before = h.posted.borrow().len();
+    for (i, line) in ["type \"hunter2\"", "press return", "press space"].iter().enumerate() {
+        let r = command(&mut brain, &mut c, json!([bg(&format!("c{i}"), line)]));
+        assert_eq!(r[0]["error"], json!("secure_field"), "{line}: {r:?}");
+    }
+    assert_eq!(h.posted.borrow().len(), before, "nothing posted");
+    let r = command(&mut brain, &mut c, json!([yes("y1", "type \"hunter2\"")]));
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    assert!(h.posted.borrow().len() > before);
+}
+
+/// Found in review: the client reads focus once, before it types, so a Tab inside the
+/// line moves into a field it never checked (the password field). Such a
+/// line needs a yes; Tab at the end, with nothing after it, does not.
+#[test]
+fn a_tab_then_more_text_in_one_line_needs_a_yes() {
+    let (mut c, mut brain, h) = login_session(Mode::Background);
+    let r = command(&mut brain, &mut c, json!([bg("c1", "click 150 115")]));
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    let before = h.posted.borrow().len();
+    for (i, line) in [
+        "type \"ada\\thunter2\"",
+        "type \"ada\\thunter2\\n\"",
+        "type \"ada\\t \"",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let r = command(&mut brain, &mut c, json!([bg(&format!("t{i}"), line)]));
+        assert_eq!(r[0]["error"], json!("secure_field"), "{line}: {r:?}");
+    }
+    assert_eq!(h.posted.borrow().len(), before, "nothing typed");
+    let r = command(&mut brain, &mut c, json!([yes("y1", "type \"ada\\thunter2\"")]));
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([bg("c2", "click 150 115"), bg("c3", "type \"ada\\t\"")]),
+    );
+    assert_eq!(
+        (r[0]["ok"].clone(), r[1]["ok"].clone()),
+        (json!(true), json!(true)),
+        "{r:?}"
+    );
+}
+
+#[test]
+fn dry_run_types_nothing_so_it_is_never_refused() {
+    let (mut c, mut brain, h) = session(Mode::DryRun, true);
+    h.tree.borrow_mut().extend(login_tree());
+    h.tree.borrow_mut()[1].focused = true;
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    // The focused password field reaches the brain by role only.
+    let state = brain.expect("client.state");
+    assert_eq!(state["ax_focus"], json!({"role": privacy::SECURE_ROLE, "title": ""}));
+    brain.expect("ax.elements");
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "c1", "line": "type \"x\"", "frame_seq": 1, "mode": "dry-run"}]),
+    );
+    assert_eq!(r[0]["observed"]["via"], json!("dry-run"));
+    assert!(h.posted.borrow().is_empty());
+}
+
+/// Capture until frame 1 has left the client's frame history, draining what
+/// each capture sends, so a line that names frame 1 names an expired frame.
+fn expire_frame_one(c: &mut Client<MemTransport>, brain: &mut Brain) {
+    for _ in 0..16 {
+        assert!(c.capture_once().unwrap());
+        while !brain.idle() {}
+    }
+    let r = command(brain, c, json!([bg("probe", "move 1 1")]));
+    assert_eq!(r[0]["error"], json!("no_frame_mapping"), "frame 1 expired: {r:?}");
+}
+
+fn bg_expired(id: &str, line: &str) -> Value {
+    json!({"cmd_id": id, "line": line, "frame_seq": 1, "mode": "background"})
+}
+
+fn confirmed(mut cmd: Value) -> Value {
+    cmd["confirmed"] = json!(true);
+    cmd
+}
+
+/// Public #3018: keys and text no longer need their frame, except into a
+/// password field. On an expired frame (or none named), Return, Space and
+/// typed text into a focused password field are refused with
+/// `no_frame_mapping`, with or without the yes, and nothing is posted, as on
+/// main: credentials are only typed against the frame the user saw. Text that
+/// tabs out and types on is refused the same way whatever the focus. On a
+/// live frame the confirmed line still posts.
+#[test]
+fn keys_on_an_expired_frame_never_reach_a_password_field_even_with_a_yes() {
+    let (mut c, mut brain, h) = login_session(Mode::Background);
+    expire_frame_one(&mut c, &mut brain);
+    h.tree.borrow_mut()[1].focused = true;
+    let before = h.posted.borrow().len();
+    for (i, line) in [
+        "type \"hunter2\"",
+        "press return",
+        "press enter",
+        "press space",
+        "press cmd+return",
+        "hold return",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let r = command(&mut brain, &mut c, json!([bg_expired(&format!("c{i}"), line)]));
+        assert_eq!(r[0]["error"], json!("no_frame_mapping"), "{line}: {r:?}");
+        let r = command(
+            &mut brain,
+            &mut c,
+            json!([confirmed(bg_expired(&format!("y{i}"), line))]),
+        );
+        assert_eq!(r[0]["error"], json!("no_frame_mapping"), "confirmed {line}: {r:?}");
+        let r = command(
+            &mut brain,
+            &mut c,
+            json!([confirmed(
+                json!({"cmd_id": format!("n{i}"), "line": line, "mode": "background"})
+            )]),
+        );
+        assert_eq!(
+            r[0]["error"],
+            json!("no_frame_mapping"),
+            "confirmed {line} without a frame: {r:?}"
+        );
+    }
+    assert_eq!(h.posted.borrow().len(), before, "nothing posted, not even with the yes");
+
+    // On the live frame the yes still types.
+    let live = |id: &str, line: &str| json!({"cmd_id": id, "line": line, "frame_seq": 17, "mode": "background", "confirmed": true});
+    let r = command(&mut brain, &mut c, json!([live("l1", "press return")]));
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    let after_return = h.posted.borrow().len();
+    assert!(after_return > before, "posted after the yes on a live frame");
+    let r = command(&mut brain, &mut c, json!([live("l2", "type \"hunter2\"")]));
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    assert!(
+        h.posted.borrow().len() > after_return,
+        "typed after the yes on a live frame"
+    );
+
+    // Focus elsewhere: keys and text on the expired frame run unasked.
+    h.tree.borrow_mut()[1].focused = false;
+    let before = h.posted.borrow().len();
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            bg_expired("k1", "type \"ada\""),
+            bg_expired("k2", "press tab"),
+            bg_expired("k3", "hold shift"),
+            bg_expired("k4", "release shift"),
+            bg_expired("k5", "press return"),
+        ]),
+    );
+    assert_eq!(r.len(), 5, "{r:?}");
+    for res in &r {
+        assert_eq!(res["ok"], json!(true), "{r:?}");
+    }
+    assert!(h.posted.borrow().len() > before, "keys posted");
+    // But text that leaves the field and types on is refused on an expired
+    // frame, yes or not, whatever the focus.
+    let before = h.posted.borrow().len();
+    let r = command(&mut brain, &mut c, json!([bg_expired("t1", "type \"ada\\thunter2\"")]));
+    assert_eq!(r[0]["error"], json!("no_frame_mapping"), "{r:?}");
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([confirmed(bg_expired("t2", "type \"ada\\thunter2\""))]),
+    );
+    assert_eq!(r[0]["error"], json!("no_frame_mapping"), "{r:?}");
+    assert_eq!(h.posted.borrow().len(), before, "nothing typed");
+    // On the live frame it still asks, then runs with the yes.
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "t3", "line": "type \"ada\\thunter2\"", "frame_seq": 17, "mode": "background"}]),
+    );
+    assert_eq!(r[0]["error"], json!("secure_field"), "{r:?}");
+    let r = command(&mut brain, &mut c, json!([live("t4", "type \"ada\\thunter2\"")]));
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    assert!(h.posted.borrow().len() > before, "typed after the yes on a live frame");
+}
+
+/// A click into the password field on a live frame is remembered after that
+/// frame expires: typing on afterwards against the expired frame is refused
+/// with `no_frame_mapping`, yes or not, and nothing is posted.
+#[test]
+fn a_click_into_a_password_field_still_counts_after_its_frame_expires() {
+    let (mut c, mut brain, h) = login_session(Mode::Background);
+    let r = command(&mut brain, &mut c, json!([bg("c1", "click 150 215")]));
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    expire_frame_one(&mut c, &mut brain);
+    let before = h.posted.borrow().len();
+    for (i, line) in ["type \"hunter2\"", "press return"].iter().enumerate() {
+        let r = command(&mut brain, &mut c, json!([bg_expired(&format!("c{i}"), line)]));
+        assert_eq!(r[0]["error"], json!("no_frame_mapping"), "{line}: {r:?}");
+        let r = command(
+            &mut brain,
+            &mut c,
+            json!([confirmed(bg_expired(&format!("y{i}"), line))]),
+        );
+        assert_eq!(r[0]["error"], json!("no_frame_mapping"), "confirmed {line}: {r:?}");
+    }
+    assert_eq!(h.posted.borrow().len(), before, "nothing typed");
+}
+
+/// Public #3018 keeps pointer lines fail-closed: on an expired frame, or with
+/// no frame named at all, move, click, double, drag and scroll are refused
+/// with `no_frame_mapping` and nothing is posted.
+#[test]
+fn pointer_lines_on_an_expired_frame_fail_closed() {
+    let (mut c, mut brain, h) = login_session(Mode::Background);
+    expire_frame_one(&mut c, &mut brain);
+    let before = h.posted.borrow().len();
+    let pointer = [
+        "move 10 20",
+        "click 150 115",
+        "double 150 115",
+        "drag 10 20 30 40",
+        "scroll 10 20 0 120",
+    ];
+    for (i, line) in pointer.iter().enumerate() {
+        let r = command(&mut brain, &mut c, json!([bg_expired(&format!("p{i}"), line)]));
+        assert_eq!(r[0]["error"], json!("no_frame_mapping"), "{line}: {r:?}");
+        let r = command(
+            &mut brain,
+            &mut c,
+            json!([{"cmd_id": format!("n{i}"), "line": line, "mode": "background"}]),
+        );
+        assert_eq!(
+            r[0]["error"],
+            json!("no_frame_mapping"),
+            "{line} without a frame: {r:?}"
+        );
+    }
+    assert_eq!(h.posted.borrow().len(), before, "nothing posted");
+    // The newest frame still maps them.
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "ok", "line": "move 10 20", "frame_seq": 17, "mode": "background"}]),
+    );
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
 }

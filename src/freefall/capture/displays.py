@@ -5,10 +5,18 @@ from __future__ import annotations
 import sys
 
 from ..types import DisplayGeometry
+from .errors import CaptureError
 
 
 def _quartz():
-    import Quartz  # noqa: N813
+    if sys.platform != "darwin":
+        raise CaptureError(
+            f"display enumeration is macOS (Quartz) and Windows (Win32) only; there is none on {sys.platform}"
+        )
+    try:
+        import Quartz  # noqa: N813
+    except ImportError as exc:
+        raise CaptureError("Quartz (pyobjc-framework-Quartz) is not installed, so displays cannot be listed") from exc
 
     return Quartz
 
@@ -17,7 +25,7 @@ def _list_displays_quartz() -> list[DisplayGeometry]:
     Q = _quartz()
     err, ids, count = Q.CGGetActiveDisplayList(16, None, None)
     if err:
-        return []
+        raise CaptureError(f"could not list the displays: CGGetActiveDisplayList returned {err}")
     main = Q.CGMainDisplayID()
     out = []
     for did in list(ids)[:count]:
@@ -74,8 +82,16 @@ def pick_display(index: int = 0) -> DisplayGeometry:
     """index 0 = display under the cursor; 1..N = sorted list (main first)."""
     displays = list_displays()
     if not displays:
-        raise RuntimeError("no active display: the screen is asleep or locked, wake it and retry")
+        raise CaptureError("no active display: the screen is asleep or locked, wake it and retry")
+    if index < 0:
+        raise CaptureError(f"{index} is not a display number; 0 means the display under the cursor, 1..N the list")
     if index > 0:
-        return displays[min(index, len(displays)) - 1]
+        if index > len(displays):
+            known = ", ".join(
+                f"{n} = {d.width_pt:.0f}x{d.height_pt:.0f}{' (main)' if d.is_main else ''}"
+                for n, d in enumerate(displays, 1)
+            )
+            raise CaptureError(f"display {index} does not exist: this computer has {len(displays)} ({known})")
+        return displays[index - 1]
     x, y = cursor_position()
     return display_at(x, y, displays) or displays[0]

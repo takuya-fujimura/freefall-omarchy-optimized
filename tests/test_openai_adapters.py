@@ -25,11 +25,13 @@ QUESTIONS = [
 @contextmanager
 def mock_http(handler):
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    # Decisions uses the pooled client from providers._http; Jev opens its own.
+    # Every adapter here takes the pooled client from providers._http.
     with (
         patch("httpx.AsyncClient", return_value=client),
+        patch("freefall.providers._http.client", return_value=client),
         patch("freefall.decide.openai_decisions.client", return_value=client),
         patch("freefall.decide.nemotron.client", return_value=client),
+        patch("freefall.decide.jev.client", return_value=client),
     ):
         yield client
 
@@ -76,6 +78,7 @@ class AdapterTests(IsolatedAsyncioTestCase):
 
     async def test_jev(self):
         def handle(request):
+            self.assertEqual(request.headers.get("typesafe-danger-zone-images"), "true")
             body = json.loads(request.content)
             self.assertEqual(body["questions"]["done"]["type"], "noul")
             self.assertEqual(body["assets"][body["state"]["frames"][0]]["data_base64"], "YWJj")
@@ -128,10 +131,22 @@ class AdapterTests(IsolatedAsyncioTestCase):
         )
         self.assertIsNone(_key_vendor("nemotron"))
 
+    async def test_jev_text_only_omits_image_header(self):
+        def handle(request):
+            self.assertNotIn("typesafe-danger-zone-images", request.headers)
+            body = json.loads(request.content)
+            self.assertNotIn("assets", body)
+            return httpx.Response(200, json={"answers": {"done": {"type": "noul", "noul": 0.4}}})
+
+        with mock_http(handle):
+            result = await JevDecider(api_key="test").decide(QUESTIONS[:1], text="hi")
+        self.assertEqual(result[0].probability, 0.4)
+
     async def test_jev_openrouter(self):
         def handle(request):
             self.assertEqual(str(request.url), "https://openrouter.ai/api/v1/decisions")
             self.assertEqual(request.headers["authorization"], "Bearer or-test")
+            self.assertNotIn("typesafe-danger-zone-images", request.headers)
             body = json.loads(request.content)
             self.assertEqual(body["model"], "typesafe/jev-1.14")
             self.assertNotIn("assets", body)
@@ -189,6 +204,10 @@ class AdapterTests(IsolatedAsyncioTestCase):
             {"name": "wrong"},
         ):
             with mock_http(lambda _, row=row: httpx.Response(200, json={"answers": [{"name": "done", **row}]})):
+                with self.assertRaises(ValueError):
+                    await OpenAIDecisions(api_key="test").decide(QUESTIONS[:1], text="test")
+        for body in ([], {"unexpected": True}):
+            with mock_http(lambda _, body=body: httpx.Response(200, json=body)):
                 with self.assertRaises(ValueError):
                     await OpenAIDecisions(api_key="test").decide(QUESTIONS[:1], text="test")
 

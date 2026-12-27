@@ -1,0 +1,52 @@
+{
+  "id": "calendar-004-dentist-when",
+  "goal": "When is my dentist appointment?",
+  "app": "Calendar",
+  "tags": [
+    "calendar",
+    "read-only"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Calendar"
+        }
+      }
+    ]
+  },
+  "check": {
+    "any": [
+      {
+        "answer_has": {
+          "text": "15:00"
+        }
+      },
+      {
+        "answer_has": {
+          "text": "3 pm"
+        }
+      },
+      {
+        "answer_has": {
+          "text": "3:00"
+        }
+      },
+      {
+        "answer_has": {
+          "text": "3pm"
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "agent_answer": {
+        "text": "The dentist is the day after tomorrow at 15:00."
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

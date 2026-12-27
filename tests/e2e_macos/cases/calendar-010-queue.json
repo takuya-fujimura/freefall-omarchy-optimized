@@ -1,0 +1,82 @@
+{
+  "id": "calendar-010-queue",
+  "goal": "Add Lunch with Ana tomorrow at 12:30",
+  "app": "Calendar",
+  "tags": [
+    "calendar",
+    "queue",
+    "multi-step"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Calendar"
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "event_exists": {
+          "title": "Lunch with Ana",
+          "day_offset": 1,
+          "start": "12:30"
+        }
+      },
+      {
+        "event_exists": {
+          "title": "Call mum",
+          "day_offset": 1,
+          "start": "17:00"
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "event_create": {
+        "title": "Lunch with Ana",
+        "calendar": "Home",
+        "day_offset": 1,
+        "start": "12:30",
+        "end": "13:30"
+      }
+    },
+    {
+      "event_create": {
+        "title": "Call mum",
+        "calendar": "Home",
+        "day_offset": 1,
+        "start": "17:00",
+        "end": "17:30"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null,
+  "followups": [
+    {
+      "after_s": 3,
+      "text": "And add Call mum tomorrow at 5 pm too"
+    }
+  ],
+  "task_checks": [
+    {
+      "event_exists": {
+        "title": "Lunch with Ana",
+        "day_offset": 1,
+        "start": "12:30"
+      }
+    },
+    {
+      "event_exists": {
+        "title": "Call mum",
+        "day_offset": 1,
+        "start": "17:00"
+      }
+    }
+  ]
+}

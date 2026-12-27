@@ -28,9 +28,16 @@ def run_file(tmp_path, monkeypatch, *decisions):
     monkeypatch.setattr(audio, "wav_chunks", lambda path, realtime: chunks(path, realtime=False))
     decide = AsyncMock(side_effect=decisions)
     monkeypatch.setattr("freefall.decide.get_decider", lambda *args: SimpleNamespace(decide=decide))
-    monkeypatch.setattr("freefall.tasks.TaskStore", Mock())
+    store = Mock()
+    store.return_value.unfinished.return_value = []
+    monkeypatch.setattr("freefall.tasks.TaskStore", store)
     monkeypatch.setattr("freefall.telemetry.Telemetry", Mock())
-    run = AsyncMock(return_value=RunResult(status="done"))
+
+    async def run(task, *, under_lock=None):
+        under_lock()  # as the real run does: the CLI registers its request there
+        return RunResult(status="done")
+
+    run = AsyncMock(side_effect=run)
     monkeypatch.setattr("freefall.brain.Brain.run", run)
     cfg = Config(
         provider="fake:demo",
@@ -75,5 +82,6 @@ def test_later_addressed_speech_can_still_start_a_task(tmp_path, monkeypatch, ca
     code, run = run_file(tmp_path, monkeypatch, TimeoutError(), answer(1.0))
     out = capsys.readouterr().out
     assert code == 0, out
-    run.assert_awaited_once_with("next request")
+    run.assert_awaited_once()
+    assert run.await_args.args == ("next request",)
     assert "voice decision failed" not in out and "private-transcript" not in out

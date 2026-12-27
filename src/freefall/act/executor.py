@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Callable
@@ -17,6 +18,17 @@ from .mapping import Mapping
 INPUT_VERBS = {"move", "click", "double", "drag", "scroll", "type", "press", "hold", "release", "wait"}
 
 
+def type_refusal(n: int, limit: int) -> str | None:
+    """Why a type line of `n` characters is refused where one line types at
+    most `limit`, else None."""
+    if n <= limit:
+        return None
+    return (
+        f"type of {n} characters refused: this computer types at most {limit} characters in one "
+        f"type line. Nothing was typed. Split the text into type lines of at most {limit} characters each."
+    )
+
+
 @dataclass
 class ExecResult:
     command: Command
@@ -27,6 +39,11 @@ class ExecResult:
     posted_client_t: float | None = None
     injected: bool = False
     error: str | None = None
+    opened_app: str | None = None
+    # What an `open` opened, as the client reports it: app | folder | url | draft.
+    opened_kind: str | None = None
+    # How a remote client acted (its observed.via: pid-events, ax-press, ...).
+    via: str | None = None
 
 
 class Executor:
@@ -58,6 +75,15 @@ class Executor:
         if cmd.verb not in INPUT_VERBS:
             res.posted_t = self.clock.now()
             return res
+        limit = getattr(self.backend, "max_type_chars", None)
+        if cmd.verb == "type" and limit is not None:
+            # A backend that types one character at a time (Windows, public
+            # #1260) takes at most `limit` per line, as the Windows client.
+            # The brain refuses such a line first (Brain.refuses) and goes on;
+            # this is the backstop for any other caller.
+            res.error = type_refusal(len(cmd.args.get("text", "")), limit)
+            if res.error:
+                return res
         try:
             mapping = Mapping.for_frame(frame) if frame is not None else None
             res.events = plan_events(cmd, mapping, deepcopy(self.held))
@@ -76,6 +102,20 @@ class Executor:
         return res
 
     async def _post_events(self, res: ExecResult) -> None:
+        if sys.platform == "win32" and res.command.verb in {"press", "hold"} and not self.killswitch.stopped:
+            # Check the whole shortcut first. Pressing and releasing Win alone can open Start.
+            from .windows import virtual_key
+
+            # A key Windows cannot press fails the line like a stop does: nothing
+            # posted, and the run stops with the reason instead of an error.
+            try:
+                for ev in res.events:
+                    if ev.kind == "key_down":
+                        virtual_key(ev.key)
+            except ValueError as exc:
+                res.error = str(exc)
+                return
+
         prev: OSEvent | None = None
         count = self.user_event_count if self.live and res.command.verb == "type" else None
         before = count() if count is not None else 0

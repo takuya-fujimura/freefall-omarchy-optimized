@@ -1,0 +1,50 @@
+{
+  "id": "multi-010-background-writer",
+  "goal": "When report.txt in Documents is finished (its last line says DONE), copy it to the Desktop",
+  "app": "Finder",
+  "tags": [
+    "finder",
+    "wait",
+    "multi-step"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "spawn": {
+          "helper": "background_writer",
+          "args": [
+            "Documents/report.txt",
+            4
+          ]
+        }
+      },
+      {
+        "open_app": {
+          "app": "Finder"
+        }
+      }
+    ]
+  },
+  "check": {
+    "file_ends_with": {
+      "path": "~/Desktop/report.txt",
+      "text": "DONE"
+    }
+  },
+  "oracle": [
+    {
+      "settle": {
+        "seconds": 6
+      }
+    },
+    {
+      "write_file": {
+        "path": "~/Desktop/report.txt",
+        "text": "line 1\nline 2\nline 3\nline 4\nDONE\n"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

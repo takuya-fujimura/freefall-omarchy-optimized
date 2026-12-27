@@ -1,0 +1,33 @@
+{
+  "id": "safari-008-search",
+  "goal": "Search the test site for pancakes",
+  "app": "Safari",
+  "tags": [
+    "safari",
+    "multi-step"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_url": {
+          "url": "http://127.0.0.1:8080/search.html"
+        }
+      }
+    ]
+  },
+  "check": {
+    "safari_url": {
+      "contains": "search.html?q=pancakes"
+    }
+  },
+  "oracle": [
+    {
+      "open_url": {
+        "url": "http://127.0.0.1:8080/search.html?q=pancakes"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

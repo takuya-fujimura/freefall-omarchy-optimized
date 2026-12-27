@@ -1,0 +1,34 @@
+{
+  "id": "notes-002-new-note",
+  "goal": "Make a new note called Gift ideas that says 'a scarf for mum'",
+  "app": "Notes",
+  "tags": [
+    "notes"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Notes"
+        }
+      }
+    ]
+  },
+  "check": {
+    "note_exists": {
+      "title": "Gift ideas",
+      "contains": "scarf"
+    }
+  },
+  "oracle": [
+    {
+      "note_create": {
+        "title": "Gift ideas",
+        "body": "a scarf for mum"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

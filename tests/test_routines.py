@@ -6,6 +6,8 @@ from contextlib import asynccontextmanager
 
 import pytest
 
+from brain_host import as_brain_host
+
 from freefall.config import Config
 from freefall.decide.fake import FakeDecider
 from freefall.providers.fake import FakeProvider
@@ -60,11 +62,14 @@ class App:
                 return
             await self.receive("confirm.reply", confirm_id=data["confirm_id"], approved=self.approve)
 
-    def frame(self, *elements):
+    def frame(self, *elements, captured=None):
         seq = self.session.ring.seq + 1
         # A post-Esc frame must be strictly later, even on a coarse Windows clock.
         self.session.clock.t0_mono -= 0.05
-        self.session.media(HEADER.pack(1, 0.1, seq) + jpeg())
+        self.session.media(HEADER.pack(1, captured if captured is not None else 0.1, seq) + jpeg())
+        if captured is not None:
+            self.session.ring.newest().meta.update(captured=captured, meta_received=True)
+            self.session.ring.notify()
         self.session.elements.put(table(*elements, seq=seq))
 
     def data(self, kind):
@@ -85,7 +90,7 @@ class App:
 
 
 @asynccontextmanager
-async def app(tmp_path, monkeypatch, *, mode="dry-run", enabled=True):
+async def app(tmp_path, monkeypatch, *, mode="dry-run", enabled=True, platform=None, elements=(FIELD, BUTTON, SEND)):
     def unexpected(*args):
         pytest.fail("a clean replay must not construct a planner")
 
@@ -95,8 +100,9 @@ async def app(tmp_path, monkeypatch, *, mode="dry-run", enabled=True):
     try:
         await client.session.create(
             dict(mode=mode, modes=[mode], target_app="FixtureApp", capabilities=["routines"] if enabled else [])
+            | ({"platform": platform} if platform else {})
         )
-        client.frame(FIELD, BUTTON, SEND)
+        client.frame(*elements)
         yield client
         for event in client.events:
             assert not errors(event), errors(event)
@@ -161,6 +167,56 @@ def test_confirm_each_send_and_never_replan_denial(tmp_path, monkeypatch, approv
     async def run():
         async with app(tmp_path, monkeypatch, mode="background") as client:
             await client.register(send_plan())
+            client.approve = approved
+            done = await client.ask()
+            assert len(client.data("confirm.request")) == 1
+            assert "Send" in client.data("confirm.request")[0]["summary"]
+            assert done["state"] == ("done" if approved else "stopped")
+            assert client.lines == (["press #3"] if approved else [])
+            if approved:
+                assert client.commands[0]["mode"] == "background"
+
+    asyncio.run(run())
+
+
+def test_background_routine_can_replay_but_cannot_hand_off_to_demo(tmp_path, monkeypatch):
+    """A saved routine replays without a planner, so it runs with Demo picked.
+    Its handoff to the planner would let Demo click a fixed point in the
+    shared app: refused before Demo writes a line (public #3124)."""
+
+    async def run():
+        async with app(tmp_path, monkeypatch, mode="background") as client:
+            client.session.cfg.provider = "fake:demo"
+            await client.register(send_plan())
+            assert (await client.ask())["state"] == "done"
+            assert client.lines == ["press #3"]
+
+            # The button disappeared: the routine hands off to the planner.
+            client.frame(FIELD)
+            assert (await client.ask())["state"] == "stopped"
+            assert client.data("error")[-1]["code"] == "dry_run_only"
+            assert client.lines == ["press #3"]
+
+    asyncio.run(run())
+
+
+RUST_SEND = dict(n=3, role="button", title="Send", x=90, y=60, w=30, h=16)
+
+
+@pytest.mark.parametrize("platform", ["windows", "linux"])
+@pytest.mark.parametrize("approved", [True, False])
+def test_a_replayed_windows_or_linux_step_asks_the_same_confirmation(tmp_path, monkeypatch, platform, approved):
+    # The Rust clients' bare roles are now saved as element steps. Replaying
+    # one goes through the same gate as a live line: "Send" asks the user
+    # first, and a refusal posts nothing and never hands off to the planner.
+    plan = dict(request="Send this", target="FixtureApp", steps=[dict(action="press", role="button", label="Send")])
+
+    as_brain_host(monkeypatch, platform)
+
+    async def run():
+        async with app(tmp_path, monkeypatch, mode="background", platform=platform, elements=[RUST_SEND]) as client:
+            assert client.session.platform == platform
+            await client.register(plan)
             client.approve = approved
             done = await client.ask()
             assert len(client.data("confirm.request")) == 1
@@ -356,7 +412,7 @@ def test_private_app_fixture_search_and_result_after_a_clean_approved_run(tmp_pa
             def fixture(app):
                 # An in-memory stand-in for FixtureApp's search field and button.
                 query = json.loads(app.lines[0].split(" ", 2)[2])
-                app.frame(dict(BUTTON, n=7, x=30), dict(FIELD, value=query))
+                app.frame(dict(BUTTON, n=7, x=30), dict(FIELD, value=query), captured=0.6)
 
                 def submit(app):
                     assert app.lines[-1] == "press #7"
@@ -383,5 +439,149 @@ def test_coordinate_gestures_record_the_element_without_repeating_pixels(tmp_pat
                 dict(action="press", role="AXButton", label="Search"),
                 dict(action="plan", role="AXButton", label="Search"),
             ]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("approved", [True, False])
+def test_a_routine_send_still_counts_after_the_handoff_to_the_planner(tmp_path, monkeypatch, approved):
+    """The routine presses Send, then hands off: the planner's Send asks as a
+    second send (public #95), and a no stops with the reason, not "command
+    failed or denied"."""
+
+    async def run():
+        async with app(tmp_path, monkeypatch, mode="background") as client:
+            planner = FakeProvider(script=['press #3\ndone "sent"\n'])
+            monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+            plan = dict(
+                request="Send this",
+                target="FixtureApp",
+                steps=[
+                    dict(action="press", role="AXButton", label="Send"),
+                    dict(action="press", role="AXButton", label="Search"),
+                ],
+            )
+            await client.register(plan)
+            client.after = lambda app: app.frame(FIELD, dict(BUTTON, title="Find"), SEND, captured=0.6)
+            answers = iter([True, approved])
+
+            async def send(message, _send=client.send):
+                event = json.loads(message)
+                if event["type"] == "confirm.request":
+                    client.approve = next(answers)
+                await _send(message)
+
+            client.send = send
+            done = await client.ask()
+            asks = client.data("confirm.request")
+            assert len(asks) == 2 and "sends again" in asks[1]["summary"]
+            if approved:
+                assert client.lines[:2] == ["press #3", "press #3"]
+            else:
+                assert done["state"] == "stopped" and client.lines == ["press #3"]
+                message = client.data("error")[-1]["message"]
+                assert "not sent again" in message and "command failed or denied" not in message
+
+    asyncio.run(run())
+
+
+HELD = "frame held: focused password field has no bounds"
+
+
+def test_replay_resolves_its_first_step_on_a_frame_from_after_the_hold(tmp_path, monkeypatch):
+    async def run():
+        async with app(tmp_path, monkeypatch) as client:
+            await client.register()
+            state = dict(held=[], frontmost_app=None, pointer={"x": 1, "y": 1})
+            await client.receive("client.state", frames_held=HELD, frames_held_since=1.0, **state)
+            await client.receive("input.text.append", text="run weekly report")
+            await asyncio.sleep(0.3)
+            assert client.commands == []  # not resolved on the frame from before the hold
+            await client.receive("client.state", **state)
+            client.frame(dict(FIELD, n=9), dict(BUTTON, n=7))
+            client.after = lambda c: c.frame(dict(BUTTON, n=8))
+            await asyncio.wait_for(client.session.job, timeout=4)
+            assert client.lines == ['type #9 "Jev"', "press #8"]
+
+    asyncio.run(run())
+
+
+# A stop that lands during one of the replay's waits (public #1218, #1219).
+# Each ends the replay as stopped: no planner takes over (`app` fails on one),
+# nothing more is sent, and the task is reported as stopped, never done or failed.
+
+
+def stop(brain, how):
+    if how == "killswitch":
+        brain.killswitch.trigger("Esc twice")
+    else:
+        brain.interrupted.set()
+
+
+def assert_stopped(client, lines):
+    assert client.data("task.updated")[-1]["state"] == "stopped"
+    assert [e["code"] for e in client.data("error")] == ["stopped"]
+    assert client.lines == lines
+
+
+@pytest.mark.parametrize("how", ["killswitch", "interrupt"])
+def test_a_stop_during_the_frame_hold_ends_the_replay_as_stopped(tmp_path, monkeypatch, how):
+    async def run():
+        async with app(tmp_path, monkeypatch) as client:
+            await client.register()
+            state = dict(held=[], frontmost_app=None, pointer={"x": 1, "y": 1})
+            await client.receive("client.state", frames_held=HELD, frames_held_since=1.0, **state)
+            await client.receive("input.text.append", text="run weekly report")
+            await asyncio.sleep(0.2)
+            assert client.session.planning is not None
+            stop(client.session.planning, how)
+            # The hold ends with a frame no step resolves on: without the check
+            # after the wait, an interrupt handed off to a new planner.
+            await asyncio.sleep(0.2)
+            await client.receive("client.state", **state)
+            client.frame(dict(BUTTON, n=9, title="Unrelated"))
+            await asyncio.wait_for(client.session.job, timeout=4)
+            assert_stopped(client, [])
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("how", ["killswitch", "interrupt"])
+def test_a_stop_during_the_element_table_wait_ends_the_replay_as_stopped(tmp_path, monkeypatch, how):
+    async def run():
+        async with app(tmp_path, monkeypatch) as client:
+            await client.register()
+            # A frame with no element table yet: the replay waits for one.
+            seq = client.session.ring.seq + 1
+            client.session.clock.t0_mono -= 0.05
+            client.session.media(HEADER.pack(1, 0.1, seq) + jpeg())
+            await client.receive("input.text.append", text="run weekly report")
+            await asyncio.sleep(0.05)
+            assert client.session.planning is not None
+            stop(client.session.planning, how)
+            await asyncio.wait_for(client.session.job, timeout=4)
+            assert_stopped(client, [])
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("how", ["killswitch", "interrupt"])
+def test_a_stop_during_the_next_frame_wait_ends_the_replay_as_stopped(tmp_path, monkeypatch, how):
+    async def run():
+        async with app(tmp_path, monkeypatch, mode="background") as client:
+            await client.register()  # type into Search, then press Search
+            ring = client.session.ring
+            real = ring.wait_for
+
+            async def wait_for(predicate, timeout, poll=None):
+                # The first line was sent and acknowledged: the replay now
+                # waits for the frame after it (none comes). Stop in that wait.
+                if client.commands:
+                    stop(client.session.planning, how)
+                return await real(predicate, timeout, poll)
+
+            monkeypatch.setattr(ring, "wait_for", wait_for)
+            await client.ask()
+            assert_stopped(client, ['type #1 "Jev"'])
 
     asyncio.run(run())

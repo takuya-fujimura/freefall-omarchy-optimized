@@ -221,7 +221,7 @@ public enum UpdateCheck {
             var collected = Data()
             let lock = NSLock()
             out.fileHandleForReading.readabilityHandler = { h in
-                let d = h.availableData
+                let d = PipeRead.available(h)  // never availableData: it raises on EAGAIN (#591)
                 lock.lock(); collected.append(d); lock.unlock()
             }
             var pending = ""
@@ -238,7 +238,7 @@ public enum UpdateCheck {
                 lock.unlock()
                 for (d, t) in found { progress(d, t) }
             }
-            err.fileHandleForReading.readabilityHandler = { h in lines(h.availableData, flush: false) }
+            err.fileHandleForReading.readabilityHandler = { h in lines(PipeRead.available(h), flush: false) }
             do { try p.run() } catch { return nil }
             let deadline = Date().addingTimeInterval(timeout)
             while p.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }

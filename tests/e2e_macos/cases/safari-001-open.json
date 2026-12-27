@@ -1,0 +1,38 @@
+{
+  "id": "safari-001-open",
+  "goal": "Open Safari",
+  "app": "Safari",
+  "tags": [
+    "safari",
+    "open-app"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "quit_app": {
+          "app": "Safari"
+        }
+      },
+      {
+        "open_app": {
+          "app": "Finder"
+        }
+      }
+    ]
+  },
+  "check": {
+    "front_app": {
+      "app": "Safari"
+    }
+  },
+  "oracle": [
+    {
+      "open_app": {
+        "app": "Safari"
+      }
+    }
+  ],
+  "timeout_s": 60,
+  "confirm": null
+}

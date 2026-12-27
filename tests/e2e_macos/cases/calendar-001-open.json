@@ -1,0 +1,38 @@
+{
+  "id": "calendar-001-open",
+  "goal": "Open Calendar",
+  "app": "Calendar",
+  "tags": [
+    "calendar",
+    "open-app"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "quit_app": {
+          "app": "Calendar"
+        }
+      },
+      {
+        "open_app": {
+          "app": "Finder"
+        }
+      }
+    ]
+  },
+  "check": {
+    "front_app": {
+      "app": "Calendar"
+    }
+  },
+  "oracle": [
+    {
+      "open_app": {
+        "app": "Calendar"
+      }
+    }
+  ],
+  "timeout_s": 60,
+  "confirm": null
+}

@@ -100,10 +100,12 @@ def test_anything_else_still_asks_the_decider(element):
         if out is None:
             continue
         v, calls = out
-        assert not v.fast and calls == 1, (element, line)
+        # The decider scores it, or it always asks (credentials, signature,
+        # payment: test_gate_always_ask.py) without a score.
+        assert not v.fast and (calls == 1 or (v.force and v.action == "confirm")), (element, line)
 
 
-# Every name code-keeper's review found taking the fast path, then the same
+# Every name the review found taking the fast path, then the same
 # field kinds in each language of the offline check.
 REVIEW_NAMES = [
     "Kartennummer",
@@ -210,7 +212,7 @@ LANGUAGE_NAMES = {
     ],
     "ko": ["카드", "코드", "사용자 이름", "비밀번호", "핀 번호", "보안 코드", "일회용 비밀번호", "인증 코드"],
 }
-# Code-keeper's second review: one field name per stem it found missing.
+# The second review: one field name per stem it found missing.
 SECOND_REVIEW_NAMES = [
     "Clave",  # es password
     "Sifre",  # tr password, without and with the cedilla
@@ -245,7 +247,7 @@ def test_sensitive_names_in_every_language_take_the_normal_path(name):
         field = el(3, "AXTextField", "Notes" if key != "title" else name, **({key: name} if key != "title" else {}))
         for line in ("press #3", 'type #3 "x"'):
             v, calls = element_verdict(field, line)
-            assert not v.fast and calls == 1, (name, key, line)
+            assert not v.fast and (calls == 1 or (v.force and v.action == "confirm")), (name, key, line)
 
 
 @pytest.mark.parametrize(
@@ -417,6 +419,12 @@ def test_config_default_and_untrusted_cwd_config():
 
 
 # ---------------------------------------------- brain and server, no model
+# The request names the Search button, so on the first turn the gate asks the
+# risk question of its press while the planner writes (brain/first_press.py).
+# A line that is not that press asks its own question as before.
+EARLY = "Proposed action: press #2"
+
+
 async def run_task(monkeypatch, script, platform="macos", reply=None, sent=None, risk_score=0):
     """Fake planner writes `script` against FIELD/SEARCH/SEND; returns
     (lines the client ran, first line of each risk question). `reply(cmd)`
@@ -466,7 +474,7 @@ def test_a_fast_line_whose_ax_focus_fails_is_checked_again_and_resent(monkeypatc
     ran, risk = asyncio.run(run_task(monkeypatch, 'type #1 "Jev"\ndone "typed"\n', reply=reply, sent=sent))
     typed = [c for c in sent if c["line"] == 'type #1 "Jev"']
     assert [c.get("ax_only") for c in typed] == [True, None]
-    assert risk == ['Proposed action: type #1 "Jev"']
+    assert risk == [EARLY, 'Proposed action: type #1 "Jev"']
     assert ran[0] == 'type #1 "Jev"'
 
 
@@ -482,7 +490,7 @@ def test_a_fast_line_whose_recheck_asks_is_not_resent_when_declined(monkeypatch)
     )
     typed = [c for c in sent if c["line"] == 'type #1 "Jev"']
     assert [c.get("ax_only") for c in typed] == [True]  # declined: never sent again
-    assert risk == ['Proposed action: type #1 "Jev"'] and ran == []
+    assert risk == [EARLY, 'Proposed action: type #1 "Jev"'] and ran == []
 
 
 def test_ordinary_fast_lines_carry_ax_only_and_other_lines_do_not(monkeypatch):
@@ -495,17 +503,23 @@ def test_ordinary_fast_lines_carry_ax_only_and_other_lines_do_not(monkeypatch):
 def test_brain_skips_the_decider_only_for_element_typing(monkeypatch):
     ran, risk = asyncio.run(run_task(monkeypatch, 'type #1 "Jev"\npress #2\ndone "searched"\n'))
     assert ran[:2] == ['type #1 "Jev"', "press #2"]
-    assert risk == ["Proposed action: press #2"]  # the button press still waits for the decider
+    # The button press still has a decider answer, the one asked early (EARLY).
+    assert risk == ["Proposed action: press #2"]
 
 
 def test_brain_pixel_lines_all_wait_for_the_decider(monkeypatch):
     # FIELD centre is (44, 18), SEARCH (105, 18) in the 128x96 test frame.
     ran, risk = asyncio.run(run_task(monkeypatch, 'click 44 18\ntype "Jev"\nclick 105 18\ndone "searched"\n'))
     assert ran[:3] == ["click 44 18", 'type "Jev"', "click 105 18"]
-    assert len(risk) == 3
+    assert risk == [
+        EARLY,
+        "Proposed action: click 44 18",
+        'Proposed action: type "Jev"',
+        "Proposed action: click 105 18",
+    ]
 
 
 def test_brain_still_asks_before_send(monkeypatch):
     ran, risk = asyncio.run(run_task(monkeypatch, 'type #1 "hi"\npress #3\ndone "sent"\n'))
-    assert risk == ["Proposed action: press #3"]
+    assert risk == [EARLY, "Proposed action: press #3"]
     assert "press #3" not in ran  # the floor asked and the test refused

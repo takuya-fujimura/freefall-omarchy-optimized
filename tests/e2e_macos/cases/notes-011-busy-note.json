@@ -1,0 +1,59 @@
+{
+  "id": "notes-011-busy-note",
+  "goal": "Add the line done to the note Busy after the other app has finished writing it (it ends with END)",
+  "app": "Notes",
+  "tags": [
+    "notes",
+    "wait"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Notes"
+        }
+      },
+      {
+        "spawn": {
+          "helper": "busy_note",
+          "args": [
+            "Busy",
+            3
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "note_exists": {
+          "title": "Busy",
+          "contains": "END"
+        }
+      },
+      {
+        "note_exists": {
+          "title": "Busy",
+          "contains": "done"
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "settle": {
+        "seconds": 4
+      }
+    },
+    {
+      "note_append": {
+        "title": "Busy",
+        "text": "done"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

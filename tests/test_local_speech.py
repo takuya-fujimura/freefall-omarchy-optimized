@@ -2,12 +2,14 @@
 
 import ast
 import asyncio
+import dataclasses
 import hashlib
 import os
 import re
 import subprocess
 import tomllib
 from pathlib import Path
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -75,9 +77,60 @@ def test_overlapping_speech_installs_keep_each_download_intact(files):
 def test_a_wrong_or_failed_download_never_looks_installed(files):
     with pytest.raises(local_speech.LocalSpeechError, match="not the expected"):
         local_speech.install(SPEC, http=web({**files, "a.onnx": b"x" * 5000}))
-    with pytest.raises(local_speech.LocalSpeechError, match="Download failed"):
+    with pytest.raises(local_speech.LocalSpeechError, match="no longer"):
         local_speech.install(SPEC, http=web({"a.onnx": files["a.onnx"]}))
+    down = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(503)))
+    with pytest.raises(local_speech.LocalSpeechError, match="Download failed.*Check your connection"):
+        local_speech.install(SPEC, http=down)
     assert not local_speech.installed(SPEC) and not list(local_speech.model_dir(SPEC).glob("*.part"))
+
+
+def by_revision(served, seen):
+    """Hugging Face by revision: served maps a revision to its files."""
+
+    def handler(request):
+        rev, name = request.url.path.split("/resolve/", 1)[1].split("/", 1)
+        seen.append(rev)
+        data = served.get(rev, {})
+        key = name.rsplit("/", 1)[-1]
+        return httpx.Response(200, content=data[key]) if key in data else httpx.Response(404)
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def with_older(monkeypatch, *older):
+    model = local_speech.MODELS[SPEC]
+    monkeypatch.setitem(local_speech.MODELS, SPEC, dataclasses.replace(model, older=older))
+
+
+def test_a_revision_gone_upstream_falls_back_to_an_older_one_with_the_same_files(files, monkeypatch):
+    # Upstream rewrote its history: the pinned revision answers 404, and an
+    # older revision still serves the very same bytes (the hashes decide).
+    with_older(monkeypatch, "old1", "old2")
+    seen = []
+    served = {"old1": {"vocab.txt": files["vocab.txt"], "a.onnx": b"x" * 5000}, "old2": files}
+    local_speech.install(SPEC, http=by_revision(served, seen))
+    assert local_speech.installed(SPEC)
+    assert (local_speech.model_dir(SPEC) / "a.onnx").read_bytes() == files["a.onnx"]
+    assert seen == ["abc123", "old1", "old2", "abc123", "old1"]
+
+
+def test_files_gone_upstream_say_so_instead_of_blaming_the_connection(files, monkeypatch):
+    with_older(monkeypatch, "old1")
+    with pytest.raises(local_speech.LocalSpeechError) as err:
+        local_speech.install(SPEC, http=by_revision({}, []))
+    message = str(err.value)
+    assert "no longer" in message and "another speech model" in message
+    assert "connection" not in message
+    assert not local_speech.installed(SPEC) and not list(local_speech.model_dir(SPEC).glob("*.part"))
+
+
+def test_no_model_is_pinned_to_a_revision_upstream_removed():
+    # 0.3.0's Parakeet and Canary pins answer 404 since upstream rewrote both
+    # repos (public issues: Parakeet v3 and Canary downloads fail).
+    gone = {"36f28a2de19134f6ff12d6fe9da639041b92ae7f", "a9b578f6113a23995e1e75224ead44db1582e74b"}
+    for m in local_speech.MODELS.values():
+        assert not gone & {m.revision, *m.older}
 
 
 def test_install_reuses_a_verified_copy(files, tmp_path):
@@ -88,6 +141,101 @@ def test_install_reuses_a_verified_copy(files, tmp_path):
     seen = []
     local_speech.install(SPEC, copies=[other], http=web(files, seen))
     assert local_speech.installed(SPEC) and [u.rsplit("/", 1)[-1] for u in seen] == ["vocab.txt"]
+
+
+def no_client(*_, **__):
+    raise AssertionError("an HTTP client was built for a local install")
+
+
+def test_a_local_install_builds_no_client_even_when_the_ca_file_is_missing(files, tmp_path, monkeypatch):
+    # Public report: SSL_CERT_FILE named a missing file and an install from
+    # local copies alone raised FileNotFoundError before reading any copy.
+    other = tmp_path / "other"
+    (other / "tiny/onnx").mkdir(parents=True)
+    (other / "tiny/onnx/a.onnx").write_bytes(files["a.onnx"])
+    (other / "tiny/vocab.txt").write_bytes(files["vocab.txt"])
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "missing.pem"))
+    monkeypatch.setattr(httpx.Client, "__init__", no_client)
+    monkeypatch.setattr(httpx.Client, "send", no_client)
+    local_speech.install(SPEC, copies=[other])
+    assert local_speech.installed(SPEC)
+    # Installed files count as local copies too: a second install reads nothing.
+    local_speech.install(SPEC, copies=[])
+    assert local_speech.installed(SPEC)
+
+
+@pytest.mark.parametrize("var", ["SSL_CERT_FILE", "SSL_CERT_DIR"])
+def test_a_download_with_a_missing_ca_path_names_the_variable_and_the_path(files, tmp_path, monkeypatch, var):
+    missing = tmp_path / "missing.pem"
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    monkeypatch.setenv(var, str(missing))
+    monkeypatch.setattr(httpx.Client, "send", no_client)
+    with pytest.raises(local_speech.LocalSpeechError) as err:
+        local_speech.install(SPEC, copies=[])
+    message = str(err.value)
+    assert var in message and str(missing) in message and "\n" not in message
+    assert not local_speech.installed(SPEC) and not list(local_speech.model_dir(SPEC).glob("*.part"))
+
+
+def test_a_ca_file_that_is_not_certificates_gives_a_plain_message(files, tmp_path, monkeypatch):
+    bad = tmp_path / "bad.pem"
+    bad.write_text("not a certificate")
+    monkeypatch.setenv("SSL_CERT_FILE", str(bad))
+    monkeypatch.setattr(httpx.Client, "send", no_client)
+    with pytest.raises(local_speech.LocalSpeechError, match="CA certificates.*SSL_CERT_FILE"):
+        local_speech.install(SPEC, copies=[])
+
+
+def test_a_one_shot_list_of_copies_serves_every_file(files, monkeypatch, tmp_path):
+    other = tmp_path / "other"
+    (other / "tiny/onnx").mkdir(parents=True)
+    (other / "tiny/onnx/a.onnx").write_bytes(files["a.onnx"])
+    (other / "tiny/vocab.txt").write_bytes(files["vocab.txt"])
+    monkeypatch.setattr(httpx, "Client", no_client)
+    folder = local_speech.install(SPEC, copies=iter([other]))
+    assert all((folder / name).read_bytes() == data for name, data in files.items())
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError("private path"), ValueError("private proxy")])
+def test_download_setup_error_reaches_the_speech_model_command(files, monkeypatch, capsys, error):
+    def broken_client(**kwargs):
+        raise error
+
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    monkeypatch.setattr(local_speech, "python_supported", lambda: True)
+    monkeypatch.setattr(local_speech, "runtime_available", lambda: True)
+    monkeypatch.setattr(httpx, "Client", broken_client)
+    monkeypatch.setattr("signal.signal", lambda *_: None)
+    assert main(["speech-model", "install", SPEC]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("error ") and "download" in out.lower()
+    assert "private" not in out and "ready" not in out
+    assert not local_speech.installed(SPEC)
+
+
+def test_download_client_is_shared_and_only_closed_by_its_owner(files, monkeypatch):
+    seen = []
+    client = web(files, seen)
+    create = Mock(return_value=client)
+    with web(files) as supplied:
+        monkeypatch.setattr(httpx, "Client", create)
+        local_speech.install(SPEC)
+        assert len(seen) == len(files) and client.is_closed
+        local_speech.remove(SPEC)
+        local_speech.install(SPEC, http=supplied)
+        assert not supplied.is_closed
+    create.assert_called_once()
+
+
+def test_install_closes_its_download_client_on_failure(files, monkeypatch):
+    client = web({})
+    monkeypatch.setattr(httpx, "Client", Mock(return_value=client))
+    with pytest.raises(local_speech.LocalSpeechError):
+        local_speech.install(SPEC)
+    assert client.is_closed
+    assert not local_speech.installed(SPEC)
 
 
 def test_speech_model_command(files, monkeypatch, capsys):
@@ -200,7 +348,8 @@ def test_local_speech_needs_no_key():
 
 def test_the_catalog_is_pinned_and_each_spec_makes_a_recognizer():
     for spec, m in local_speech.MODELS.items():
-        assert len(m.revision) == 40 and all(len(sha) == 64 and size > 0 for _, size, sha in m.files.values())
+        assert all(len(r) == 40 for r in (m.revision, *m.older))
+        assert all(len(sha) == 64 and size > 0 for _, size, sha in m.files.values())
         assert make_stt(spec, Config()).name == spec
     assert len({m.folder for m in local_speech.MODELS.values()}) == len(local_speech.MODELS)
 
@@ -208,3 +357,16 @@ def test_the_catalog_is_pinned_and_each_spec_makes_a_recognizer():
 def test_language_follows_the_user(monkeypatch):
     monkeypatch.setenv("FREEFALL_SPEECH_LANGUAGE", "fr-FR")
     assert local_speech.language(("en", "de", "es", "fr")) == "fr"
+
+
+@pytest.mark.parametrize(
+    ("override", "lang", "expected"), [("it_IT.UTF-8", "en_US.UTF-8", "it"), ("", "fr.UTF-8", "fr")]
+)
+def test_language_follows_the_effective_linux_messages_locale(monkeypatch, override, lang, expected):
+    monkeypatch.setattr(local_speech.sys, "platform", "linux")
+    monkeypatch.delenv("FREEFALL_SPEECH_LANGUAGE", raising=False)
+    monkeypatch.delenv("LC_MESSAGES", raising=False)
+    monkeypatch.setenv("LC_ALL", override)
+    monkeypatch.setenv("LANG", lang)
+
+    assert local_speech.language(("en", "fr", "it")) == expected

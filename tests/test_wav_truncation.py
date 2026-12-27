@@ -30,6 +30,17 @@ def test_read_wav_rejects_an_incomplete_final_frame(tmp_path, channels, extra_by
         read_wav(path)
 
 
+def test_read_wav_rejects_a_zero_sample_rate(tmp_path):
+    path = tmp_path / "zero-rate.wav"
+    write_pcm(path, 1, struct.pack("<hh", 100, 200))
+    wav = bytearray(path.read_bytes())
+    struct.pack_into("<II", wav, 24, 0, 0)  # Sample rate and byte rate in the PCM header.
+    path.write_bytes(wav)
+
+    with pytest.raises(ValueError, match="WAV sample rate must be positive"):
+        read_wav(path)
+
+
 def test_read_wav_ignores_a_chunk_after_complete_audio(tmp_path):
     path = tmp_path / "complete.wav"
     write_pcm(path, 2, struct.pack("<hhhh", 100, 300, 200, 400))

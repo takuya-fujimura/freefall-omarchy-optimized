@@ -1,0 +1,66 @@
+{
+  "id": "notes-012-list-two-notes",
+  "goal": "1. Make a note titled Milk that says buy milk\n2. Make a note titled Eggs that says buy eggs",
+  "app": "Notes",
+  "tags": [
+    "notes",
+    "queue",
+    "multi-step"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Notes"
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "note_exists": {
+          "title": "Milk",
+          "contains": "buy milk"
+        }
+      },
+      {
+        "note_exists": {
+          "title": "Eggs",
+          "contains": "buy eggs"
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "note_create": {
+        "title": "Milk",
+        "body": "buy milk"
+      }
+    },
+    {
+      "note_create": {
+        "title": "Eggs",
+        "body": "buy eggs"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null,
+  "task_checks": [
+    {
+      "note_exists": {
+        "title": "Milk",
+        "contains": "buy milk"
+      }
+    },
+    {
+      "note_exists": {
+        "title": "Eggs",
+        "contains": "buy eggs"
+      }
+    }
+  ]
+}

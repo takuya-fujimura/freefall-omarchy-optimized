@@ -1,0 +1,34 @@
+{
+  "id": "safari-015-recipe-eggs",
+  "goal": "Open the recipes page on the test site and tell me how many eggs the pancakes need",
+  "app": "Safari",
+  "tags": [
+    "safari",
+    "read-only",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_url": {
+          "url": "http://127.0.0.1:8080/"
+        }
+      }
+    ]
+  },
+  "check": {
+    "answer_has": {
+      "text": "2 eggs"
+    }
+  },
+  "oracle": [
+    {
+      "agent_answer": {
+        "text": "The pancakes need 2 eggs."
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

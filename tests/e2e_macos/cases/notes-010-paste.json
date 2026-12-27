@@ -1,0 +1,40 @@
+{
+  "id": "notes-010-paste",
+  "goal": "Paste what I copied into a new note called Flight",
+  "app": "Notes",
+  "tags": [
+    "notes",
+    "shortcut"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "set_clipboard": {
+          "text": "Flight BA 304 departs 07:15"
+        }
+      },
+      {
+        "open_app": {
+          "app": "Notes"
+        }
+      }
+    ]
+  },
+  "check": {
+    "note_exists": {
+      "title": "Flight",
+      "contains": "BA 304"
+    }
+  },
+  "oracle": [
+    {
+      "note_create": {
+        "title": "Flight",
+        "body": "Flight BA 304 departs 07:15"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

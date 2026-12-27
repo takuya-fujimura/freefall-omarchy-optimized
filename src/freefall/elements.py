@@ -18,11 +18,15 @@ from __future__ import annotations
 import asyncio
 import time
 import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
 from .commands import element_name, element_role, quote
 
+# Password field roles (macOS AXSecureTextField; "password" from the Windows
+# and Linux clients; AT-SPI's own name, password text).
+SECURE_ROLES = {"AXSecureTextField", "password text", "password"}
 MAX_ELEMENTS = 150  # what the prompt may carry; the client sends at most this many
 MAX_WIRE_ELEMENTS = 300  # a table longer than this is refused outright
 MAX_TEXT = 200
@@ -31,6 +35,10 @@ PROMPT_VALUE_CHARS = 60
 # element without a name of its own; dialog: the title and text of the dialog,
 # sheet or alert around it. The safety gate reads all three.
 TEXT_KEYS = ("title", "label", "placeholder", "id", "value", "help", "ancestor", "dialog")
+# layer: the open menu, popover, sheet or dialog an element sits in. The
+# client lists those elements first; the prompt marks them, so the model
+# targets what is on top instead of a control behind it with the same name.
+LAYERS = ("menu", "popover", "sheet", "dialog")
 ACTIONABLE = {
     "AXButton",
     "AXCheckBox",
@@ -42,6 +50,7 @@ ACTIONABLE = {
     "AXDisclosureTriangle",
     "AXTab",
     "AXTextField",
+    "AXSecureTextField",
     "AXTextArea",
     "AXSearchField",
     "AXComboBox",
@@ -50,7 +59,29 @@ ACTIONABLE = {
     "AXSlider",
     "AXIncrementor",
     "AXColorWell",
+    # The controls the Rust clients (Windows, Linux) report, as in
+    # clients/core/src/privacy.rs CONTROLS ("document" and "terminal" left
+    # out: a whole page and a shell are not one control to press again).
+    "button",
+    "field",
+    "link",
+    "tab",
+    "menuitem",
+    "cell",
+    "row",
+    "checkbox",
+    "radio",
+    "combobox",
+    "slider",
 }
+
+
+def _printable_chars(text: str) -> Iterator[str]:
+    for ch in text:
+        if ch.isprintable():
+            yield ch
+        elif unicodedata.category(ch) != "Cf":
+            yield " "
 
 
 def _clean_text(v: Any) -> str | None:
@@ -60,9 +91,11 @@ def _clean_text(v: Any) -> str | None:
     the safety gate instead of "Se nd"."""
     if not isinstance(v, str):
         return None
-    kept = (ch for ch in v if unicodedata.category(ch) != "Cf")
-    s = " ".join("".join(ch if ch.isprintable() else " " for ch in kept).split())
-    return s[:MAX_TEXT] or None
+    # Format characters are never printable. A printable label still needs
+    # its spaces collapsed before applying the length cap.
+    if not v.isprintable():
+        v = "".join(_printable_chars(v))
+    return " ".join(v.split())[:MAX_TEXT] or None
 
 
 def _int(v: Any) -> int | None:
@@ -78,6 +111,10 @@ class ElementTable:
     elements: dict[int, dict]
     truncated: bool = False
     t: float = field(default_factory=time.monotonic)
+    # Elements scrolled or collapsed out of view (`offscreen` on the wire),
+    # each marked "offscreen": True. For the safety gate's names only: never
+    # in the prompt, a click's target or an element line.
+    offscreen: list[dict] = field(default_factory=list)
 
     def get(self, n: int) -> dict | None:
         return self.elements.get(n)
@@ -108,6 +145,8 @@ class ElementTable:
                 line += " = " + quote(value[:PROMPT_VALUE_CHARS])
             if el.get("enabled") is False:
                 line += " (disabled)"
+            if el.get("layer"):
+                line += f" (in open {el['layer']})"
             out.append(f"{line} @{cx},{cy}")
         return out
 
@@ -140,30 +179,58 @@ def parse_table(data: dict) -> ElementTable:
         raise ValueError("invalid element table frame size")
     if not isinstance(els, list) or len(els) > MAX_WIRE_ELEMENTS:
         raise ValueError("invalid or oversized element list")
+    hidden = data.get("offscreen", [])
+    if not isinstance(hidden, list) or len(hidden) > MAX_WIRE_ELEMENTS:
+        raise ValueError("invalid or oversized offscreen element list")
     w, h = frame
     out: dict[int, dict] = {}
+    seen: set[int] = set()
     for e in els:
-        if not isinstance(e, dict):
+        n = _int(e.get("n")) if isinstance(e, dict) else None
+        if n is None or n < 1 or n in seen:
             raise ValueError("invalid element")
-        n, role = _int(e.get("n")), _clean_text(e.get("role"))
-        box = [_int(e.get(k)) for k in ("x", "y", "w", "h")]
-        if n is None or n < 1 or role is None or None in box or n in out:
-            raise ValueError("invalid element")
-        x, y, ew, eh = box
-        if ew <= 0 or eh <= 0 or not (0 <= x + ew // 2 < w and 0 <= y + eh // 2 < h):
+        seen.add(n)
+        el = _element(e, w, h)
+        if el is None:
             continue  # not on the frame: the model cannot see it, so it does not get it
-        el: dict[str, Any] = {"role": role[:64], "x": x, "y": y, "w": ew, "h": eh}
-        for k in TEXT_KEYS:
-            v = _clean_text(e.get(k))
-            if v:
-                el[k] = v
-        if e.get("enabled") is False:
-            el["enabled"] = False
         out[n] = el
         if len(out) >= MAX_ELEMENTS:
             break
     capped = len(out) >= MAX_ELEMENTS and len(els) > len(out)
-    return ElementTable(table, seq, w, h, out, truncated=data.get("truncated") is True or capped)
+    offscreen = []
+    for e in hidden:
+        if el := _element(e, w, h):
+            el["offscreen"] = True
+            offscreen.append(el)
+            if len(offscreen) >= MAX_ELEMENTS:
+                break
+    return ElementTable(table, seq, w, h, out, truncated=data.get("truncated") is True or capped, offscreen=offscreen)
+
+
+def _element(e: Any, w: int, h: int) -> dict | None:
+    """One wire element as the brain keeps it; None when its centre is not
+    on the `w` x `h` frame. Raises ValueError when malformed."""
+    if not isinstance(e, dict):
+        raise ValueError("invalid element")
+    role = _clean_text(e.get("role"))
+    box = [_int(e.get(k)) for k in ("x", "y", "w", "h")]
+    if role is None or None in box:
+        raise ValueError("invalid element")
+    x, y, ew, eh = box
+    if ew <= 0 or eh <= 0 or not (0 <= x + ew // 2 < w and 0 <= y + eh // 2 < h):
+        return None
+    el: dict[str, Any] = {"role": role[:64], "x": x, "y": y, "w": ew, "h": eh}
+    # A password field is listed by role and frame only, so the gate can
+    # name it; whatever text a client sent with it is dropped.
+    for k in () if role in SECURE_ROLES else TEXT_KEYS:
+        v = _clean_text(e.get(k))
+        if v:
+            el[k] = v
+    if e.get("enabled") is False:
+        el["enabled"] = False
+    if e.get("layer") in LAYERS:
+        el["layer"] = e["layer"]
+    return el
 
 
 class ElementStore:
@@ -227,7 +294,8 @@ class ElementStore:
                 break
             self._changed.clear()
             try:
-                await asyncio.wait_for(self._changed.wait(), left)
+                async with asyncio.timeout(left):  # not wait_for: see tests/test_no_wait_for.py
+                    await self._changed.wait()
             except TimeoutError:
                 break
         return self.for_frame(width, height)

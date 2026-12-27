@@ -54,10 +54,15 @@ def guard_for(cfg: Config) -> Callable[[bytes], None] | None:
     """privacy.check against cfg.pointer_guard_box, or None when unset."""
     if not cfg.pointer_guard_box:
         return None
+    box = cfg.pointer_guard_box
     try:
-        x0, y0, x1, y1 = (int(v) for v in cfg.pointer_guard_box.split(","))
+        x0, y0, x1, y1 = (int(v) for v in box.split(","))
     except ValueError as exc:
-        raise PointerError("pointer_guard_box must be x0,y0,x1,y1") from exc
+        raise PointerError(f"pointer_guard_box must be x0,y0,x1,y1 (got {box!r})") from exc
+    if min(x0, y0) < 0 or x1 <= x0 or y1 <= y0:
+        # An empty or reversed box guards nothing: the privacy check would then
+        # trip on the first frame and blame the screen for a typo.
+        raise PointerError(f"pointer_guard_box must be x0,y0,x1,y1 with 0 <= x0 < x1 and 0 <= y0 < y1 (got {box!r})")
     from ..privacy import check
 
     return lambda jpeg: check(jpeg, (x0, y0, x1, y1))

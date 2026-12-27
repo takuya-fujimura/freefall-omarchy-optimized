@@ -12,7 +12,12 @@ from freefall.providers.base import ProviderError
 
 @pytest.fixture
 def doctor(monkeypatch, capsys):
-    cfg = Config(provider="gemini:selected", decider="local", key_envs={"gemini": ["TEST_GEMINI_KEY"]})
+    cfg = Config(
+        provider="gemini:selected",
+        decider="local",
+        key_envs={"gemini": ["TEST_GEMINI_KEY"], "vercel": ["TEST_GATEWAY_KEY"]},
+    )
+    monkeypatch.delenv("TEST_GATEWAY_KEY", raising=False)
     monkeypatch.setenv("TEST_GEMINI_KEY", "fixture")
     monkeypatch.setattr(cli, "_config_from_args", lambda args: cfg)
     monkeypatch.setattr(cli, "_perm_checks", lambda: [])
@@ -69,6 +74,27 @@ def test_explicit_pings_replace_defaults_and_failures_reach_summary(doctor):
 
 def test_plain_doctor_does_not_ping(doctor):
     assert doctor()[0] == []
+
+
+def test_selected_gateway_failure_reaches_summary(doctor, monkeypatch):
+    monkeypatch.delenv("TEST_GEMINI_KEY")
+    monkeypatch.setenv("TEST_GATEWAY_KEY", "fixture")
+    ping = AsyncMock(return_value=(False, "model unavailable"))
+    monkeypatch.setattr(cli, "_ping", ping)
+    spec = "vercel:google/selected"
+    _, output = doctor("--ping", provider=spec)
+    ping.assert_awaited_once()
+    assert ping.await_args.args[0] == spec
+    assert "model unavailable" in output and "All good" not in output
+
+
+def test_gateway_needs_both_selection_and_key(monkeypatch):
+    cfg = Config(provider="vercel:google/selected", key_envs={"vercel": ["TEST_GATEWAY_KEY"]})
+    monkeypatch.delenv("TEST_GATEWAY_KEY", raising=False)
+    assert cli._ping_specs(cfg) == []
+    monkeypatch.setenv("TEST_GATEWAY_KEY", "fixture")
+    cfg.provider = "ollama:local"
+    assert cli._ping_specs(cfg) == []
 
 
 def test_shared_key_does_not_turn_a_text_ping_into_a_live_session(monkeypatch):

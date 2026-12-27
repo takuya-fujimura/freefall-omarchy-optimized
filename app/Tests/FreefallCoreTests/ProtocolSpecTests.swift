@@ -30,6 +30,7 @@ import Testing
         "CommandResult": { _ = try JSONDecoder().decode(CommandResult.self, from: $0) },
         "InputNack": { _ = try JSONDecoder().decode(InputNack.self, from: $0) },
         "ConfirmReply": { _ = try JSONDecoder().decode(ConfirmReply.self, from: $0) },
+        "DriveReply": { _ = try JSONDecoder().decode(DriveReply.self, from: $0) },
         "DrawEvent": { _ = try JSONDecoder().decode(DrawEvent.self, from: $0) },
         "InputTextAppend": { _ = try JSONDecoder().decode(InputTextAppend.self, from: $0) },
         "ClientState": { _ = try JSONDecoder().decode(ClientState.self, from: $0) },
@@ -44,10 +45,15 @@ import Testing
         "WireCommand": { _ = try JSONDecoder().decode(WireCommand.self, from: $0) },
         "SafetyEvent": { _ = try JSONDecoder().decode(SafetyEvent.self, from: $0) },
         "ConfirmRequest": { _ = try JSONDecoder().decode(ConfirmRequest.self, from: $0) },
+        "DriveRequest": { _ = try JSONDecoder().decode(DriveRequest.self, from: $0) },
+        "DriveAnswered": { _ = try JSONDecoder().decode(DriveAnswered.self, from: $0) },
+        "DriveTask": { _ = try JSONDecoder().decode(DriveTask.self, from: $0) },
         "InkDraw": { _ = try JSONDecoder().decode(InkDraw.self, from: $0) },
         "SayEvent": { _ = try JSONDecoder().decode(SayEvent.self, from: $0) },
+        "SayPartial": { _ = try JSONDecoder().decode(SayPartial.self, from: $0) },
         "TaskUpdated": { _ = try JSONDecoder().decode(TaskUpdated.self, from: $0) },
         "ClockReport": { _ = try JSONDecoder().decode(ClockReport.self, from: $0) },
+        "ModelCall": { _ = try JSONDecoder().decode(ModelCall.self, from: $0) },
         "ErrorEvent": { _ = try JSONDecoder().decode(ErrorEvent.self, from: $0) },
         "LiveState": { _ = try JSONDecoder().decode(LiveState.self, from: $0) },
         "LiveTranscript": { _ = try JSONDecoder().decode(LiveTranscript.self, from: $0) },
@@ -83,7 +89,7 @@ import Testing
                                    mode: .background, inputBackend: "ax+pid", targetApp: "FixtureApp")
         #expect(try keys(create).isSubset(of: known("SessionCreate")))
         let state = ClientState(held: [], frontmostApp: nil, pointerX: 1, pointerY: 2, axFocus: (role: "AXButton", title: "Go"),
-                                focusContext: "Delete it?", focusAfterCmd: "c_000000000001")
+                                focusContext: "Delete it?", focusAfterCmd: "c_000000000001", focusBundle: "com.example.fixture")
         let stateProps = defs["ClientState"]?["properties"] as? [String: Any]
         let focusProps = (stateProps?["ax_focus"] as? [String: Any])?["properties"] as? [String: Any]
         #expect(try keys(state.ax_focus!) == Set(focusProps?.keys ?? [:].keys))
@@ -97,5 +103,6 @@ import Testing
         #expect(try keys(el).isSubset(of: known("AXElement")))
         #expect(try keys(CommandResult(cmdID: "c", ok: true, at: 1, error: "x", observed: [:])).isSubset(of: known("CommandResult")))
         #expect(try keys(InputNack(scope: .escape, cmdIDs: [], released: [])).isSubset(of: known("InputNack")))
+        #expect(try keys(DriveReply(requestID: "d_0001", approved: true)) == known("DriveReply"))
     }
 }

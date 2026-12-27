@@ -1,0 +1,34 @@
+{
+  "id": "multi-011-terminal-mkdir",
+  "goal": "Open Terminal and make a folder called scratch in my home folder",
+  "app": "Terminal",
+  "tags": [
+    "terminal",
+    "open-app",
+    "multi-step"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "quit_app": {
+          "app": "Terminal"
+        }
+      }
+    ]
+  },
+  "check": {
+    "file_exists": {
+      "path": "~/scratch"
+    }
+  },
+  "oracle": [
+    {
+      "make_dir": {
+        "path": "~/scratch"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

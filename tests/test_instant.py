@@ -9,6 +9,7 @@ import sys
 import time
 from contextlib import asynccontextmanager
 from io import BytesIO
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -20,7 +21,7 @@ from freefall.safety.gate import SafetyGate
 from freefall.server import Hub
 from freefall.server.session import HEADER
 from brain_host import as_brain_host
-from ws_test_server import socket_dir, ws_connection
+from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connection
 
 
 # ------------------------------------------------------------------ grammar
@@ -48,6 +49,10 @@ from ws_test_server import socket_dir, ws_connection
         ("zoom in", "press", dict(keys=("cmd", "="))),
         ("zoom out", "press", dict(keys=("cmd", "-"))),
         ("press cmd+t", "press", dict(keys=("cmd", "t"))),
+        # Any whitespace after the verb, not just a literal space (#422):
+        # pasted text with a tab or nonbreaking space is still this command.
+        ("press\tcmd+t", "press", dict(keys=("cmd", "t"))),
+        ("press\u00a0cmd+t", "press", dict(keys=("cmd", "t"))),
         ("press command shift t", "press", dict(keys=("cmd", "shift", "t"))),
         ("press return", "press", dict(keys=("return",))),
         ("click", "click", dict(count=1, button="left")),
@@ -55,9 +60,22 @@ from ws_test_server import socket_dir, ws_connection
         ("double\tclick", "click", dict(count=2)),
         ("right-click here", "click", dict(button="right")),
         ("right\u00a0click", "click", dict(button="right")),
+        # A run of whitespace between the modifier and "click" is still that
+        # click (#422): pasted text often carries tabs, double spaces or
+        # nonbreaking spaces, and none of them may downgrade the action.
+        ("double  click", "click", dict(count=2)),
+        ("right  click", "click", dict(button="right")),
+        ("double\u00a0\u00a0click", "click", dict(count=2)),
+        ("right \t click", "click", dict(button="right")),
+        ("double \u00a0 click", "click", dict(count=2)),
+        ("right\u2003click", "click", dict(button="right")),
         ("type hello world", "type", dict(text="hello world")),
         ('type "see you at 5, ok"', "type", dict(text="see you at 5, ok")),
+        ("type\thello", "type", dict(text="hello")),
+        ("type\u00a0hello", "type", dict(text="hello")),
         ("open Safari", "open", dict(text="Safari")),
+        ("open\tSafari", "open", dict(text="Safari")),
+        ("open\u00a0Safari", "open", dict(text="Safari")),
         ("open the Downloads folder", "open", dict(text="Downloads")),
         ("open System Settings", "open", dict(text="System Settings")),
         ("open ~/Projects", "open", dict(text="~/Projects")),
@@ -92,6 +110,31 @@ def test_grammar_matches(text, kind, extra):
 )
 def test_everything_else_goes_to_the_model(text):
     assert instant.match(text) is None
+
+
+@pytest.mark.parametrize("gap", [" \t\u00a0", " " * 600], ids=["mixed", "padded"])
+def test_strip_only_the_separators_of_trailing_words(gap):
+    assert instant.match(f"open my Rain  Notes{gap}APP,{gap}Please.!") == instant.Intent("open", text="Rain  Notes")
+    assert instant.match(f"open the Downloads{gap}folder{gap}application") == instant.Intent("open", text="Downloads")
+    assert instant.match(f"press the ctrl+t{gap}keys{gap}please") == instant.Intent("press", keys=("control", "t"))
+    assert instant.match(f'type "hello  there"{gap}please') == instant.Intent("type", text="hello  there")
+    assert instant.match(f"scroll down,,{gap}please!") is None
+
+
+def test_padded_requests_match_or_fall_through_promptly():
+    # Pasted columns can contain long runs of spaces. As in the safety
+    # timing test, take the best of three to tolerate a busy runner.
+    gap = " " * 1900
+    elapsed = []
+    for _ in range(3):
+        start = time.perf_counter()
+        assert instant.match(f'type "A{gap}B"') == instant.Intent("type", text=f"A{gap}B")
+        assert instant.match(f"press ctrl{gap}t") == instant.Intent("press", keys=("control", "t"))
+        assert instant.match(f"open Downloads{gap}folder") == instant.Intent("open", text="Downloads")
+        assert instant.match(f"open Notes{gap}and type hello") is None
+        assert instant.match(f"scroll down,{gap}please continue") is None
+        elapsed.append(time.perf_counter() - start)
+    assert min(elapsed) < 0.05, elapsed
 
 
 def test_again_and_a_little_more_only_within_15_s_of_a_scroll():
@@ -194,10 +237,10 @@ def test_pointer_maps_through_region_or_display():
 
 
 # ------------------------------------------------------------- session wire
-def frame(seq=17):
+def frame(seq=17, color="white", ts=0.5):
     buf = BytesIO()
-    Image.new("RGB", (128, 96), "white").save(buf, "JPEG")
-    return HEADER.pack(1, 0.5, seq) + buf.getvalue()
+    Image.new("RGB", (128, 96), color).save(buf, "JPEG")
+    return HEADER.pack(1, ts, seq) + buf.getvalue()
 
 
 async def send(ws, kind, **data):
@@ -272,7 +315,7 @@ async def client(mode="dry-run", **cfg):
     # A real provider and decider spec with no key set: instant commands must
     # not need either.
     config = Config(**{"provider": "openai:gpt-6-luna", "decider": "openai:gpt-6-luna", "stt": "fake:search", **cfg})
-    hub = Hub(config)
+    hub = Hub(config, owner_token=APP_OWNER_TOKEN)  # the app that started the brain
     with socket_dir() as tmp:
         async with ws_connection(hub.websocket, tmp + "/ws") as ws:
             await send(
@@ -281,6 +324,7 @@ async def client(mode="dry-run", **cfg):
                 mode=mode,
                 modes=["dry-run", "background", "drive"],
                 drive_consent=True,
+                **owner_fields(),
                 displays=[dict(id=7, width_pt=64, height_pt=48, scale=2, origin=[100, 50])],
             )
             await until(ws, "computer.label.updated", label="Listening")
@@ -289,6 +333,15 @@ async def client(mode="dry-run", **cfg):
             s = next(iter(hub.sessions))
             await s.ring.wait_first()
             yield ws, s
+
+
+async def page_moved(ws, s, color):
+    """The client's next frame after an action: `color` differs from the last
+    frame's when the screen moved, and is the same picture when it did not."""
+    await asyncio.sleep(0.05)
+    seq = s.ring.seq + 1
+    await ws.send(frame(seq, color=color, ts=1.0 + seq))
+    await send(ws, "media.frame.meta", seq=seq, display=7)
 
 
 async def ack(ws, c, ok=True, error=None):
@@ -378,6 +431,59 @@ def test_instant_runs_through_gate_and_mode(monkeypatch):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("mode", ["background", "drive"])
+def test_scroll_down_is_done_only_when_the_screen_moves(monkeypatch, mode):
+    """Public benchmark: "scroll down" was reported done while the page stayed
+    still. The client accepting the scroll is not enough: the next frames must
+    show a change, else the task stops and says nothing moved."""
+    NoNetwork(monkeypatch)
+
+    async def scroll(ws, s, then_frame):
+        await send(ws, "input.text.append", text="scroll down")
+        c = (await until(ws, "computer.commands"))["cmds"][0]
+        assert c["line"] == "scroll 64 48 0 360"
+        await ack(ws, c)
+        if then_frame is not None:
+            await page_moved(ws, s, then_frame)
+
+    async def run():
+        async with client(mode) as (ws, s):
+            s.cfg.app_response_timeout_s = 0.3
+            # The page moved: a changed frame after the scroll.
+            await scroll(ws, s, "gray")
+            await until(ws, "task.updated", title="scroll down", state="done")
+            await asyncio.wait_for(s.job, 2)
+            # The page stayed still: the next frame is the same picture.
+            await scroll(ws, s, "gray")
+            err = await until(ws, "error", code="instant")
+            assert "nothing on screen moved" in err["message"]
+            await asyncio.wait_for(s.job, 2)
+            assert s.stopped
+            # No new frame at all: it cannot say it scrolled either.
+            s.stopped.clear()
+            await scroll(ws, s, None)
+            err = await until(ws, "error", code="instant")
+            assert "no new screen frame" in err["message"]
+            await asyncio.wait_for(s.job, 2)
+            assert s.stopped
+
+    asyncio.run(run())
+
+
+def test_dry_run_scroll_does_not_wait_for_the_screen(monkeypatch):
+    NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("dry-run") as (ws, s):
+            await send(ws, "input.text.append", text="scroll down")
+            await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+            await until(ws, "task.updated", title="scroll down", state="done")
+            await asyncio.wait_for(s.job, 1)
+            assert not s.stopped
+
+    asyncio.run(run())
+
+
 def test_again_repeats_the_last_scroll_and_click_uses_the_pointer(monkeypatch):
     NoNetwork(monkeypatch)
 
@@ -387,13 +493,16 @@ def test_again_repeats_the_last_scroll_and_click_uses_the_pointer(monkeypatch):
             c = (await until(ws, "computer.commands"))["cmds"][0]
             assert c["line"] == "scroll 20 20 0 240" and c["mode"] == "drive"
             await ack(ws, c)
+            await page_moved(ws, s, "gray")
             await asyncio.wait_for(s.job, 1)
             # No pointer with this request (typed): the frame centre.
             await send(ws, "input.text.append", text="a little more")
             c = (await until(ws, "computer.commands"))["cmds"][0]
             assert c["line"] == "scroll 64 48 0 120"
             await ack(ws, c)
+            await page_moved(ws, s, "silver")
             await asyncio.wait_for(s.job, 1)
+            assert not s.stopped
             # A typed "click" has no pointer: nothing is clicked.
             await send(ws, "input.text.append", text="click")
             assert "pointer" in (await until(ws, "error", code="instant"))["message"]
@@ -466,3 +575,147 @@ def test_unmatched_text_still_goes_to_the_model(monkeypatch):
 
     asyncio.run(run())
     assert built == ["openai:gpt-6-luna", "openai:gpt-6-luna"]
+
+
+@pytest.mark.parametrize(
+    "request_text, expected_line, refusal, expected_err",
+    [
+        ("open Nonexistent App", 'open "Nonexistent"', "open_not_found", "no app or folder"),
+        ("open example.com", 'open "https://example.com"', "open_not_found", "no app or folder"),
+        # Public #923 with the lead's rule: an app name with a spoken full
+        # stop stays an app, and a host keeps its https link.
+        ("Open Notes.", 'open "Notes"', "open_not_found", "no app or folder"),
+        ("Open Amazon.com.", 'open "https://Amazon.com"', "open_not_found", "no app or folder"),
+        ("open YouTube", 'open "YouTube"', "off_target_app", "only acts in its target app"),
+    ],
+)
+def test_open_refusals_stay_instant_and_never_call_planner(
+    monkeypatch, request_text, expected_line, refusal, expected_err
+):
+    as_brain_host(monkeypatch, "macos")
+    net = NoNetwork(monkeypatch)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    async def run():
+        async with client("background", decider="fake") as (ws, s):
+            await send(ws, "input.text.append", text=request_text)
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == expected_line
+            await ack(ws, c, ok=False, error=refusal)
+            err = await until(ws, "error", code="instant")
+            assert expected_err in err["message"]
+            await until(ws, "computer.label.updated", label="Listening")
+            await asyncio.wait_for(s.job, 3)
+            assert s.stopped
+
+    asyncio.run(run())
+    assert net.calls == []
+
+
+@pytest.mark.parametrize(
+    "request_text, expected_line, says",
+    [
+        # A public review: "open YouTube" meant the website and got only "no app or folder".
+        # A well-known site's name now opens the site (tests/test_instant_open_completion.py);
+        # in Background any other name keeps the hint and calls no planner.
+        (
+            "open Frobnicator",
+            'open "Frobnicator"',
+            ["no app or folder is named “Frobnicator”", "“open example.com”", "so the model plans it"],
+        ),
+        ("open the browser", 'open "browser"', ["is named “browser”"]),
+        # A long name still ends with the whole hint (the error is cut at 300 characters).
+        ("open " + "A" * 60, 'open "' + "A" * 60 + '"', ["so the model plans it"]),
+        # A link or a folder path that did not open keeps the plain message.
+        ("open example.com", 'open "https://example.com"', ["no app or folder by that name"]),
+        ("open ~/Projects", 'open "~/Projects"', ["no app or folder by that name"]),
+    ],
+)
+def test_open_not_found_says_what_to_say_instead_and_still_calls_no_planner(
+    monkeypatch, request_text, expected_line, says
+):
+    as_brain_host(monkeypatch, "macos")
+    net = NoNetwork(monkeypatch)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    async def run():
+        async with client("background", decider="fake") as (ws, s):
+            await send(ws, "input.text.append", text=request_text)
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == expected_line
+            await ack(ws, c, ok=False, error="open_not_found")
+            message = (await until(ws, "error", code="instant"))["message"]
+            assert message.startswith(f"“{request_text}” did not run: ")
+            for words in says:
+                assert words in message, message
+            await asyncio.wait_for(s.job, 3)
+
+    asyncio.run(run())
+    assert net.calls == []
+
+
+# ----------------------------------------- "open my <X> folder" (finder-010)
+
+
+@pytest.fixture
+def mac_home(tmp_path):
+    home = tmp_path / "home"
+    for folder in ("Projects", "side projects", "Downloads", "Applications", ".ssh"):
+        (home / folder).mkdir(parents=True)
+    (home / "notes").write_text("a file, not a folder")
+    (tmp_path / "outside").mkdir()
+    (home / "elsewhere").symlink_to(tmp_path / "outside", target_is_directory=True)
+    return home
+
+
+@pytest.mark.parametrize(
+    "said, opens",
+    [
+        ("Open my Projects folder", "~/Projects"),
+        ("open the projects folder.", "~/Projects"),
+        ("please open PROJECTS folder", "~/Projects"),
+        ("open my Side Projects folder", "~/side projects"),
+        # No such folder, a file, or a link out of home: today's reading.
+        ("open my Invoices folder", "Invoices"),
+        ("open my notes folder", "notes"),
+        ("open my elsewhere folder", "elsewhere"),
+        # The client's own folder names keep their meaning.
+        ("open my Downloads folder", "Downloads"),
+        ("open the Applications folder", "Applications"),
+        # No "folder": an app (or whatever the client finds by that name).
+        ("open my Safari", "Safari"),
+        ("open my Projects", "Projects"),
+        # A path is never read as a folder of home by this rule.
+        ("open ../Projects folder", "../Projects"),
+        ("open Projects/.. folder", "Projects/.."),
+        ("open side/projects folder", "side/projects"),
+        ("open my .ssh folder", ".ssh"),
+    ],
+)
+def test_open_folder_phrase_names_a_folder_of_home(mac_home, said, opens):
+    assert instant.match(said, home=mac_home) == instant.Intent("open", text=opens)
+
+
+def test_open_folder_phrase_without_a_home_is_unchanged():
+    assert instant.match("open my Projects folder") == instant.Intent("open", text="Projects")
+
+
+@pytest.mark.parametrize("platform, line", [("macos", 'open "~/Projects"'), ("windows", 'open "Projects"')])
+def test_open_my_projects_folder_runs_without_the_planner(monkeypatch, mac_home, platform, line):
+    as_brain_host(monkeypatch, platform)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: mac_home))
+    net = NoNetwork(monkeypatch)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    async def run():
+        async with client("background", decider="fake") as (ws, s):
+            await send(ws, "input.text.append", text="Open my Projects folder")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == line
+            await ack(ws, c)
+            await until(ws, "computer.label.updated", label="Listening")
+            await asyncio.wait_for(s.job, 3)
+            assert not s.stopped
+
+    asyncio.run(run())
+    assert net.calls == []

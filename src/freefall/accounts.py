@@ -23,9 +23,9 @@ from __future__ import annotations
 
 import json
 import os
-import signal
 import subprocess
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -143,10 +143,8 @@ def run_status(argv: list[str], env: dict[str, str], cwd: str, timeout: float = 
     try:
         out, _ = p.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except OSError:
-            p.kill()
+        # Its process group, or on Windows its process tree (taskkill /T).
+        chatgpt.kill_tree(p)
         try:
             p.communicate(timeout=1)
         except subprocess.TimeoutExpired:
@@ -184,8 +182,10 @@ def detect(
     ]
     for t in threads:
         t.start()
+    # Finding Codex may first spend up to PROBE_BUDGET picking among installs.
+    end = time.monotonic() + timeout + chatgpt.PROBE_BUDGET + 3
     for t in threads:
-        t.join(timeout + 3)
+        t.join(max(0.0, end - time.monotonic()))
     return {c.id: out.get(c.id, TIMED_OUT) for c in clis}
 
 

@@ -2,12 +2,37 @@
 
 from __future__ import annotations
 
+import re
 from typing import AsyncIterator, Sequence
 
 from ._http import sse_json
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
 API_VERSION = "2023-06-01"
+
+# Claude counts thinking against max_tokens, and Claude 5 models think unless
+# told not to (some of them cannot turn it off at all). At the planner's 600
+# tokens a turn that thinks longer ends with no command (public #2971). The
+# same room thinking Gemini and reasoning OpenRouter turns get, on top of the
+# caller's own max_tokens; room a reply does not use costs nothing. Never above
+# the Claude 5 output cap, which the server would refuse.
+THINKING_HEADROOM = 2048
+MAX_OUTPUT_CAP = 128000
+CLAUDE_GENERATION = re.compile(r"claude-(?:[a-z]+-)?(\d+)")  # claude-haiku-5-5, claude-3-5-haiku-20241022
+
+
+def output_budget(model: str, max_tokens: int) -> int:
+    """max_tokens for a reply of `max_tokens` visible tokens. Claude 4 and
+    older think only when asked, which Freefall never does, and a model that
+    is not Claude (behind a compatible server) may have a lower output cap:
+    both get what the caller asked for. A Claude name we cannot read gets the
+    room."""
+    if "claude" not in model:
+        return max_tokens
+    m = CLAUDE_GENERATION.search(model)
+    if m and int(m.group(1)) < 5:
+        return max_tokens
+    return max(max_tokens, min(max_tokens + THINKING_HEADROOM, MAX_OUTPUT_CAP))
 
 
 def build_payload(model: str, messages: list[Message], images: Sequence[Frame], max_tokens: int) -> dict:
@@ -25,7 +50,7 @@ def build_payload(model: str, messages: list[Message], images: Sequence[Frame], 
         ]
         # Images before the text of the last user turn, as Anthropic recommends.
         convo[-1]["content"] = blocks + convo[-1]["content"]
-    payload = {"model": model, "max_tokens": max_tokens, "messages": convo, "stream": True}
+    payload = {"model": model, "max_tokens": output_budget(model, max_tokens), "messages": convo, "stream": True}
     if system:
         payload["system"] = system
     return payload
@@ -56,7 +81,13 @@ class AnthropicProvider:
         headers = {"x-api-key": self._key, "anthropic-version": API_VERSION, "content-type": "application/json"}
         payload = build_payload(self.model, messages, images, max_tokens)
         async for ev in sse_json(
-            f"{self.base_url}/messages", headers=headers, payload=payload, timing=self.timing, base_url=self.base_url
+            f"{self.base_url}/messages",
+            headers=headers,
+            payload=payload,
+            timing=self.timing,
+            base_url=self.base_url,
+            model_spec=self.name,
+            last=lambda ev: ev.get("type") == "message_stop",
         ):
             kind = ev.get("type")
             if kind == "content_block_delta":
@@ -76,6 +107,8 @@ class AnthropicProvider:
                 self.timing.input_tokens = usage.get("input_tokens")
             elif kind == "message_delta":
                 self.timing.output_tokens = ev.get("usage", {}).get("output_tokens")
+                if (ev.get("delta") or {}).get("stop_reason") == "max_tokens":
+                    self.timing.truncated = True
             elif kind == "error":
                 raise ProviderError(f"Anthropic error: {ev.get('error', {}).get('type', 'unknown')}")
             elif kind == "message_stop":

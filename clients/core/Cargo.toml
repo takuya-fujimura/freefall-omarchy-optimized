@@ -11,3 +11,10 @@ publish.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tungstenite.workspace = true
+freefall-protocol.workspace = true
+getrandom.workspace = true
+
+[dev-dependencies]
+# Test only: the key alias table here must match the Rust brain's
+# (`key_aliases_match_the_brain` in src/lines.rs). Not linked into the clients.
+freefall-lines.workspace = true

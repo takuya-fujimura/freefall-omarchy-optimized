@@ -1,0 +1,55 @@
+{
+  "id": "notes-004-list-keep-going",
+  "goal": "1. Open the note called Does Not Exist and add the word late\n2. Make a note titled After that says it ran\nkeep going if one fails",
+  "app": "Notes",
+  "tags": [
+    "notes",
+    "queue"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Notes"
+        }
+      }
+    ]
+  },
+  "check": {
+    "note_exists": {
+      "title": "After",
+      "contains": "it ran"
+    }
+  },
+  "oracle": [
+    {
+      "agent_fail": {
+        "text": "I could not find the note Does Not Exist.",
+        "then": "go on"
+      }
+    },
+    {
+      "note_create": {
+        "title": "After",
+        "body": "it ran"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null,
+  "task_checks": [
+    {
+      "note_exists": {
+        "title": "Does Not Exist",
+        "contains": "late"
+      }
+    },
+    {
+      "note_exists": {
+        "title": "After",
+        "contains": "it ran"
+      }
+    }
+  ]
+}

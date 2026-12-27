@@ -1,0 +1,33 @@
+{
+  "id": "safari-003-click-link",
+  "goal": "Open the Docs page from the links on this site",
+  "app": "Safari",
+  "tags": [
+    "safari",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_url": {
+          "url": "http://127.0.0.1:8080/"
+        }
+      }
+    ]
+  },
+  "check": {
+    "safari_url": {
+      "contains": "/docs.html"
+    }
+  },
+  "oracle": [
+    {
+      "open_url": {
+        "url": "http://127.0.0.1:8080/docs.html"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

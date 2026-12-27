@@ -1,0 +1,33 @@
+{
+  "id": "notes-006-packing",
+  "goal": "What's on my packing list?",
+  "app": "Notes",
+  "tags": [
+    "notes",
+    "read-only"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Notes"
+        }
+      }
+    ]
+  },
+  "check": {
+    "answer_has": {
+      "text": "passport"
+    }
+  },
+  "oracle": [
+    {
+      "agent_answer": {
+        "text": "Your packing list has passport, charger and socks."
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

@@ -6,7 +6,7 @@ import pytest
 
 from freefall.commands import Command, parse_line
 from freefall.elements import parse_table
-from freefall.tasks.routines import MAX_STEPS, Recording, Routine
+from freefall.tasks.routines import MAX_STEPS, Recording, Routine, Step
 
 FIELD = dict(n=1, role="AXTextField", placeholder="Search", x=4, y=10, w=80, h=16)
 BUTTON = dict(n=2, role="AXButton", title="Search", x=90, y=10, w=30, h=16)
@@ -140,3 +140,27 @@ def test_even_an_element_type_tagged_as_dictation_cannot_enter_history():
     cmd.args["dictation_id"] = "fixture"
     rec.acknowledge(cmd)
     assert rec.candidate("done") is None
+
+
+def test_a_windows_or_linux_client_button_is_recorded_and_replayed():
+    # The Rust clients report bare roles ("button"), not AX roles: a press on
+    # one was recorded as a plan step, so the routine never replayed.
+    send = dict(n=4, role="button", title="Send", x=90, y=60, w=30, h=16)
+    rec = Recording("send the report", "notepad")
+    rec.acknowledge(command("press #4", send))
+    plan = rec.candidate("done")
+    assert plan.payload()["steps"] == [dict(action="press", role="button", label="Send")]
+    restored = Routine.read(json.loads(json.dumps(plan.payload())))
+    cmd = restored.steps[0].resolve(table(dict(send, n=2, x=10)), restored.request)
+    assert cmd.raw == "press #2"
+
+
+def test_a_windows_or_linux_dialog_answer_is_never_saved_or_replayed():
+    # The Rust clients send no dialog field: a press on their "OK" is a plan
+    # step, and a saved step that is just "OK" never resolves to a button.
+    ok = dict(n=4, role="button", title="OK", x=90, y=60, w=30, h=16)
+    rec = Recording("close the notice", "notepad")
+    rec.acknowledge(command("press #4", ok))
+    assert rec.candidate("done").payload()["steps"] == [{"action": "plan"}]
+    step = Step.read(dict(action="press", role="button", label="OK"), "close the notice")
+    assert step.resolve(table(dict(ok, n=2)), "close the notice") is None

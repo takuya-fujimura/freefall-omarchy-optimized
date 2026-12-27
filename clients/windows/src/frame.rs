@@ -11,9 +11,28 @@ pub struct Bgra {
     pub data: Vec<u8>,
 }
 
-/// Frames wider than this are scaled down before encoding (the brain refuses
-/// frames over 16 MP, and models see less detail than this anyway).
-pub const MAX_WIDTH: u32 = 1920;
+/// Limit the longer edge before encoding. A second resize by the model
+/// can put its pixel coordinates in a different space than the sent frame
+/// (and the brain refuses frames over 16 MP).
+pub const MAX_EDGE: u32 = 1920;
+
+/// Scale down until neither edge is over `max_edge` (box filter, aspect kept).
+pub fn fit(src: Bgra, max_edge: u32) -> Bgra {
+    let edge = max_edge.max(1);
+    if src.height <= src.width.max(edge) || src.width == 0 {
+        return downscale(src, edge);
+    }
+    // Fix the height directly. A narrow crop may already be one pixel wide.
+    let width = ((src.width as u64 * edge as u64) / src.height as u64).max(1) as u32;
+    resize(src, width, edge)
+}
+
+/// Whether a captured frame's content size has pixels to read. Windows
+/// Graphics Capture sends 0x0 (or negative) sizes while a window is
+/// minimized or being resized; such a frame is skipped.
+pub fn has_pixels(width: i32, height: i32) -> bool {
+    width > 0 && height > 0
+}
 
 impl Bgra {
     pub fn black(width: u32, height: u32) -> Bgra {
@@ -41,6 +60,13 @@ impl Bgra {
         let i = (y as usize * self.width as usize + x as usize) * 4;
         &self.data[i..i + 4]
     }
+}
+
+/// A capture's buffers keep the size they were made with. A frame whose
+/// content (`[width, height]`) is larger than they are holds only the part
+/// that fits: the window grew since.
+pub fn cut_off(content: [i32; 2], buffers: [i32; 2]) -> bool {
+    content[0] > buffers[0] || content[1] > buffers[1]
 }
 
 fn clamp_rect(r: [f64; 4], w: u32, h: u32) -> Option<[u32; 4]> {
@@ -74,6 +100,92 @@ pub struct Layer<'a> {
     pub image: &'a Bgra,
     pub origin: [f64; 2],
     pub keep: [f64; 4],
+}
+
+/// What reading one window of the target gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WindowRead {
+    /// Its pixels.
+    Pixels(Bgra),
+    /// Read, but its pixels must be dropped (it changed owner meanwhile).
+    Dropped,
+    /// Windows refused a capture item for it (the error).
+    Refused(String),
+}
+
+/// Private mode: read each wanted window of the target with `read`, in
+/// paint order: its pixels, or `None` for a window Windows refused a capture
+/// item for or whose pixels were dropped (it changed owner). On Windows 10 a
+/// secondary window (a menu, a list, a helper window) can refuse it with
+/// 0x80070057, and one such window used to fail every frame (public #2538).
+/// Such a window is not left out: it is drawn black at its place in the
+/// paint order (`composite_windows`), so nothing it covers shows through and
+/// the frame never shows what is not on screen. The frame still
+/// fails with the refusal when the refused window is `main` (the target's
+/// largest window: a frame without it would show the model nearly nothing)
+/// or when no window was read. Any other error from `read` (a frame that
+/// could not be read, a lost device) fails the frame at once, as before.
+pub fn read_windows<W: Copy + PartialEq>(
+    wanted: &[W],
+    main: Option<W>,
+    mut read: impl FnMut(W) -> Result<WindowRead, String>,
+) -> Result<Vec<(W, Option<Bgra>)>, String> {
+    let mut images = Vec::new();
+    let mut first_refusal = None;
+    for &w in wanted {
+        match read(w)? {
+            WindowRead::Pixels(img) => images.push((w, Some(img))),
+            WindowRead::Dropped => images.push((w, None)),
+            WindowRead::Refused(e) => {
+                if Some(w) == main {
+                    return Err(e);
+                }
+                first_refusal.get_or_insert(e);
+                images.push((w, None));
+            }
+        }
+    }
+    match first_refusal {
+        Some(e) if images.iter().all(|(_, img)| img.is_none()) => Err(e),
+        _ => Ok(images),
+    }
+}
+
+/// Private mode: the frame of `region` from the target's windows `read` by
+/// `read_windows`, each kept part of `parts` (window, its rect, the part of
+/// it kept; global pixels, paint order, bottom first) painted from its own
+/// capture. A window read as `None` (refused, or dropped) is painted black
+/// over its part, in its place in the paint order, so the windows under it
+/// never show there. A window not in `read` is not painted.
+pub fn composite_windows<W: PartialEq>(
+    region: [f64; 4],
+    parts: &[(W, [f64; 4], [f64; 4])],
+    read: &[(W, Option<Bgra>)],
+) -> Bgra {
+    let found = |w: &W| read.iter().find(|(r, _)| r == w).map(|(_, img)| img);
+    let blacks: Vec<Option<Bgra>> = parts
+        .iter()
+        .map(|(w, rect, _)| {
+            matches!(found(w), Some(None))
+                .then(|| Bgra::black(rect[2].round().max(1.0) as u32, rect[3].round().max(1.0) as u32))
+        })
+        .collect();
+    let layers: Vec<Layer> = parts
+        .iter()
+        .zip(&blacks)
+        .filter_map(|((w, rect, part), black)| {
+            let image = match found(w)? {
+                Some(img) => img,
+                None => black.as_ref()?,
+            };
+            Some(Layer {
+                image,
+                origin: [rect[0], rect[1]],
+                keep: *part,
+            })
+        })
+        .collect();
+    composite(region, &layers)
 }
 
 /// Private mode: a black frame of `region`, with each layer's own pixels
@@ -129,6 +241,10 @@ pub fn downscale(src: Bgra, max_width: u32) -> Bgra {
     }
     let w = max_width;
     let h = ((src.height as u64 * w as u64) / src.width as u64).max(1) as u32;
+    resize(src, w, h)
+}
+
+fn resize(src: Bgra, w: u32, h: u32) -> Bgra {
     let mut data = vec![0u8; w as usize * h as usize * 4];
     for y in 0..h {
         let y0 = y as u64 * src.height as u64 / h as u64;
@@ -174,9 +290,271 @@ pub fn to_bgr24(src: &Bgra) -> (u32, Vec<u8>) {
     (stride as u32, out)
 }
 
+/// Why Windows.Graphics.Capture cannot start, or None when it can. Every
+/// answer but None fails the run closed: there is no other way to capture.
+/// `session` is this process's Windows session id; `consent_allowed` is false
+/// when Windows' privacy settings deny programmatic screen capture (the
+/// `graphicsCaptureProgrammatic` consent); `supported` is what
+/// `GraphicsCaptureSession::IsSupported` returned. Session 0 (an SSH or
+/// service logon) has no desktop and no DWM, so the call fails there with
+/// "the specified service is not installed": that is not an old Windows.
+pub fn capture_unavailable(
+    session: Option<u32>,
+    consent_allowed: bool,
+    supported: Result<bool, String>,
+) -> Option<String> {
+    if session == Some(0) {
+        return Some(
+            "capture: this process runs in Windows session 0 (an SSH or service logon), which has no desktop \
+             to capture. Run freefall-windows from a signed-in desktop session, or use --fake"
+                .into(),
+        );
+    }
+    if !consent_allowed {
+        return Some(
+            "capture: screen capture is turned off for apps in Windows Settings > Privacy & security \
+             (graphicsCaptureProgrammatic is denied); allow it there before running freefall-windows"
+                .into(),
+        );
+    }
+    match supported {
+        Ok(true) => None,
+        Ok(false) => Some(
+            "capture: Windows says screen capture (Windows.Graphics.Capture) is not available in this session. \
+             It needs Windows 10 1903 or later and a desktop with a display driver: a remote, virtual or \
+             locked-down session (no GPU or Basic Display Adapter only, capture blocked by policy) can turn it \
+             off. Run freefall-windows from the signed-in desktop of this PC, or use --fake to check the rest"
+                .into(),
+        ),
+        Err(e) => Some(format!(
+            "capture: the Windows.Graphics.Capture check failed: {e}. Run freefall-windows from the signed-in \
+             desktop of this PC, and include this line if you report it"
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_window_that_refuses_its_capture_is_black_and_the_others_still_make_the_frame() {
+        // public #2538, Windows 10: a secondary window of the target refuses
+        // its capture item with 0x80070057. The frame used to fail; now it
+        // is built from the target's other windows, with the refused one
+        // black in its place in the paint order.
+        const REFUSED: &str = "capture: window item: The parameter is incorrect. (0x80070057)";
+        let main = solid(8, 2, [10, 20, 30]);
+        // The main window under a menu (2) that covers columns 2 and 3.
+        let parts = [
+            (1, [0.0, 0.0, 8.0, 2.0], [0.0, 0.0, 8.0, 2.0]),
+            (2, [2.0, 0.0, 2.0, 2.0], [2.0, 0.0, 2.0, 2.0]),
+        ];
+        let refuse_2 = |hwnd| match hwnd {
+            1 => Ok(WindowRead::Pixels(main.clone())),
+            _ => Ok(WindowRead::Refused(REFUSED.to_string())),
+        };
+        let read = read_windows(&[1, 2], Some(1), refuse_2).unwrap();
+        assert_eq!(read.len(), 2);
+        assert_eq!((read[0].0, read[1].0, read[1].1.is_none()), (1, 2, true));
+        let frame = composite_windows([0.0, 0.0, 8.0, 2.0], &parts, &read);
+        let px = |x: usize, y: usize| &frame.data[(y * 8 + x) * 4..(y * 8 + x) * 4 + 4];
+        // The main window's pixels where nothing covers it ...
+        for x in [0, 1, 4, 7] {
+            assert_eq!(px(x, 0), &[10, 20, 30, 255], "column {x}");
+        }
+        // ... and black over the refused menu, never the main window under it
+        // (found in review: the model and the gate saw what was not on screen).
+        for (x, y) in [(2, 0), (3, 0), (2, 1), (3, 1)] {
+            assert_eq!(px(x, y), &[0, 0, 0, 255], "({x}, {y})");
+        }
+        // A window dropped after its read (it changed owner) is black too.
+        let refuse_none = |hwnd| match hwnd {
+            1 => Ok(WindowRead::Pixels(main.clone())),
+            _ => Ok(WindowRead::Dropped),
+        };
+        let read = read_windows(&[1, 2], Some(1), refuse_none).unwrap();
+        let dropped = composite_windows([0.0, 0.0, 8.0, 2.0], &parts, &read);
+        assert_eq!(&dropped.data[2 * 4..2 * 4 + 4], &[0, 0, 0, 255]);
+        assert_eq!(&dropped.data[..4], &[10, 20, 30, 255]);
+
+        // The main window refused: the frame fails with its error, as before.
+        let refuse_1 = |hwnd| match hwnd {
+            1 => Ok(WindowRead::Refused(REFUSED.to_string())),
+            _ => Ok(WindowRead::Pixels(main.clone())),
+        };
+        assert_eq!(read_windows(&[1, 2], Some(1), refuse_1).unwrap_err(), REFUSED);
+        // Every window refused: the frame fails with the real error.
+        let all = read_windows(&[1, 2], None, |_| Ok(WindowRead::Refused(REFUSED.to_string())));
+        assert_eq!(all.unwrap_err(), REFUSED);
+        // Any other error (a frame that could not be read) fails at once.
+        let broken = read_windows(&[1, 2], Some(1), |hwnd| match hwnd {
+            1 => Ok(WindowRead::Pixels(main.clone())),
+            _ => Err("capture: no frame".to_string()),
+        });
+        assert_eq!(broken.unwrap_err(), "capture: no frame");
+        // A window dropped after its read (it changed owner) is not an error;
+        // with nothing read, the caller says no window is on screen, as before.
+        let all_dropped = read_windows(&[1, 2], Some(1), |_| Ok(WindowRead::Dropped)).unwrap();
+        assert!(all_dropped.iter().all(|(_, img)| img.is_none()));
+        let dropped_and_refused = read_windows(&[1, 2], Some(1), |hwnd| match hwnd {
+            1 => Ok(WindowRead::Dropped),
+            _ => Ok(WindowRead::Refused(REFUSED.to_string())),
+        });
+        assert_eq!(dropped_and_refused.unwrap_err(), REFUSED, "nothing was read");
+    }
+
+    #[test]
+    fn capture_reports_the_real_error_and_what_to_try() {
+        assert_eq!(capture_unavailable(Some(7), true, Ok(true)), None);
+        assert_eq!(capture_unavailable(None, true, Ok(true)), None);
+        let off = capture_unavailable(Some(7), true, Ok(false)).unwrap();
+        assert!(
+            off.contains("not available in this session") && off.contains("--fake"),
+            "{off}"
+        );
+        let why = capture_unavailable(Some(7), true, Err("Class not registered (0x80040154)".into())).unwrap();
+        assert!(
+            why.contains("0x80040154") && why.contains("check failed") && !why.contains("1903"),
+            "{why}"
+        );
+        // A session id that cannot be read does not count as session 0.
+        assert!(
+            capture_unavailable(None, true, Ok(false))
+                .unwrap()
+                .contains("not available")
+        );
+    }
+
+    #[test]
+    fn empty_capture_frames_have_no_pixels() {
+        assert!(!has_pixels(0, 720));
+        assert!(!has_pixels(1280, 0));
+        assert!(!has_pixels(-1, -1));
+        assert!(!has_pixels(0, 0));
+        assert!(has_pixels(1280, 720));
+        assert!(has_pixels(1, 1));
+    }
+
+    #[test]
+    fn fit_caps_the_height_of_portrait_frames() {
+        // Capping only the width left the longer edge over the limit.
+        for ((w, h), want) in [
+            ((2160, 3840), (1080, 1920)), // was 1920x3413
+            ((1600, 2560), (1200, 1920)), // was sent as it is
+            ((1920, 2880), (1280, 1920)), // was sent as it is
+            ((1, 2160), (1, 1920)),       // width cannot shrink any further
+            ((2, 4096), (1, 1920)),
+            ((1001, 3000), (640, 1920)), // round only the short edge
+        ] {
+            let out = fit(Bgra::black(w, h), MAX_EDGE);
+            assert_eq!((out.width, out.height), want, "{w}x{h}");
+        }
+        // Landscape frames keep the size the width cap gave them.
+        for ((w, h), want) in [
+            ((3840, 2160), (1920, 1080)),
+            ((3440, 1440), (1920, 803)),
+            ((1920, 1080), (1920, 1080)),
+            ((1080, 1920), (1080, 1920)),
+        ] {
+            let out = fit(Bgra::black(w, h), MAX_EDGE);
+            assert_eq!((out.width, out.height), want, "{w}x{h}");
+        }
+    }
+
+    #[test]
+    fn fit_averages_rows_even_when_the_width_cannot_shrink() {
+        let mut strip = Bgra::black(1, 4);
+        for (i, px) in strip.data.chunks_exact_mut(4).enumerate() {
+            px[0] = 20 * i as u8;
+        }
+        let out = fit(strip, 2);
+        assert_eq!((out.width, out.height), (1, 2));
+        assert_eq!(out.data, [10, 0, 0, 255, 50, 0, 0, 255]);
+    }
+
+    #[test]
+    fn fit_keeps_both_edges_within_the_cap_and_the_aspect() {
+        for w in 1..=40 {
+            for h in 1..=40 {
+                let src = Bgra::black(w, h);
+                let out = fit(src.clone(), 16);
+                let got = format!("{w}x{h} -> {}x{}", out.width, out.height);
+                if w.max(h) <= 16 {
+                    assert_eq!(out, src, "{got}");
+                    continue;
+                }
+                if h <= w {
+                    assert_eq!(out, downscale(src, 16), "{got}");
+                }
+                assert_eq!(out.width.max(out.height), 16, "{got}");
+                assert!(out.width.min(out.height) >= 1, "{got}");
+                let skew = (out.width * h).abs_diff(out.height * w);
+                assert!(skew <= w.max(h), "{got}");
+            }
+        }
+    }
+
+    /// Frame pixel -> global point, the way the session maps a click on
+    /// the frame it sent (`Mapping` in the core).
+    fn click(region: [f64; 4], out: &Bgra, px: i64, py: i64) -> (f64, f64) {
+        freefall_client_core::plan::Mapping {
+            region,
+            frame: [out.width, out.height],
+        }
+        .to_global(px, py)
+        .unwrap()
+    }
+
+    #[test]
+    fn clicks_on_a_fitted_portrait_frame_land_on_both_axes() {
+        // A 2160x3840 portrait monitor to the right of a 1920-wide one. The
+        // width-only cap sent this as 1920x3413, over the long-edge limit.
+        let region = [1920.0, 0.0, 2160.0, 3840.0];
+        let old = downscale(Bgra::black(2160, 3840), MAX_EDGE);
+        assert_eq!((old.width, old.height), (1920, 3413));
+        let out = fit(Bgra::black(2160, 3840), MAX_EDGE);
+        assert_eq!((out.width, out.height), (1080, 1920));
+        // Each frame pixel covers 2x2 screen pixels; its centre is +1.
+        assert_eq!(click(region, &out, 0, 0), (1921.0, 1.0));
+        assert_eq!(click(region, &out, 540, 960), (1920.0 + 1081.0, 1921.0));
+        assert_eq!(click(region, &out, 1079, 1919), (1920.0 + 2159.0, 3839.0));
+        // The bottom row of the frame reaches the bottom of the monitor,
+        // and a point past the frame is refused rather than clamped.
+        let map = freefall_client_core::plan::Mapping {
+            region,
+            frame: [out.width, out.height],
+        };
+        assert!(map.to_global(0, 1920).is_err());
+        assert!(map.to_global(1080, 0).is_err());
+        // A narrow crop that does not divide evenly keeps each axis on
+        // its own scale: the last pixel still lands inside the region.
+        let region = [0.0, 0.0, 1001.0, 3000.0];
+        let out = fit(Bgra::black(1001, 3000), MAX_EDGE);
+        assert_eq!((out.width, out.height), (640, 1920));
+        let (x, y) = click(region, &out, 639, 1919);
+        assert!(
+            (1000.0..1001.0).contains(&x) && (2998.0..3000.0).contains(&y),
+            "{x},{y}"
+        );
+    }
+
+    #[test]
+    fn clicks_on_a_landscape_frame_map_as_before() {
+        // Landscape frames are fitted exactly as the width-only cap did.
+        let region = [0.0, 0.0, 3840.0, 2160.0];
+        let out = fit(Bgra::black(3840, 2160), MAX_EDGE);
+        assert_eq!(out, downscale(Bgra::black(3840, 2160), MAX_EDGE));
+        assert_eq!((out.width, out.height), (1920, 1080));
+        assert_eq!(click(region, &out, 0, 0), (1.0, 1.0));
+        assert_eq!(click(region, &out, 960, 540), (1921.0, 1081.0));
+        assert_eq!(click(region, &out, 1919, 1079), (3839.0, 2159.0));
+        // A 1920x1080 screen is sent as it is: one frame pixel per point.
+        let region = [-1920.0, 0.0, 1920.0, 1080.0];
+        let out = fit(Bgra::black(1920, 1080), MAX_EDGE);
+        assert_eq!((out.width, out.height), (1920, 1080));
+        assert_eq!(click(region, &out, 100, 200), (-1820.0 + 0.5, 200.5));
+    }
 
     fn solid(w: u32, h: u32, bgr: [u8; 3]) -> Bgra {
         let mut b = Bgra::black(w, h);
@@ -195,6 +573,15 @@ mod tests {
         assert_eq!(b.data, (1..=16).collect::<Vec<u8>>());
         assert!(Bgra::from_rows(2, 2, 4, &rows).is_err());
         assert!(Bgra::from_rows(2, 3, 16, &rows).is_err());
+    }
+
+    #[test]
+    fn a_frame_is_cut_off_only_when_its_content_outgrew_the_buffers() {
+        assert!(!cut_off([522, 379], [522, 379]));
+        assert!(!cut_off([400, 300], [522, 379]), "a smaller window fits");
+        assert!(cut_off([900, 379], [522, 379]), "wider");
+        assert!(cut_off([522, 640], [522, 379]), "taller");
+        assert!(cut_off([900, 300], [522, 379]), "wider and shorter is still cut off");
     }
 
     #[test]
@@ -390,5 +777,42 @@ mod tests {
         assert_eq!(stride, 12);
         assert_eq!(&buf[..9], &[1, 2, 3, 1, 2, 3, 1, 2, 3]);
         assert_eq!(buf.len(), 24);
+    }
+
+    #[test]
+    fn capture_in_session_zero_names_the_session_not_the_windows_version() {
+        for consent in [true, false] {
+            for supported in [
+                Ok(true),
+                Ok(false),
+                Err("the specified service is not installed".to_string()),
+            ] {
+                let why = capture_unavailable(Some(0), consent, supported).unwrap();
+                assert!(why.contains("session 0"), "{why}");
+                assert!(!why.contains("1903"), "{why}");
+            }
+        }
+    }
+
+    #[test]
+    fn denied_capture_consent_fails_closed_even_when_capture_is_supported() {
+        for session in [Some(1), None] {
+            for supported in [Ok(true), Ok(false), Err("0x80070005".to_string())] {
+                let why = capture_unavailable(session, false, supported).unwrap();
+                assert!(
+                    why.contains("Privacy & security") && why.contains("graphicsCaptureProgrammatic"),
+                    "{why}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn capture_reports_the_real_error_and_the_version_only_when_unsupported() {
+        assert_eq!(capture_unavailable(Some(7), true, Ok(true)), None);
+        assert_eq!(capture_unavailable(None, true, Ok(true)), None);
+        assert!(capture_unavailable(Some(7), true, Ok(false)).unwrap().contains("1903"));
+        let why = capture_unavailable(Some(7), true, Err("0x80070424".into())).unwrap();
+        assert!(why.contains("0x80070424") && !why.contains("1903"), "{why}");
     }
 }

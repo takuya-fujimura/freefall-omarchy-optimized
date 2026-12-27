@@ -1,0 +1,31 @@
+{
+  "id": "settings-002-dark-mode",
+  "goal": "Switch to dark mode",
+  "app": "System Settings",
+  "tags": [
+    "settings"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": []
+  },
+  "check": {
+    "default_is": {
+      "domain": "NSGlobalDomain",
+      "key": "AppleInterfaceStyle",
+      "value": "Dark"
+    }
+  },
+  "oracle": [
+    {
+      "set_default": {
+        "domain": "NSGlobalDomain",
+        "key": "AppleInterfaceStyle",
+        "type": "string",
+        "value": "Dark"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

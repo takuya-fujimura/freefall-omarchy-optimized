@@ -1,0 +1,76 @@
+{
+  "id": "finder-016-list-folder-then-file",
+  "goal": "1. Make a folder called Quarterly in Documents\n2. Move q3.txt from the Desktop into Documents/Quarterly",
+  "app": "Finder",
+  "tags": [
+    "finder",
+    "queue",
+    "multi-step"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "write_file": {
+          "path": "~/Desktop/q3.txt",
+          "text": "q3\n"
+        }
+      },
+      {
+        "open_app": {
+          "app": "Finder"
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "file_exists": {
+          "path": "~/Documents/Quarterly/q3.txt"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "~/Desktop/q3.txt"
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "make_dir": {
+        "path": "~/Documents/Quarterly"
+      }
+    },
+    {
+      "move": {
+        "src": "~/Desktop/q3.txt",
+        "dst": "~/Documents/Quarterly/q3.txt"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null,
+  "task_checks": [
+    {
+      "file_exists": {
+        "path": "~/Documents/Quarterly"
+      }
+    },
+    {
+      "all": [
+        {
+          "file_exists": {
+            "path": "~/Documents/Quarterly/q3.txt"
+          }
+        },
+        {
+          "file_absent": {
+            "path": "~/Desktop/q3.txt"
+          }
+        }
+      ]
+    }
+  ]
+}

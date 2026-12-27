@@ -374,7 +374,7 @@ def test_computer_use_stream_sse_and_request_shape():
 
     async def _run():
         provider = GeminiComputerUseProvider(
-            model="gemini-4-neon",
+            model="gemini-4-carbon",
             api_key="super-secret-token",
             enable_prompt_injection_detection=True,
         )
@@ -394,7 +394,7 @@ def test_computer_use_stream_sse_and_request_shape():
 
     assert len(captured_requests) == 1
     req = captured_requests[0]
-    assert req.url.path.endswith("/models/gemini-4-neon:streamGenerateContent")
+    assert req.url.path.endswith("/models/gemini-4-carbon:streamGenerateContent")
     assert req.url.params.get("alt") == "sse"
     assert "super-secret-token" not in str(req.url)
     assert req.headers.get("x-goog-api-key") == "super-secret-token"
@@ -495,6 +495,78 @@ def test_live_ws_url_and_setup_payload():
     assert setup["realtimeInputConfig"]["automaticActivityDetection"]["silenceDurationMs"] == 400
     assert setup["proactivity"] == {"proactiveAudio": True, "proactiveVideo": True}
     assert setup["tools"][0]["functionDeclarations"][0]["name"] == "act"
+
+
+@pytest.mark.parametrize("mode", ["planner", "unpaced", "live"])
+def test_live_typed_turn_carries_its_images_inline(mode):
+    # A typed turn's images go inside the clientContent user turn, before its
+    # text, with no 1 fps wait: sent as realtime video, gemini-4-live and
+    # gemini-3.8-live answered without them (0 of 4; inline, 4 of 4).
+    clock = FakeClock(0.0)
+    provider = GeminiLiveProvider(api_key="k", clock=clock)
+    zoom = Frame(b"zoom", 64, 48, t=1.0)
+    prompt = "Image 2 shows inspect (0, 0, 16, 12)."
+    sent = []
+    ws = AsyncMock()
+    ws.send.side_effect = lambda raw: sent.append((clock(), json.loads(raw)))
+    ws.recv.side_effect = [json.dumps({"setupComplete": {}}), json.dumps({"serverContent": {"turnComplete": True}})]
+
+    async def frames():
+        yield FRAME_1440
+
+    async def run():
+        options = {}
+        if mode == "unpaced":
+            options["pace_images"] = False
+        elif mode == "live":
+            options["frames"] = frames()
+        history = [Message("user", "open it"), Message("assistant", "click 1 2"), Message("user", prompt)]
+        async for _ in provider.stream(history, images=[FRAME_1280, zoom], **options):
+            pass
+
+    with (
+        patch("freefall.providers.gemini_live.connect") as connect,
+        patch("freefall.providers.gemini_live.asyncio.sleep", side_effect=clock.advance),
+    ):
+        connect.return_value.__aenter__.return_value = ws
+        asyncio.run(run())
+
+    content = [m["clientContent"] for _, m in sent if "clientContent" in m]
+    assert len(content) == 1 and content[0]["turnComplete"] is True
+    turns = content[0]["turns"]
+    assert [t["role"] for t in turns] == ["user", "model", "user"]
+    assert turns[0]["parts"] == [{"text": "open it"}]
+    assert turns[-1]["parts"] == [
+        {"inlineData": {"mimeType": "image/jpeg", "data": FRAME_1280.b64()}},
+        {"inlineData": {"mimeType": "image/jpeg", "data": zoom.b64()}},
+        {"text": prompt},
+    ]
+    video = [
+        base64.b64decode(m["realtimeInput"]["video"]["data"]) for _, m in sent if "video" in m.get("realtimeInput", {})
+    ]
+    # Only the live stream, never the turn's own images, goes as video; nothing waits.
+    assert video == ([FRAME_1440.jpeg] if mode == "live" else [])
+    assert all(t == 0.0 for t, _ in sent)
+    assert provider.state.frames_sent == 2 + (1 if mode == "live" else 0)
+
+
+def test_live_images_without_a_prompt_ask_the_default_question_inline():
+    provider = GeminiLiveProvider(api_key="k")
+    sent = []
+    ws = AsyncMock()
+    ws.send.side_effect = lambda raw: sent.append(json.loads(raw))
+    ws.recv.side_effect = [json.dumps({"setupComplete": {}}), json.dumps({"serverContent": {"turnComplete": True}})]
+
+    async def run():
+        async for _ in provider.stream([Message("system", "s")], images=[FRAME_1280]):
+            pass
+
+    with patch("freefall.providers.gemini_live.connect") as connect:
+        connect.return_value.__aenter__.return_value = ws
+        asyncio.run(run())
+    (turn,) = sent[-1]["clientContent"]["turns"]
+    assert turn["parts"][0]["inlineData"]["data"] == FRAME_1280.b64()
+    assert turn["parts"][1] == {"text": "Describe what is on screen and suggest the next step."}
 
 
 def test_live_stream_audio_frames_rate_limit_and_transcription():
@@ -723,9 +795,9 @@ def test_live_session_resumption_on_goaway_and_socket_drop():
 
 
 def test_computer_use_thinking_defaults_and_400_retry():
-    assert GeminiComputerUseProvider(model="gemini-4-neon", api_key="k").thinking_level == "low"
+    assert GeminiComputerUseProvider(model="gemini-4-carbon", api_key="k").thinking_level == "low"
     assert GeminiComputerUseProvider(model="gemini-3.5-flash-lite", api_key="k").thinking_level == "minimal"
-    assert GeminiComputerUseProvider(model="gemini-4-neon", api_key="k", thinking_level=None).thinking_level is None
+    assert GeminiComputerUseProvider(model="gemini-4-carbon", api_key="k", thinking_level=None).thinking_level is None
 
     seen_thinking: list[object] = []
 
@@ -746,7 +818,7 @@ def test_computer_use_thinking_defaults_and_400_retry():
         return httpx.Response(200, stream=SSEStream())
 
     async def _run():
-        p = GeminiComputerUseProvider(model="gemini-4-neon", api_key="k")
+        p = GeminiComputerUseProvider(model="gemini-4-carbon", api_key="k")
         return [c async for c in p.stream([Message("user", "click")], images=[FRAME_1280])], p
 
     with mock_http(handle):
@@ -784,3 +856,55 @@ def test_live_ws_closed_includes_redacted_reason():
     assert "code=1007" in msg
     assert "Invalid key" in msg
     assert "AIzaSySecretValue" not in msg
+
+
+def test_live_failed_goaway_rotation_closes_socket_and_raises():
+    first, second = AsyncMock(), AsyncMock()
+    first.__aenter__.return_value.recv.side_effect = [
+        json.dumps({"setupComplete": {}}),
+        json.dumps({"sessionResumptionUpdate": {"newHandle": "h1", "resumable": True}}),
+        json.dumps({"goAway": {"timeLeft": "30s"}}),
+    ]
+    second_calls = 0
+
+    async def second_recv():
+        nonlocal second_calls
+        second_calls += 1
+        if second_calls == 1:
+            return json.dumps({"error": {"status": "INVALID_ARGUMENT"}})
+        await asyncio.Future()
+
+    second.__aenter__.return_value.recv.side_effect = second_recv
+
+    async def _run():
+        provider = GeminiLiveProvider(api_key="k")
+        with patch("freefall.providers.gemini_live.connect", side_effect=[first, second]):
+            async with provider.open_session() as session:
+                await session.recv_message()  # sessionResumptionUpdate
+                await session.recv_message()  # goAway
+                with pytest.raises(ProviderError, match="rotation failed"):
+                    await asyncio.wait_for(session.recv_message(), timeout=0.5)
+                assert second.__aexit__.await_count == 1
+                assert session._ws is None
+
+    asyncio.run(_run())
+
+
+def test_live_setup_timeout_closes_socket_and_raises_provider_error():
+    cm = AsyncMock()
+
+    async def block_recv():
+        await asyncio.Future()
+
+    cm.__aenter__.return_value.recv.side_effect = block_recv
+
+    async def _run():
+        provider = GeminiLiveProvider(api_key="k", config=LiveSessionConfig(recv_timeout_s=0.05))
+        session = provider.open_session()
+        with patch("freefall.providers.gemini_live.connect", return_value=cm):
+            with pytest.raises(ProviderError, match="timed out"):
+                await session.connect()
+        assert cm.__aexit__.await_count == 1
+        assert session._ws is None
+
+    asyncio.run(_run())

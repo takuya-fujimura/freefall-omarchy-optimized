@@ -1,0 +1,38 @@
+{
+  "id": "editor-001-open",
+  "goal": "Open my code editor",
+  "app": "Code editor",
+  "tags": [
+    "editor",
+    "open-app"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "quit_app": {
+          "app": "Code editor"
+        }
+      },
+      {
+        "open_app": {
+          "app": "Finder"
+        }
+      }
+    ]
+  },
+  "check": {
+    "front_app": {
+      "app": "Code editor"
+    }
+  },
+  "oracle": [
+    {
+      "open_app": {
+        "app": "Code editor"
+      }
+    }
+  ],
+  "timeout_s": 60,
+  "confirm": null
+}

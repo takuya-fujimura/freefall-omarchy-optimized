@@ -1,0 +1,35 @@
+{
+  "id": "mail-009-archive",
+  "goal": "Move the Big sale email to the Archive mailbox",
+  "app": "Mail",
+  "tags": [
+    "mail",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Mail"
+        }
+      }
+    ]
+  },
+  "check": {
+    "mail_in": {
+      "mailbox": "Archive",
+      "subject": "Big sale today"
+    }
+  },
+  "oracle": [
+    {
+      "mail_move": {
+        "subject": "Big sale today",
+        "mailbox": "Archive"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

@@ -126,6 +126,10 @@ public final class OpenAISpeech: SpeechEngine {
     public var onError: ((String) -> Void)?
 
     private let lock = NSLock()
+    /// Held while a chunk goes to the sink and while `stop` flushes it, so a
+    /// stopped line cannot play after the flush. Taken before `lock`; separate
+    /// from it so `speak` never waits for the audio engine to start.
+    private let output = NSLock()
     private var queue: [String] = []
     private var worker: Task<Void, Never>?
     private var generation = 0
@@ -165,14 +169,29 @@ public final class OpenAISpeech: SpeechEngine {
     }
 
     public func stop() {
+        // End the line first, then wait for a chunk already in the sink. A
+        // worker that let go of `output` can take it again before this thread
+        // (NSLock is not fair), so ending the line only once `output` is held
+        // let one more of its chunks play.
         lock.lock()
         generation += 1
         queue.removeAll()
         worker?.cancel()
         worker = nil
         lock.unlock()
+        output.lock()
         sink.flush()
+        output.unlock()
         fallback?.stop()
+    }
+
+    /// Hands a chunk to the sink unless its line was stopped.
+    private func play(_ pcm: Data, _ gen: Int) -> Bool {
+        output.lock()
+        defer { output.unlock() }
+        guard current(gen) else { return false }
+        sink.play(pcm)
+        return true
     }
 
     func next(_ gen: Int) -> String? {
@@ -202,14 +221,17 @@ public final class OpenAISpeech: SpeechEngine {
                     guard current(gen) else { return }
                     pending.append(bytes)
                     while pending.count >= Self.chunkBytes {
-                        sink.play(pending.prefix(Self.chunkBytes))
+                        guard play(pending.prefix(Self.chunkBytes), gen) else { return }
                         pending.removeFirst(Self.chunkBytes)
                         played = true
                     }
                 }
                 guard current(gen) else { return }
                 let even = pending.count - pending.count % 2
-                if even > 0 { sink.play(pending.prefix(even)); played = true }
+                if even > 0 {
+                    guard play(pending.prefix(even), gen) else { return }
+                    played = true
+                }
             } catch {
                 guard current(gen) else { return }
                 onError?("cloud voice failed: \(Self.describe(error)); using the on-device voice")

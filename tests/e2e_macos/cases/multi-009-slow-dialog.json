@@ -1,0 +1,65 @@
+{
+  "id": "multi-009-slow-dialog",
+  "goal": "Write hello in the open document once the import dialog has closed, then save it",
+  "app": "TextEdit",
+  "tags": [
+    "textedit",
+    "wait"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "write_file": {
+          "path": "~/Documents/w.txt",
+          "text": ""
+        }
+      },
+      {
+        "open_file": {
+          "path": "~/Documents/w.txt",
+          "app": "TextEdit"
+        }
+      },
+      {
+        "spawn": {
+          "helper": "slow_dialog",
+          "args": [
+            3
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "file_contains": {
+          "path": "~/Documents/w.txt",
+          "text": "hello"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "~/E2E/dialog-result.txt",
+          "text": "gave up:true"
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "settle": {
+        "seconds": 4
+      }
+    },
+    {
+      "write_file": {
+        "path": "~/Documents/w.txt",
+        "text": "hello\n"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

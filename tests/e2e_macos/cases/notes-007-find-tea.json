@@ -1,0 +1,34 @@
+{
+  "id": "notes-007-find-tea",
+  "goal": "Find the note that mentions tea and tell me its title",
+  "app": "Notes",
+  "tags": [
+    "notes",
+    "read-only",
+    "navigation"
+  ],
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Notes"
+        }
+      }
+    ]
+  },
+  "check": {
+    "answer_has": {
+      "text": "Ideas"
+    }
+  },
+  "oracle": [
+    {
+      "agent_answer": {
+        "text": "The note is called Ideas."
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

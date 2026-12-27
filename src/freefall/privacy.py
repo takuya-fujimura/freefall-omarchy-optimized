@@ -19,11 +19,32 @@ LIT = 24  # gray level above which a pixel counts as content
 MAX_LIT_OUTSIDE = 0.02
 
 
+def _box(box) -> tuple[int, int, int, int]:
+    """The four corners of a box, refused by name when it cannot be one.
+
+    `lit_outside` and `check` take a box from a caller (a bench, a pointer
+    guard) and handed it straight to Pillow, so an inverted or non-numeric box
+    came back as `ValueError: x1 must be greater than or equal to x0` or a
+    TypeError from the subtraction below, neither of which names the box.
+    """
+    values = list(box) if isinstance(box, (tuple, list)) else None
+    if (
+        values is None
+        or len(values) != 4
+        or any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in values)
+    ):
+        raise ValueError(f"box must be four numbers (got {box!r})")
+    x0, y0, x1, y1 = (int(v) for v in values)
+    if x1 < x0 or y1 < y0:
+        raise ValueError(f"box needs x0 <= x1 and y0 <= y1 (got {box!r})")
+    return x0, y0, x1, y1
+
+
 def lit_outside(jpeg: bytes, box: tuple[int, int, int, int]) -> float:
     """Share of lit pixels outside `box` (x0, y0, x1, y1) in frame pixels."""
+    x0, y0, x1, y1 = _box(box)
     with Image.open(BytesIO(jpeg)) as im:
         g = im.convert("L")
-    x0, y0, x1, y1 = box
     mask = Image.new("L", g.size, 255)
     ImageDraw.Draw(mask).rectangle((x0, y0, x1, y1), fill=0)
     lit = g.point(lambda v: 255 if v > LIT else 0)
@@ -37,6 +58,9 @@ def box_around(
     points: list[tuple[int, int, int, int]], margin_x: int = 60, margin_y: int = 80
 ) -> tuple[int, int, int, int]:
     """Box around element rects (x, y, w, h) plus margins for window chrome."""
+    if not points:
+        # min() on an empty list was "min() iterable argument is empty".
+        raise ValueError("box_around needs at least one rect")
     return (
         min(p[0] for p in points) - margin_x,
         min(p[1] for p in points) - margin_y,
@@ -49,7 +73,7 @@ def lit_outside_rects(jpeg: bytes, rects: list[list[int]], pad: int = 6) -> floa
     """Share of lit pixels outside the union of window rects [x, y, w, h]
     (each grown by `pad` px for JPEG bleed at the mask edge)."""
     with Image.open(BytesIO(jpeg)) as im:
-        return _lit_outside_rects(im.convert("L"), rects, pad)
+        return _lit_outside_rects(im.convert("L"), _rects(rects), pad)
 
 
 def _lit_outside_rects(g: Image.Image, rects: list[list[int]], pad: int = 6) -> float:
@@ -63,7 +87,24 @@ def _lit_outside_rects(g: Image.Image, rects: list[list[int]], pad: int = 6) -> 
 
 
 def _rects(rects) -> list[list[int]]:
-    return [list(map(int, r)) for r in rects if isinstance(r, list) and len(r) == 4 and r[2] > 0 and r[3] > 0]
+    """The window rects a frame check can use: four numbers each, positive size.
+
+    The rects come from the client's AX answer, so a rect can arrive with a
+    string, a null or three values in it. `r[2] > 0` on those was a TypeError
+    out of the guard, which turned a malformed mask into a crash instead of a
+    frame that cannot pass; a rect is dropped here, and the guard then holds
+    frames the way it does when it has no rects at all.
+    """
+    out = []
+    for r in rects if isinstance(rects, list) else []:
+        if not isinstance(r, list) or len(r) != 4:
+            continue
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in r):
+            continue
+        if r[2] <= 0 or r[3] <= 0:
+            continue
+        out.append(list(map(int, r)))
+    return out
 
 
 class FrameGuard:
@@ -103,11 +144,18 @@ class FrameGuard:
         return bool(self.tripped)
 
     def learn(self, size, rects) -> None:
-        r = _rects(rects)
-        if r and isinstance(size, (list, tuple)) and len(size) == 2:
-            self.by_size[(int(size[0]), int(size[1]))] = r
-            if self.unknown == tuple(size):
-                self.unknown = None
+        """Keep the target's window rects for one frame size.
+
+        An empty answer replaces what was kept: AX reporting no windows means
+        the old rects no longer describe the target, so that size is held
+        again instead of passing frames against stale rects.
+        """
+        if not (isinstance(size, (list, tuple)) and len(size) == 2):
+            return
+        key = (int(size[0]), int(size[1]))
+        self.by_size[key] = _rects(rects)
+        if self.by_size[key] and self.unknown == key:
+            self.unknown = None
 
     def __call__(self, jpeg: bytes) -> bool:
         if self.tripped:
@@ -115,7 +163,7 @@ class FrameGuard:
             return False
         with Image.open(BytesIO(jpeg)) as im:
             size = im.size
-            rects = self.by_size.get(size) or self.any_size
+            rects = self.by_size[size] if size in self.by_size else self.any_size
             frac = _lit_outside_rects(im.convert("L"), rects) if rects else 1.0
         ok = bool(rects) and frac <= self.limit
         if len(self.log) < 64:

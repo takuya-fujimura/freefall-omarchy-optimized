@@ -1,0 +1,156 @@
+{
+ "kind": "simulator",
+ "not_a_real_model_run": true,
+ "model": "none",
+ "stub_delay_ms": null,
+ "measures": "brain process start to a simulated client's first frame sent: no task, no model call",
+ "args": {
+  "runs": 20,
+  "scenario": "all",
+  "loop": false,
+  "launch": true,
+  "label": "launch-baseline",
+  "seed": 1,
+  "port": 8793,
+  "endpoint": "vad",
+  "stt_ms": 300,
+  "ttft_ms": 1200,
+  "decide_ms": 400,
+  "jitter": 0.15,
+  "exec_ms": 20,
+  "render_ms": 150,
+  "ax_ms": 100,
+  "timeout": 30,
+  "busy_screen": false,
+  "busy_ms": 250,
+  "planner": "fake",
+  "codex_start_ms": 1500,
+  "replay": false
+ },
+ "machine": "Apple M1 Pro, Darwin 25.6.0, Python 3.11.11",
+ "date": "2026-12-25",
+ "results": {
+  "launch": [
+   {
+    "listening_ms": 171.2,
+    "session_ms": 180.5,
+    "ready_ms": 189.8,
+    "run": 1
+   },
+   {
+    "listening_ms": 155.3,
+    "session_ms": 163.2,
+    "ready_ms": 165.4,
+    "run": 2
+   },
+   {
+    "listening_ms": 146.3,
+    "session_ms": 154.1,
+    "ready_ms": 156.2,
+    "run": 3
+   },
+   {
+    "listening_ms": 146.9,
+    "session_ms": 155.2,
+    "ready_ms": 157.4,
+    "run": 4
+   },
+   {
+    "listening_ms": 147.3,
+    "session_ms": 154.7,
+    "ready_ms": 156.8,
+    "run": 5
+   },
+   {
+    "listening_ms": 146.9,
+    "session_ms": 155.4,
+    "ready_ms": 157.5,
+    "run": 6
+   },
+   {
+    "listening_ms": 147.6,
+    "session_ms": 155.4,
+    "ready_ms": 157.5,
+    "run": 7
+   },
+   {
+    "listening_ms": 147.7,
+    "session_ms": 155.1,
+    "ready_ms": 157.2,
+    "run": 8
+   },
+   {
+    "listening_ms": 146.3,
+    "session_ms": 154.0,
+    "ready_ms": 156.1,
+    "run": 9
+   },
+   {
+    "listening_ms": 150.7,
+    "session_ms": 158.6,
+    "ready_ms": 160.7,
+    "run": 10
+   },
+   {
+    "listening_ms": 147.7,
+    "session_ms": 155.3,
+    "ready_ms": 157.4,
+    "run": 11
+   },
+   {
+    "listening_ms": 148.0,
+    "session_ms": 155.6,
+    "ready_ms": 157.8,
+    "run": 12
+   },
+   {
+    "listening_ms": 144.8,
+    "session_ms": 152.3,
+    "ready_ms": 154.6,
+    "run": 13
+   },
+   {
+    "listening_ms": 148.4,
+    "session_ms": 157.0,
+    "ready_ms": 159.2,
+    "run": 14
+   },
+   {
+    "listening_ms": 161.5,
+    "session_ms": 169.6,
+    "ready_ms": 171.7,
+    "run": 15
+   },
+   {
+    "listening_ms": 151.3,
+    "session_ms": 159.4,
+    "ready_ms": 161.6,
+    "run": 16
+   },
+   {
+    "listening_ms": 176.8,
+    "session_ms": 184.8,
+    "ready_ms": 187.0,
+    "run": 17
+   },
+   {
+    "listening_ms": 150.3,
+    "session_ms": 158.2,
+    "ready_ms": 160.4,
+    "run": 18
+   },
+   {
+    "listening_ms": 148.9,
+    "session_ms": 157.8,
+    "ready_ms": 160.3,
+    "run": 19
+   },
+   {
+    "listening_ms": 150.2,
+    "session_ms": 158.0,
+    "ready_ms": 160.1,
+    "run": 20
+   }
+  ]
+ }
+}

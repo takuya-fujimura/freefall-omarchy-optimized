@@ -1,0 +1,8 @@
+# Sites and repos that use the Freefall name and that we do not own, one per line.
+# The README's "Official links" note names every one, as plain text, never as a
+# link (tests/test_official_downloads.py checks it). The freefall.run website
+# keeps the same list (its /official page): add a new name to both together.
+freefall.site
+freefall.sh
+freefallcheck.com
+github.com/hawerjamon/freefall

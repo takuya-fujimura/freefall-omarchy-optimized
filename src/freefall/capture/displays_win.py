@@ -14,6 +14,7 @@ from ctypes import wintypes
 
 from .._win32 import ensure_dpi_aware
 from ..types import DisplayGeometry
+from .errors import CaptureError
 
 MONITORINFOF_PRIMARY = 1
 
@@ -54,11 +55,15 @@ def _display_number(device: str, fallback: int) -> int:
 def list_displays() -> list[DisplayGeometry]:
     ensure_dpi_aware()
     found: list[DisplayGeometry] = []
+    unreadable: list[int] = []
 
     def collect(hmonitor, _hdc, _rect, _lparam):
         info = _MONITORINFOEXW()
         info.cbSize = ctypes.sizeof(_MONITORINFOEXW)
         if not user32.GetMonitorInfoW(hmonitor, ctypes.byref(info)):
+            # Dropping this monitor would renumber the rest, so the display the
+            # user asked for by number would silently become another screen.
+            unreadable.append(ctypes.get_last_error())
             return True
         rect = info.rcMonitor
         found.append(
@@ -77,7 +82,12 @@ def list_displays() -> list[DisplayGeometry]:
     # Keep a reference to the callback for the duration of the call.
     callback = _MONITORENUMPROC(collect)
     if not user32.EnumDisplayMonitors(None, None, callback, 0):
-        raise OSError(ctypes.get_last_error(), "EnumDisplayMonitors failed")
+        raise CaptureError(f"could not list the displays: EnumDisplayMonitors failed ({ctypes.get_last_error()})")
+    if unreadable:
+        raise CaptureError(
+            f"could not read {len(unreadable)} of {len(found) + len(unreadable)} monitors "
+            f"(GetMonitorInfoW failed: {unreadable[0]}), so display numbers cannot be trusted"
+        )
     found.sort(key=lambda d: (not d.is_main, d.x, d.y))
     return found
 
@@ -86,5 +96,5 @@ def cursor_position() -> tuple[float, float]:
     ensure_dpi_aware()
     point = wintypes.POINT()
     if not user32.GetCursorPos(ctypes.byref(point)):
-        raise OSError(ctypes.get_last_error(), "GetCursorPos failed")
+        raise CaptureError(f"could not read the cursor position: GetCursorPos failed ({ctypes.get_last_error()})")
     return float(point.x), float(point.y)

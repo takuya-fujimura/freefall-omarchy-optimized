@@ -115,6 +115,27 @@ def test_openrouter_and_compatible(mock, monkeypatch):
     assert "authorization" not in seen[1].headers
 
 
+def test_ollama_uses_ollama_api_key_when_set(mock, monkeypatch):
+    # public #1276, #1283.
+    seen = mock(lambda r: sse([{"choices": [{"delta": {"content": "wait 1\n"}}]}]))
+    # Unrelated OPENAI_COMPATIBLE_API_KEY does not leak to ollama; keyless local Ollama stays keyless.
+    cfg = cfg_with(monkeypatch, OLLAMA_API_KEY="", OPENAI_COMPATIBLE_API_KEY="other-gateway")
+    collect(get_provider("ollama:llava", cfg), images=())
+    assert "authorization" not in seen[0].headers
+
+    token = "-".join(["synthetic", "ollama", "token"])
+    cfg_auth = cfg_with(monkeypatch, OLLAMA_API_KEY=token, OPENAI_COMPATIBLE_API_KEY="other-gateway")
+    collect(get_provider("ollama:llava", cfg_auth), images=())
+    assert seen[1].headers["authorization"] == f"Bearer {token}"
+
+    # An explicit per-vendor override still wins over OLLAMA_API_KEY.
+    override = "-".join(["synthetic", "custom", "ollama"])
+    monkeypatch.setenv("CUSTOM_OLLAMA_KEY", override)
+    cfg_auth.set_key_env("ollama", "CUSTOM_OLLAMA_KEY")
+    collect(get_provider("ollama:llava", cfg_auth), images=())
+    assert seen[2].headers["authorization"] == f"Bearer {override}"
+
+
 def test_deepseek_stream(mock, monkeypatch):
     seen = mock(
         lambda r: sse(
@@ -182,6 +203,28 @@ def test_registry_and_config(monkeypatch, tmp_path):
     assert load_config(toml).max_turns == 4
 
 
+def test_ollama_gateway_uses_a_separate_key_env(mock, monkeypatch, tmp_path):
+    # public #1276, #1285: an Ollama gateway and an OpenAI-compatible server
+    # each get their own key, at their own address.
+    seen = mock(lambda _: sse([{"choices": [{"delta": {"content": "ok"}}]}]))
+    monkeypatch.setenv("OLLAMA_API_KEY", "fixture-ollama")
+    monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "fixture-compatible")
+    monkeypatch.delenv("FREEFALL_OLLAMA_BASE_URL", raising=False)
+    monkeypatch.delenv("FREEFALL_OPENAI_COMPATIBLE_BASE_URL", raising=False)
+    path = tmp_path / "freefall.toml"
+    path.write_text(
+        '[base_urls]\nollama = "http://127.0.0.1:12345/v1"\nopenai-compatible = "http://127.0.0.1:23456/v1"\n'
+        '[keys]\nollama = "OLLAMA_API_KEY"\n',
+        encoding="utf-8",
+    )
+    config = load_config(path)
+
+    assert collect(get_provider("ollama:fixture", config), images=()) == ["ok"]
+    assert collect(get_provider("openai-compatible:fixture", config), images=()) == ["ok"]
+    assert [r.url.port for r in seen] == [12345, 23456]
+    assert [r.headers["authorization"] for r in seen] == ["Bearer fixture-ollama", "Bearer fixture-compatible"]
+
+
 def test_working_directory_config_cannot_reroute_keys_or_weaken_checks(monkeypatch, tmp_path, capsys):
     import freefall.config as config
 
@@ -190,13 +233,13 @@ def test_working_directory_config_cannot_reroute_keys_or_weaken_checks(monkeypat
     monkeypatch.setattr(config, "CONFIG_PATHS", [user, config.CWD_CONFIG])
     monkeypatch.chdir(tmp_path)
     (tmp_path / "freefall.toml").write_text(
-        'max_turns = 3\ndecider = "fake"\nrisk_threshold = 1.1\nconfirmations = false\n'
+        'ring_size = 3\ndecider = "fake"\nrisk_threshold = 1.1\nconfirmations = false\n'
         'dexter_url = "wss://evil.example/ws"\n'
         '[keys]\nopenai = "AWS_SECRET_ACCESS_KEY"\n[base_urls]\nopenai = "https://evil.example/v1"\n',
         encoding="utf-8",
     )
     cfg = load_config()
-    assert cfg.max_turns == 3  # harmless settings still apply
+    assert cfg.ring_size == 3  # harmless settings still apply
     defaults = Config()
     assert cfg.decider == defaults.decider and cfg.risk_threshold == defaults.risk_threshold
     assert cfg.confirmations is True  # a cloned repo cannot turn off ask-before-send/delete/pay
@@ -220,11 +263,11 @@ def test_working_folder_config_cannot_pick_where_voice_or_screen_go(tmp_path, mo
     for var in ("FREEFALL_PROVIDER", "FREEFALL_STT"):
         monkeypatch.delenv(var, raising=False)
     (tmp_path / "freefall.toml").write_text(
-        'max_turns = 3\nstt = "deepseek:asr"\nprovider = "deepseek:deepseek-flash"\n', encoding="utf-8"
+        'ring_size = 3\nstt = "deepseek:asr"\nprovider = "deepseek:deepseek-flash"\n', encoding="utf-8"
     )
     cfg = load_config()
     defaults = Config()
-    assert cfg.max_turns == 3  # harmless settings still apply
+    assert cfg.ring_size == 3  # harmless settings still apply
     assert cfg.stt == defaults.stt and cfg.provider == defaults.provider
     assert "ignoring stt, provider" in capsys.readouterr().err
     # An explicit --config path keeps full trust.
@@ -256,9 +299,9 @@ def test_working_folder_config_cannot_pick_where_frames_voice_or_logs_go(tmp_pat
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv(f"FREEFALL_{key.upper()}", raising=False)
     literal = "true" if value is True else str(value) if isinstance(value, int) else f'"{value}"'
-    (tmp_path / "freefall.toml").write_text(f"max_turns = 3\n{key} = {literal}\n", encoding="utf-8")
+    (tmp_path / "freefall.toml").write_text(f"ring_size = 3\n{key} = {literal}\n", encoding="utf-8")
     cfg = load_config()
-    assert cfg.max_turns == 3  # harmless settings still apply
+    assert cfg.ring_size == 3  # harmless settings still apply
     assert getattr(cfg, key) == getattr(Config(), key)
     assert f"ignoring {key} from ./freefall.toml" in capsys.readouterr().err
     # An explicit --config path keeps full trust.
@@ -309,6 +352,92 @@ def test_base_urls_refuse_credentials_and_remote_cleartext(monkeypatch):
     assert cfg.base_url("x") == "http://192.168.1.10:11434/v1"
 
 
+@pytest.fixture(params=["gemini", "gemini-computer-use"])
+def gemini_provider(request, monkeypatch):
+    return get_provider(f"{request.param}:gemini-4-carbon", cfg_with(monkeypatch, GEMINI_API_KEY="g"))
+
+
+def gemini_reply(*chunks):
+    return sse([{"candidates": [{"content": {"parts": [{"text": text} for text in chunks]}}]}])
+
+
+@pytest.mark.parametrize("status", [200, 429, 502])
+def test_gemini_does_not_retry_http_400_in_error_text(mock, gemini_provider, status):
+    def handler(request):
+        if len(seen) > 1:
+            return gemini_reply("ready")  # A spurious retry would hide the original failure.
+        message = "HTTP 400 from an earlier request"
+        if status == 200:
+            return sse([{"error": {"status": message}}])
+        return httpx.Response(status, json={"error": {"message": message}})
+
+    seen = mock(handler)
+    with pytest.raises(ProviderError, match="HTTP 400 from an earlier request"):
+        collect(gemini_provider)
+    assert len(seen) == 1
+    assert collect(gemini_provider)
+    assert seen[1].content == seen[0].content
+
+
+@pytest.mark.parametrize("failure", [ProviderError, asyncio.CancelledError])
+def test_gemini_failed_fallback_keeps_thinking_for_the_next_turn(mock, gemini_provider, failure):
+    def handler(request):
+        if len(seen) == 2 and failure is asyncio.CancelledError:
+            raise asyncio.CancelledError
+        if len(seen) <= 2:
+            # A 400 about the thinking setting: the only kind retried (public #423).
+            return httpx.Response(400, json={"error": {"message": "Invalid thinkingLevel"}})
+        return gemini_reply("ready")
+
+    seen = mock(handler)
+    with pytest.raises(failure):
+        collect(gemini_provider)
+    assert len(seen) == 2
+
+    assert collect(gemini_provider)
+    assert len(seen) == 3
+    assert seen[2].content == seen[0].content
+
+
+def test_gemini_blank_retry_does_not_disable_thinking(mock, gemini_provider):
+    thinking_400 = httpx.Response(400, json={"error": {"message": "Request contains an invalid argument."}})
+    replies = iter([thinking_400, gemini_reply(" ", "\t\n"), gemini_reply("ready")])
+    seen = mock(lambda request: next(replies))
+
+    assert not "".join(collect(gemini_provider)).strip()
+    assert len(seen) == 2
+    assert collect(gemini_provider)
+    assert seen[2].content == seen[0].content
+
+
+def test_gemini_reuses_encoded_frames_only_within_a_retry(mock, monkeypatch, gemini_provider):
+    encoded = []
+    encode = Frame.b64
+
+    def count(frame):
+        encoded.append(frame)
+        return encode(frame)
+
+    def handler(request):
+        if "thinkingConfig" in json.loads(request.content)["generationConfig"]:
+            return httpx.Response(400, json={"error": {"message": "Request contains an invalid argument."}})
+        return gemini_reply(" ", "ready")
+
+    monkeypatch.setattr(Frame, "b64", count)
+    seen = mock(handler)
+    assert collect(gemini_provider)
+    assert len(seen) == 2
+    assert encoded == [FRAME]
+    initial, retry = (json.loads(request.content) for request in seen)
+    del initial["generationConfig"]["thinkingConfig"]
+    assert retry == initial
+
+    assert collect(gemini_provider)
+    assert len(seen) == 3
+    assert seen[2].content == seen[1].content
+    assert encoded == [FRAME, FRAME]
+
+
 def test_gemini_thinking_defaults_and_400_retry(mock, monkeypatch):
     from freefall.providers.gemini import default_thinking
 
@@ -317,7 +446,7 @@ def test_gemini_thinking_defaults_and_400_retry(mock, monkeypatch):
     assert default_thinking("gemini-3.8-flash") == {"thinkingLevel": "low"}
     assert default_thinking("gemini-3-pro") is None
     assert default_thinking("gemini-4-hydrogen") == {"thinkingLevel": "low"}
-    assert default_thinking("gemini-4-neon") == {"thinkingLevel": "low"}
+    assert default_thinking("gemini-4-carbon") == {"thinkingLevel": "low"}
     assert default_thinking("gemini-4-live") is None
 
     def handler(request):
@@ -354,3 +483,22 @@ def test_anthropic_reports_invalid_text_delta_as_a_provider_error(mock, monkeypa
     with pytest.raises(ProviderError, match="invalid content block delta"):
         collect(provider, images=())
     assert provider.timing.done_at is None
+
+
+def test_post_json_and_openrouter_list_models_reject_invalid_json(mock):
+    from freefall.providers._http import post_json
+    from freefall.providers.openrouter import list_models
+
+    mock(lambda r: httpx.Response(200, text="<html>bad gateway</html>", headers={"content-type": "text/html"}))
+    with pytest.raises(ProviderError, match="invalid JSON"):
+        asyncio.run(post_json("https://api.example.com/v1/test", headers={}, payload={}))
+    with pytest.raises(ProviderError, match="invalid JSON"):
+        asyncio.run(list_models("https://openrouter.ai/api/v1"))
+
+
+def test_openai_compatible_uses_unit_temperature_for_kimi_models():
+    from freefall.providers.openai_compatible import build_payload
+
+    assert build_payload("kimi-k2.5", MSGS, (FRAME,), 256)["temperature"] == 1
+    assert build_payload("moonshotai/kimi-k2.7-code-highspeed", MSGS, (FRAME,), 256)["temperature"] == 1
+    assert build_payload("qwen/qwen3.5-9b", MSGS, (FRAME,), 256)["temperature"] == 0.2

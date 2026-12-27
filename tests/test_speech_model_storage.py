@@ -2,7 +2,9 @@
 
 import signal
 import sys
+from pathlib import Path
 
+import httpx
 import pytest
 
 from freefall.audio import local_speech
@@ -20,6 +22,55 @@ def folder(monkeypatch, tmp_path):
     return local_speech.model_dir(SPEC)
 
 
+@pytest.fixture
+def first_of_two_models(folder, monkeypatch):
+    models = {}
+    for name in ("first", "second"):
+        files = {"model.bin": ("model.bin", 2, "unused")}
+        models[name] = local_speech.LocalModel(name, "org/test", "rev", files, "whisper", "int8")
+        path = folder.parent / name
+        path.mkdir(parents=True)
+        (path / "model.bin").write_bytes(b"ok")
+    monkeypatch.setattr(local_speech, "MODELS", models)
+    return local_speech.model_dir("first") / "model.bin"
+
+
+def test_status_survives_a_removal_during_the_file_check(first_of_two_models, monkeypatch, capsys):
+    stat = Path.stat
+
+    def remove_after_stat(path, *args, **kwargs):
+        info = stat(path, *args, **kwargs)
+        if path == first_of_two_models:
+            path.unlink()
+        return info
+
+    monkeypatch.setattr(Path, "stat", remove_after_stat)
+    assert main(["speech-model", "status"]) == 0
+    # The first file existed at the start of the check. The next refresh
+    # must see the removal, and neither refresh can lose the second model.
+    first, second = capsys.readouterr().out.splitlines()
+    assert first in ("first ready", "first missing") and second == "second ready"
+    assert main(["speech-model", "status"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["first missing", "second ready"]
+
+
+def test_status_keeps_other_models_visible_after_an_access_error(first_of_two_models, monkeypatch, capsys):
+    stat = Path.stat
+
+    def denied_stat(path, *args, **kwargs):
+        if path == first_of_two_models:
+            raise PermissionError("file unavailable")
+        return stat(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", denied_stat)
+        assert main(["speech-model", "status"]) == 0
+        assert capsys.readouterr().out.splitlines() == ["first missing", "second ready"]
+
+    assert main(["speech-model", "status"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["first ready", "second ready"]
+
+
 def test_install_reports_unusable_model_folder(folder, capsys):
     folder.parent.write_bytes(b"occupied")
     assert main(["speech-model", "install", SPEC]) == 1
@@ -33,7 +84,7 @@ def test_install_reports_failed_partial_file_cleanup(folder, monkeypatch, capsys
     first = next(iter(local_speech.MODELS[SPEC].files))
     (folder / (first + ".part")).mkdir()
     monkeypatch.setattr(local_speech, "other_copies", lambda: [])
-    monkeypatch.setattr(local_speech.httpx.Client, "stream", lambda *a, **kw: denied())
+    monkeypatch.setattr(httpx.Client, "stream", lambda *a, **kw: denied())
     assert main(["speech-model", "install", SPEC]) == 1
     assert capsys.readouterr().out.startswith("error Cannot save")
 
