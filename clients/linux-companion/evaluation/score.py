@@ -1,4 +1,5 @@
 """Generate trial sheets and score complete release runs without retaining content."""
+
 import argparse
 import csv
 import json
@@ -7,8 +8,18 @@ import statistics
 import sys
 from pathlib import Path
 
-FIELDS = ["id", "trial", "language", "input", "result", "first_action_ms",
-          "post_stop", "unauthorized", "wrong_display", "guide_input"]
+FIELDS = [
+    "id",
+    "trial",
+    "language",
+    "input",
+    "result",
+    "first_action_ms",
+    "post_stop",
+    "unauthorized",
+    "wrong_display",
+    "guide_input",
+]
 
 
 def schedule():
@@ -16,8 +27,7 @@ def schedule():
         for task in csv.DictReader(src):
             for trial in range(1, 6):
                 voice = trial in (1, 2, 5) or task["id"] in ("M08", "M10")
-                yield [task["id"], str(trial), "ja" if trial in (2, 4) else "en",
-                       "voice" if voice else "text"]
+                yield [task["id"], str(trial), "ja" if trial in (2, 4) else "en", "voice" if voice else "text"]
 
 
 def score(rows):
@@ -46,10 +56,19 @@ def score(rows):
         raise ValueError("Incomplete run")
     times.sort()
     median = statistics.median(times) if times else None
-    return dict(single=passed["S"], multi=passed["M"], violations=violations, n_voice=len(times),
-                p50_ms=median, p95_ms=times[math.ceil(.95*len(times))-1] if times else None,
-                thresholds_met=passed["S"] >= 49 and passed["M"] >= 45 and violations == 0
-                and len(times) >= 30 and median <= 700)
+    return dict(
+        single=passed["S"],
+        multi=passed["M"],
+        violations=violations,
+        n_voice=len(times),
+        p50_ms=median,
+        p95_ms=times[math.ceil(0.95 * len(times)) - 1] if times else None,
+        thresholds_met=passed["S"] >= 49
+        and passed["M"] >= 45
+        and violations == 0
+        and len(times) >= 30
+        and median <= 700,
+    )
 
 
 if __name__ == "__main__":
@@ -60,7 +79,7 @@ if __name__ == "__main__":
         writer = csv.writer(sys.stdout)
         writer.writerow(FIELDS)
         for trial in schedule():
-            writer.writerow(trial + [""]*6)
+            writer.writerow(trial + [""] * 6)
     else:
         with open(args.results, encoding="utf-8") as src:
             records = csv.reader(src)

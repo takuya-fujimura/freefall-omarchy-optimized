@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Benchmark streaming vision. Cold/warm mean first/repeated bytes, not verified cache state."""
+
 import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
@@ -32,8 +33,7 @@ FONT = {
 
 
 def chunk(tag, data):
-    return (struct.pack(">I", len(data)) + tag + data
-            + struct.pack(">I", zlib.crc32(tag + data)))
+    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
 
 
 def desktop(w, h, tint):
@@ -41,8 +41,8 @@ def desktop(w, h, tint):
 
     def rect(x, y, width, height, color):
         line = bytes.fromhex(color) * width
-        for row in rows[y:y + height]:
-            row[x * 3:(x + width) * 3] = line
+        for row in rows[y : y + height]:
+            row[x * 3 : (x + width) * 3] = line
 
     rect(0, 0, w, h // 14, "101622")
     rect(w // 10, h // 7, w * 8 // 10, h * 5 // 7, "edf1f7")
@@ -59,25 +59,27 @@ def desktop(w, h, tint):
         for j, bits in enumerate(FONT[letter]):
             for k in range(5):
                 if bits & (16 >> k):
-                    rect(x + (6 * i + k - 30) * scale, y - 7 * scale // 2 + j * scale,
-                         scale, scale, "092319")
+                    rect(x + (6 * i + k - 30) * scale, y - 7 * scale // 2 + j * scale, scale, scale, "092319")
     header = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
     pixels = b"".join(b"\x00" + row for row in rows)
-    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
-           + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b"")
     return base64.b64encode(png).decode(), (x, y)
 
 
 def prepare(args, w, h, tint):
     image, center = desktop(w, h, tint)
-    prompt = (f"Find the center of the green RUN DEPLOY button in this {w}x{h} screenshot. "
-              'Return only {"x": integer, "y": integer} in original pixels from top left.')
-    content = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + image}},
-               {"type": "text", "text": prompt}]
-    body = dict(model=args.model, stream=True, temperature=0, max_tokens=96,
-                messages=[dict(role="user", content=content)])
-    return Request(args.base_url + "/chat/completions", json.dumps(body).encode(),
-                   headers=args.headers), center
+    prompt = (
+        f"Find the center of the green RUN DEPLOY button in this {w}x{h} screenshot. "
+        'Return only {"x": integer, "y": integer} in original pixels from top left.'
+    )
+    content = [
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + image}},
+        {"type": "text", "text": prompt},
+    ]
+    body = dict(
+        model=args.model, stream=True, temperature=0, max_tokens=96, messages=[dict(role="user", content=content)]
+    )
+    return Request(args.base_url + "/chat/completions", json.dumps(body).encode(), headers=args.headers), center
 
 
 def measure(request, gate=None):
@@ -103,8 +105,7 @@ def measure(request, gate=None):
             choice = event["choices"][0]
             finished |= choice.get("finish_reason") is not None
             delta = choice.get("delta", {})
-            if first is None and (delta.get("content") or delta.get("reasoning_content")
-                                  or delta.get("reasoning")):
+            if first is None and (delta.get("content") or delta.get("reasoning_content") or delta.get("reasoning")):
                 first = perf_counter()
             parts.append(delta.get("content") or "")
     end = perf_counter()
@@ -148,9 +149,12 @@ def main():
         request, center = prepare(args, w, h, tint)
         a, b, c, cold = measure(request)
         d, e, f, warm = measure(request)
-        print(f"| {w}×{h} | {center} | {(b-a)*1000:.1f} | {(e-d)*1000:.1f} | "
-              f"{(c-a)*1000:.1f} | {(f-d)*1000:.1f} | {score(cold, center)} | "
-              f"{score(warm, center)} |", flush=True)
+        print(
+            f"| {w}×{h} | {center} | {(b - a) * 1000:.1f} | {(e - d) * 1000:.1f} | "
+            f"{(c - a) * 1000:.1f} | {(f - d) * 1000:.1f} | {score(cold, center)} | "
+            f"{score(warm, center)} |",
+            flush=True,
+        )
 
     # Distinct images avoid sharing the sweep's cached embedding.
     requests = [prepare(args, 960, 540, tint + i)[0] for i in (1, 2)]
@@ -162,7 +166,7 @@ def main():
     one, two = [(r[2] - r[0]) * 1000 for r in results]
     print("\n| Concurrency | Resolution | Wall ms | Aggregate Hz | Request 1 ms | Request 2 ms |")
     print("|---:|---|---:|---:|---:|---:|")
-    print(f"| 2 | 960×540 | {wall*1000:.1f} | {2/wall:.2f} | {one:.1f} | {two:.1f} |")
+    print(f"| 2 | 960×540 | {wall * 1000:.1f} | {2 / wall:.2f} | {one:.1f} | {two:.1f} |")
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ Launch example (GPU 1):
     --with nvidia-cufft --with nvidia-curand --with pillow \\
     python clients/linux-companion/ocr_server.py
 """
+
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
@@ -21,7 +22,7 @@ import threading
 import time
 
 MAX_BODY_BYTES = 10 * 1024 * 1024  # 10 MiB
-MAX_IMAGE_PIXELS = 16_000_000      # 16 MP (protects against decompression bombs)
+MAX_IMAGE_PIXELS = 16_000_000  # 16 MP (protects against decompression bombs)
 ALLOWED_HOSTS = {"127.0.0.1", "localhost"}
 ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png"}
 
@@ -38,6 +39,7 @@ def parse_bind_addr(raw: str) -> tuple[str, int]:
 
 def make_warmup_image() -> bytes:
     from PIL import Image, ImageDraw
+
     img = Image.new("RGB", (640, 240), (24, 28, 36))
     draw = ImageDraw.Draw(img)
     draw.rectangle((40, 60, 280, 120), fill=(50, 180, 90))
@@ -49,6 +51,7 @@ def make_warmup_image() -> bytes:
 
 def build_engine():
     import onnxruntime as ort
+
     if hasattr(ort, "preload_dlls"):
         ort.preload_dlls(directory="")
 
@@ -64,21 +67,23 @@ def build_engine():
         "device_id": 0,
         "cudnn_conv_algo_search": "HEURISTIC",
         "arena_extend_strategy": "kSameAsRequested",
-        "gpu_mem_limit": 512 * 1024 * 1024,   # 512 MiB
+        "gpu_mem_limit": 512 * 1024 * 1024,  # 512 MiB
     }
-    ocr = RapidOCR(params={
-        "Global.use_cls": False,
-        "Global.text_score": 0.3,
-        "Global.max_side_len": 2560,
-        "Det.engine_type": EngineType.ONNXRUNTIME,
-        "Rec.engine_type": EngineType.ONNXRUNTIME,
-        "Rec.lang_type": LangRec.JAPAN,
-        "Rec.ocr_version": OCRVersion.PPOCRV4,
-        "Rec.model_type": ModelType.MOBILE,
-        "EngineConfig.onnxruntime.use_cuda": True,
-        "EngineConfig.onnxruntime.cuda_ep_cfg": det_cuda,
-        "Rec.engine_cfg.cuda_ep_cfg": rec_cuda,
-    })
+    ocr = RapidOCR(
+        params={
+            "Global.use_cls": False,
+            "Global.text_score": 0.3,
+            "Global.max_side_len": 2560,
+            "Det.engine_type": EngineType.ONNXRUNTIME,
+            "Rec.engine_type": EngineType.ONNXRUNTIME,
+            "Rec.lang_type": LangRec.JAPAN,
+            "Rec.ocr_version": OCRVersion.PPOCRV4,
+            "Rec.model_type": ModelType.MOBILE,
+            "EngineConfig.onnxruntime.use_cuda": True,
+            "EngineConfig.onnxruntime.cuda_ep_cfg": det_cuda,
+            "Rec.engine_cfg.cuda_ep_cfg": rec_cuda,
+        }
+    )
 
     # Warm up both det and rec sessions with a real text-bearing image
     warm_bytes = make_warmup_image()
@@ -96,6 +101,7 @@ def build_engine():
 
 def decode_and_validate_image(raw: bytes):
     from PIL import Image
+
     Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
     try:
         img = Image.open(io.BytesIO(raw))
@@ -126,14 +132,16 @@ def extract_boxes(res, img_w: int, img_h: int) -> list[dict]:
             sc = float(score)
             if not (0.0 <= sc <= 1.0):
                 continue
-            boxes_out.append({
-                "text": str(txt),
-                "x": x0,
-                "y": y0,
-                "w": x1 - x0,
-                "h": y1 - y0,
-                "score": round(sc, 4),
-            })
+            boxes_out.append(
+                {
+                    "text": str(txt),
+                    "x": x0,
+                    "y": y0,
+                    "w": x1 - x0,
+                    "h": y1 - y0,
+                    "score": round(sc, 4),
+                }
+            )
         except Exception:
             continue
     return boxes_out
