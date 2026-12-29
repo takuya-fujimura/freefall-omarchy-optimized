@@ -33,7 +33,7 @@ For verification gates, editable scope, prohibitions, and merge criteria, see [F
 
 - **Wire protocol (`protocol/freefall-protocol.v1.json`)**: `additionalProperties: false` is enforced across Python, Swift, and Rust (`make test-protocol`). Edit the schema first.
 - **Safety gate and dry-run defaults**: Dry-run stays the default; confirmation rules and parity fixtures (`make test-gate-parity`, `make test-lines-parity`) are strictly checked ([SECURITY.md](SECURITY.md)).
-- **Exact dependency pins**: `pyproject.toml` and `clients/Cargo.toml` pin exact versions (`==` / `=`); `make ci-deps` and `scripts/ci/gate.py pins` reject unpinned specs or stale audit ignores.
+- **Exact dependency pins**: `pyproject.toml` and `clients/Cargo.toml` pin exact versions (`==` / `=`); `make ci-deps` runs `scripts/ci/gate.py pins` (`pyproject.toml` `==` pins only), `scripts/ci/gate.py audit-ignores` (stale `--ignore-vuln` entries), `pip-audit`, and `cargo-deny --locked` on `clients/Cargo.toml`.
 - **macOS Swift views**: Bare `@State` fails under CLT; use `@ViewState` (`make ci-swift-lint`).
 - **Generated files**: Never hand-edit `BENCHMARKS.md`, lockfiles, or generated Rust parity tables (listed in [FACTORY.md](FACTORY.md)).
 - **Fork vs upstream boundary**: `clients/rust-agent/` and `clients/linux-companion/` are outside `clients/Cargo.toml` and `ci.yml`, but `ruff` and `leak-scan` still scan them.
