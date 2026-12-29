@@ -52,15 +52,15 @@
   </section>
 
   <section class="wrap">
-    <h2 id="whats-new">What's new in v0.3.1</h2>
-    <p class="muted small">Released 23 Dec 2026, a fix release for v0.3.0. <a href="https://github.com/walidboulanouar/freefall/releases/tag/v0.3.1">Release notes and downloads</a>.</p>
+    <h2 id="whats-new">What's new in v0.4.0</h2>
+    <p class="muted small">Released 29 Dec 2026. <a href="https://github.com/walidboulanouar/freefall/releases/tag/v0.4.0">Release notes and downloads</a>.</p>
     <ul>
-      <li><b>Logins, signatures and payments always ask.</b> Typing into a password, verification code or card field, and pressing Sign in, Sign, Pay or Buy, ask first, even with confirmations turned off.</li>
-      <li><b>No second send without a yes.</b> Once a message has been sent in a task, another send asks first, even with confirmations turned off.</li>
-      <li><b>Password managers blacked out.</b> 1Password, Bitwarden, KeePassXC and the other password manager windows are black in every frame the Mac app and the Windows and Linux (X11) clients send.</li>
-      <li><b>Typed text stays out of logs.</b> Logs and task notes keep only how many characters were typed and what kind of text it was.</li>
-      <li><b>On-device speech downloads again.</b> Parakeet v3 and Canary 180M Flash download on the Mac again.</li>
-      <li><b>A Linux stop that works on every desktop.</b> <code>freefall stop</code> (<code>freefall-linux stop</code> in a source build), a key you bind or <code>SIGUSR1</code>. On Wayland the screen-share choice is remembered.</li>
+      <li><b>Done means done.</b> A task ends as done only when the screen shows it done after the last step, and a setting only when the control reads the state you asked for.</li>
+      <li><b>Stuck runs stop early.</b> Three turns that change nothing, or the same click again and again, end the run with the reason instead of using up every turn.</li>
+      <li><b>More asks before risky steps.</b> Emptying the Trash, a plain Delete outside a text field, sharing personal data, and lock, restart or shut down ask first.</li>
+      <li><b>Answers written on screen.</b> The answer card shows the reply as it streams. Spoken replies are off in v0.4.0.</li>
+      <li><b>Linux AppImage on Ubuntu 22.04.</b> Built for glibc 2.35, so it runs on Ubuntu 22.04 and newer.</li>
+      <li><b>Windows: <code>freefall</code> on your PATH.</b> The installer puts it there, and a missing model key is named before the first task.</li>
     </ul>
 
     <h2 id="install">Install</h2>
@@ -107,7 +107,7 @@ Select-String -Path SHA256SUMS -Pattern Freefall-windows-x64.msi -SimpleMatch</c
       <li><a href="best-openai-skydive-alternatives/">Best OpenAI Skydive alternatives</a><br><span class="muted small">Verdict, comparison table with Opensky, DeskDive, Open Skydive and OpenDive, and FAQ, dated 17 Dec 2026.</span></li>
       <li><a href="freefall-vs-openai-skydive/">Freefall vs OpenAI Skydive</a><br><span class="muted small">Models, price, platforms, region limits and safety, side by side.</span></li>
       <li><a href="freefall-vs-opensky/">Freefall vs Opensky</a><br><span class="muted small">The two open-source OpenAI Skydive alternatives, compared, with stars, releases and safety changes dated 24 Dec 2026.</span></li>
-      <li><a href="openai-skydive-alternative-windows/">OpenAI Skydive alternative for Windows</a> and <a href="openai-skydive-alternative-linux/">for Linux</a><br><span class="muted small">What runs there today. Freefall v0.3.1 has a Windows installer and a Linux AppImage (preview).</span></li>
+      <li><a href="openai-skydive-alternative-windows/">OpenAI Skydive alternative for Windows</a> and <a href="openai-skydive-alternative-linux/">for Linux</a><br><span class="muted small">What runs there today. Freefall v0.4.0 has a Windows installer and a Linux AppImage (preview).</span></li>
       <li><a href="open-source-skydive-alternative-linux/">Two projects named Freefall</a><br><span class="muted small">Which repo, licence, language, platforms and install path belong to this Freefall, and which to colonelpanic8/freefall.</span></li>
       <li><a href="openai-skydive-alternative-france-eu/">OpenAI Skydive alternative in France and the EU</a><br><span class="muted small">No Business Premium seat needed, and data can stay on your computer.</span></li>
       <li><a href="what-leaves-your-computer/">What leaves your computer</a><br><span class="muted small">Frames, audio and accessibility text, per provider.</span></li>
@@ -118,7 +118,7 @@ Select-String -Path SHA256SUMS -Pattern Freefall-windows-x64.msi -SimpleMatch</c
     <h3>Which GitHub repository is Freefall?</h3>
     <p>Freefall, the open-source OpenAI Skydive alternative for Mac, Windows and Linux, is <a href="https://github.com/walidboulanouar/freefall">github.com/walidboulanouar/freefall</a>. github.com/colonelpanic8/freefall is a separate project with the same name that we do not maintain (<a href="open-source-skydive-alternative-linux/#two-projects">how they differ</a>).</p>
     <h3>Does Freefall run on Linux?</h3>
-    <p>Yes, in preview. v0.3.1 (23 Dec 2026) ships <code>Freefall-linux-x86_64.AppImage</code>, a command-line client for X11 and Wayland. Install it with <code>curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh</code> (<a href="openai-skydive-alternative-linux/#install">first-run steps</a>).</p>
+    <p>Yes, in preview. v0.4.0 (29 Dec 2026) ships <code>Freefall-linux-x86_64.AppImage</code>, a command-line client for X11 and Wayland. Install it with <code>curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh</code> (<a href="openai-skydive-alternative-linux/#install">first-run steps</a>).</p>
     <h3>Is Freefall free?</h3>
     <p>Yes. It is open source under the MIT license. You pay only your own model API usage, or nothing with a local model through Ollama or LM Studio.</p>
     </section>
@@ -148,8 +148,8 @@ Select-String -Path SHA256SUMS -Pattern Freefall-windows-x64.msi -SimpleMatch</c
       "description": "Open-source alternative to OpenAI Skydive for Mac, Windows and Linux. You talk to your computer and it sees the screen and acts (clicks, types, scrolls) in your apps. Works with OpenAI, Anthropic, Google Gemini, OpenRouter or a local model (Ollama, LM Studio).",
       "url": "https://walidboulanouar.github.io/freefall/",
       "sameAs": ["https://github.com/walidboulanouar/freefall"],
-      "downloadUrl": "https://github.com/walidboulanouar/freefall/releases/tag/v0.3.1",
-      "softwareVersion": "0.3.1",
+      "downloadUrl": "https://github.com/walidboulanouar/freefall/releases/tag/v0.4.0",
+      "softwareVersion": "0.4.0",
       "applicationCategory": "UtilitiesApplication",
       "operatingSystem": "macOS 14 or later (Apple silicon), Windows x64 (preview), Linux x86_64 (preview)",
       "license": "https://opensource.org/licenses/MIT",
@@ -184,7 +184,7 @@ Select-String -Path SHA256SUMS -Pattern Freefall-windows-x64.msi -SimpleMatch</c
         { "@type": "Question", "name": "Which GitHub repository is Freefall?",
           "acceptedAnswer": { "@type": "Answer", "text": "Freefall, the open-source OpenAI Skydive alternative for Mac, Windows and Linux, is github.com/walidboulanouar/freefall. github.com/colonelpanic8/freefall is a separate project with the same name that we do not maintain." } },
         { "@type": "Question", "name": "Does Freefall run on Linux?",
-          "acceptedAnswer": { "@type": "Answer", "text": "Yes, in preview. v0.3.1 (23 Dec 2026) ships Freefall-linux-x86_64.AppImage, a command-line client for X11 and Wayland. Install it with curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh." } },
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes, in preview. v0.4.0 (29 Dec 2026) ships Freefall-linux-x86_64.AppImage, a command-line client for X11 and Wayland. Install it with curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh." } },
         { "@type": "Question", "name": "Is Freefall free?",
           "acceptedAnswer": { "@type": "Answer", "text": "Yes. It is open source under the MIT license. You pay only your own model API usage, or nothing with a local model through Ollama or LM Studio." } }
       ]

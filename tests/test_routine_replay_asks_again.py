@@ -13,7 +13,7 @@ import pytest
 
 from freefall.providers.fake import FakeProvider
 from freefall.tasks.routines import Routine
-from test_routine_steps import BUTTON, FIELD
+from test_routine_steps import BUTTON, FIELD, SEND
 from test_routines import app
 
 RISKY_BUTTONS = ["Send", "Delete", "Buy now", "Purchase", "Pay", "Place order", "Sign in", "Log in"]
@@ -50,6 +50,8 @@ def test_a_yes_given_while_recording_is_not_saved_and_replay_asks_again(tmp_path
             planner = FakeProvider(script=['press #3\ndone "sent"\n'])
             monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
             first.approve = True
+            # The press sent the report: the screen changes (public #1297: done needs a change).
+            first.after = lambda c: c.frame(FIELD, BUTTON, SEND, color="black")
             done = await first.ask("Send the weekly report")
             assert len(first.data("confirm.request")) == 1
             saved = done["routine"]

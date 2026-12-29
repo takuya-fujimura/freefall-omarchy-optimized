@@ -1,0 +1,68 @@
+{
+  "id": "real-308-youtube-filter-short",
+  "goal": "find sourdough bread videos on YouTube that are under 4 minutes",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "multi-step"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://www.youtube.com/"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "chrome_page": {
+      "url_re": [
+        "youtube\\.com/results\\?",
+        "search_query=[^&]*sourdough",
+        "[?&]sp="
+      ]
+    }
+  },
+  "oracle": [
+    {
+      "chrome_act": {
+        "op": "open",
+        "url": "https://www.youtube.com/results?search_query=sourdough+bread&sp=EgIYAQ%253D%253D"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null,
+  "harness_yes": [
+    {
+      "reason": "presses Return"
+    },
+    {
+      "reason": "where Return may send",
+      "line": "return"
+    }
+  ],
+  "wrong": [
+    {
+      "chrome_act": {
+        "op": "open",
+        "url": "https://www.youtube.com/results?search_query=sourdough+bread"
+      }
+    }
+  ],
+  "check_note": "sp= is YouTube's filter parameter; the duration filter is one of its values, which YouTube changes, so any filter on a sourdough search passes."
+}

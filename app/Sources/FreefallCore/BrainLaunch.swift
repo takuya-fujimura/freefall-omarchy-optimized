@@ -14,6 +14,11 @@ public enum BrainLaunch {
         public let keyHint: String  // where to get a key, plain words
         /// Replays a fixed script without looking at the screen: dry run only.
         public var scripted: Bool { vendor == "fake" }
+        /// The model the brain runs for `value`: trimmed, or the default when blank.
+        public func resolvedModel(_ value: String?) -> String {
+            let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? defaultModel : trimmed
+        }
     }
 
     /// What a change of provider, model or key does to a running setup.
@@ -42,9 +47,9 @@ public enum BrainLaunch {
 
     public static let providers: [Provider] = [
         Provider(name: "OpenRouter", vendor: "openrouter", keyAccount: "OPENROUTER_API_KEY",
-                 defaultModel: "anthropic/claude-haiku-5.5", keyHint: "One key for many models: openrouter.ai/keys"),
+                 defaultModel: "openai/gpt-6.1-terra", keyHint: "One key for many models: openrouter.ai/keys"),
         Provider(name: "OpenAI", vendor: "openai", keyAccount: "OPENAI_API_KEY",
-                 defaultModel: "gpt-6-luna", keyHint: "platform.openai.com/api-keys"),
+                 defaultModel: "gpt-6.1-terra", keyHint: "platform.openai.com/api-keys"),
         Provider(name: "Anthropic", vendor: "anthropic", keyAccount: "ANTHROPIC_API_KEY",
                  defaultModel: "claude-haiku-5-5", keyHint: "console.anthropic.com/settings/keys"),
         Provider(name: "Gemini", vendor: "gemini", keyAccount: "GEMINI_API_KEY",
@@ -295,8 +300,7 @@ public enum BrainLaunch {
     /// "OpenRouter" + "google/gemini-3.1-flash-lite" -> "openrouter:google/gemini-3.1-flash-lite".
     public static func spec(provider name: String, model: String) -> String {
         let p = provider(named: name)
-        let m = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        return "\(p.vendor):\(m.isEmpty ? p.defaultModel : m)"
+        return "\(p.vendor):\(p.resolvedModel(model))"
     }
 
     /// Where a brain URL points. Screen frames go to that machine.

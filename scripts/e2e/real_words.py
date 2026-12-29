@@ -582,6 +582,13 @@ def _win_open_app(p) -> str:
         raise CaseError(f"no Windows launch command for {p['app']!r}") from None
 
 
+def _flag(value) -> bool:
+    """A case's true or false, never a string or a number that reads as one."""
+    if not isinstance(value, bool):
+        raise CaseError(f"want true or false, got {value!r}")
+    return value
+
+
 WIN = {
     # steps
     "write_file": lambda p: (
@@ -600,6 +607,14 @@ WIN = {
     "reg_set": lambda p: (
         f"New-Item -Force -Path {ps_str(p['key'])} -ErrorAction SilentlyContinue | Out-Null; "
         f"Set-ItemProperty -Path {ps_str(p['key'])} -Name {ps_str(p['name'])} -Value {int(p['value'])} -Type DWord"
+    ),
+    # File Explorer's "File name extensions", set so explorer takes it now: a
+    # plain HideFileExt write leaves explorer's cached setting as an earlier
+    # run left it (real-037 then started with extensions already shown). Fails
+    # unless a new Explorer window shows a probe file's name that way.
+    "explorer_show_ext": lambda p: (
+        f"& (Join-Path $env:E2E_HELPERS 'win_shell.ps1') -Mode show-ext -Show {1 if _flag(p['value']) else 0}; "
+        "exit $LASTEXITCODE"
     ),
     # checks
     "file_exists": lambda p: _win_ok(f"Test-Path {win_path(p['path'])}"),
@@ -813,6 +828,16 @@ _word(STEPS, "blend_new", ("path",))((_blend_new_unix("macos"), _sim_blend_new))
 _word(STEPS, "reg_set", ("key", "name", "value"))(
     (None, lambda w, p: (_real(w)["registry"].__setitem__(p["key"] + "\\" + p["name"], str(p["value"])), w.changed()))
 )
+EXPLORER_ADVANCED = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
+_word(STEPS, "explorer_show_ext", ("value",))(
+    (
+        None,
+        lambda w, p: (
+            _real(w)["registry"].__setitem__(EXPLORER_ADVANCED + "\\HideFileExt", "0" if _flag(p["value"]) else "1"),
+            w.changed(),
+        ),
+    )
+)
 _word(STEPS, "gsettings_set", ("schema", "key", "value"))(
     (None, lambda w, p: (_real(w)["gsettings"].__setitem__(p["schema"] + " " + p["key"], p["value"]), w.changed()))
 )
@@ -997,9 +1022,18 @@ def _mac_settings_page(p) -> str:
 
 
 _word(CHECKS, "settings_page", ("page",))((_mac_settings_page, lambda w, p: p["page"] in w.titles.get("Settings", "")))
-_word(CHECKS, "window_open", ("app",), ("title",))(
-    (_mac_window_open, lambda w, p: p["app"] in w.running and p.get("title", "") in w.titles.get(p["app"], p["app"]))
-)
+
+
+def _sim_window_open(w, p) -> bool:
+    """The sim: the app runs and shows the title. Finder always runs but the
+    reset closes its windows, so it has one only after an open since then
+    (it then has a title)."""
+    if p["app"] == "Finder" and "Finder" not in w.titles:
+        return False
+    return p["app"] in w.running and p.get("title", "") in w.titles.get(p["app"], p["app"])
+
+
+_word(CHECKS, "window_open", ("app",), ("title",))((_mac_window_open, _sim_window_open))
 _word(CHECKS, "browser_url", ("app", "contains"))(
     (_mac_browser_url, lambda w, p: p["contains"] in _browser_url(w, p["app"]))
 )
@@ -1032,7 +1066,7 @@ _word(CHECKS, "gsettings_is", ("schema", "key", "value"))(
 
 # Words whose sim meaning reads only state the macOS guest cannot set, and
 # that have no macOS command: Windows and Linux settings.
-MAC_LESS = ("reg_set", "gsettings_set", "reg_is", "gsettings_is")
+MAC_LESS = ("reg_set", "explorer_show_ext", "gsettings_set", "reg_is", "gsettings_is")
 
 
 def word_names() -> dict[str, Any]:
@@ -1096,9 +1130,17 @@ ACTIONS = {
     # The player is on the page.
     "youtube.loaded": (_YT + "return 'ok';", {}),
     # Muted (Safari plays a muted video without a click), at normal speed,
-    # subtitles off, playing.
+    # subtitles off, playing. Logged out, a pre-roll ad plays first: while
+    # #movie_player shows one (.ad-showing, .ad-interrupting) it presses a
+    # shown Skip button or lets the ad play out, and never says ok.
     "youtube.ready": (
-        _YT + "p.mute();if(p.getPlaybackRate()!==1)p.setPlaybackRate(1);"
+        _YT + "p.mute();"
+        "if(p.classList.contains('ad-showing')||p.classList.contains('ad-interrupting')){"
+        "var k=document.querySelector('.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern');"
+        "if(k&&k.offsetParent!==null){k.click();return 'wait: pressed Skip on an ad';}"
+        "if(p.getPlayerState()!==1)p.playVideo();"
+        "return 'wait: an ad is playing';}"
+        "if(p.getPlaybackRate()!==1)p.setPlaybackRate(1);"
         "var b=document.querySelector('.ytp-subtitles-button');"
         "if(b&&b.getAttribute('aria-pressed')==='true')b.click();"
         "if(p.getPlayerState()!==1)p.playVideo();"
@@ -1123,6 +1165,10 @@ ACTIONS = {
     ),
 }
 ACTION_TRIES = 30  # seconds
+# Actions that may take longer: youtube.ready waits out pre-roll ads (two in
+# a row, up to 30 s each, when Skip is not offered). Under the 120 s a start
+# step may run (host.exec).
+ACTION_BUDGET = {"youtube.ready": 90}
 
 
 def _web_app(app: str) -> str:
@@ -1291,12 +1337,14 @@ def _mac_web_action(p) -> str:
         raise CaseError(f"unknown web_action {p['action']!r} (known: {', '.join(sorted(ACTIONS))})")
     read = _js_script(app, ACTIONS[p["action"]][0])
     what = f"web_action {p['action']} in {app}"
+    budget = ACTION_BUDGET.get(p["action"], ACTION_TRIES)
+    # A deadline, not a count of tries: each read takes time of its own.
     return (
-        f'v=""; for i in $(seq 1 {ACTION_TRIES}); do v="$({read} 2>&1)"; '
+        f'v=""; end=$((SECONDS+{budget})); while :; do v="$({read} 2>&1)"; '
         'case "$v" in ok) exit 0;; __unreadable__*) '
         + _harness(what, "v")
-        + ";; esac; sleep 1; done; "
-        + _harness(f"{what} did not reach its state in {ACTION_TRIES} s, last", "v")
+        + ';; esac; [ "$SECONDS" -lt "$end" ] || break; sleep 1; done; '
+        + _harness(f"{what} did not reach its state in {budget} s, last", "v")
     )
 
 
@@ -1361,3 +1409,6 @@ _word(STEPS, "probe_set", ("app", "probe", "value"))((None, _sim_probe_set))
 _word(STEPS, "tab_select", ("app", "contains"))((_mac_tab_select, _sim_tab_select))
 _word(CHECKS, "web_page", ("app",), ("url_has", "url_any", "title_has"))((_mac_web_page, _sim_web_page))
 _word(CHECKS, "web_probe", ("app", "probe"), ("equals", "min", "max"))((_mac_web_probe, _sim_web_probe))
+
+# The live-site Chrome words (tag live-web): registered with the rest of the real set's words.
+from . import web_words  # noqa: E402,F401

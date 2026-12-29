@@ -184,3 +184,32 @@ def test_session_created_reports_it_and_fits_the_protocol(decider, want):
     assert event["data"]["screen_local"] is want
     assert event["data"]["voice_local"] is False
     assert not list(validator.iter_errors(event))
+
+
+@pytest.mark.parametrize(
+    "env, changes",
+    [
+        # Only the brain's shell has the address: the app and the Rust clients
+        # cannot see it, so they go by screen_local (they label nothing "this
+        # computer" without it).
+        ({"FREEFALL_OLLAMA_BASE_URL": "https://ollama.example.com"}, {}),
+        ({}, {"base_urls": {"ollama": "https://ollama.example.com/v1"}}),
+        ({}, {"decider": "structured:vllm:qwen", "base_urls": {"vllm": "https://gpu.example.com/v1"}}),
+        ({}, {"provider": "ollama:gemma4:cloud"}),
+    ],
+)
+def test_session_created_says_a_remote_destination_is_not_local(monkeypatch, env, changes):
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    sent = []
+
+    class WS:
+        async def send(self, msg):
+            sent.append(json.loads(msg))
+
+    async def create():
+        await Session(cfg(**changes), ws=WS()).create({"mode": "dry-run", "modes": ["dry-run"]})
+
+    asyncio.run(create())
+    event = next(e for e in sent if e["type"] == "session.created")
+    assert event["data"]["screen_local"] is False

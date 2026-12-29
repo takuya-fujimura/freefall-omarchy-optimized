@@ -242,9 +242,9 @@ def test_a_new_task_keeps_the_planners_hold_wait_instead_of_failing_at_entry(mon
             waiting = asyncio.Event()
             wait = SessionBrain._wait_frames
 
-            async def wait_frames(self):
+            async def wait_frames(self, **kw):
                 waiting.set()
-                return await wait(self)
+                return await wait(self, **kw)
 
             monkeypatch.setattr(SessionBrain, "_wait_frames", wait_frames)
             await hold(ws, s)

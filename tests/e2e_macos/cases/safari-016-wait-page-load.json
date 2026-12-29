@@ -1,6 +1,6 @@
 {
   "id": "safari-016-wait-page-load",
-  "goal": "Open the test site's home page, wait for it to load, then open Products",
+  "goal": "Open the home page of the test site at 127.0.0.1:8080, wait for it to load, then open Products",
   "app": "Safari",
   "tags": [
     "safari",

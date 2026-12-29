@@ -144,6 +144,10 @@ def test_secure_field_decline_restores_typed_line_and_withdraws_retry_preview(mo
 
         # (b) Element type (with target preview) declined after secure_field
         # withdraws the retry's fresh cmd_id preview and restores typed_line.
+        # (a) left "hunter2" known as a password: typed into the "Notes"
+        # field it would ask before it is sent (gate.types_known_secret).
+        # (b) is about the client's refusal, so it starts from none known.
+        typed_text.forget_all()
         async with _client("macos", monkeypatch) as (ws, s):
             s.typed_line.text = "prev"
             await send(

@@ -1,0 +1,480 @@
+{
+  "about": "English transcripts for the local addressed_to_agent decider, labelled by their author: 'request' lines are said to Freefall, 'background' lines are speech in the room that is not for it.",
+  "source": "Written and labelled by oatnayuy (GitHub) for public issue #3387. 'request' and 'background' are the lines posted in the issue and its re-run comment; 'pairs' is the author's full set of 90 pairs over ten desktop scenarios, shared on the issue as a fixture. The author's note: Source: @oatnayuy, Freefall #3387. Constructed English transcripts for ten desktop scenarios. A request is addressed to the assistant. Background is speech not addressed to it, including requests to other people. Each pair links two lines from the same scenario by their original IDs and zero-based index in the request and background lists. Pairs need not share an intent.",
+  "request": [
+    "Open the shop page.",
+    "Bring up the shop page.",
+    "Pull up the last email from Caroline.",
+    "Read the highlighted bit out loud.",
+    "Bookmark this for later.",
+    "Make the video fill the screen.",
+    "Can you restore the file I just deleted?",
+    "Show the changes since my last commit."
+  ],
+  "background": [
+    "The shop is open today.",
+    "The shop is busy today.",
+    "James, can you proofread the first paragraph?",
+    "I thought the library stayed open late.",
+    "I'll send it when I get home.",
+    "I used to play that album in the car.",
+    "There's a long silence at the start.",
+    "Who took notes at the retreat?"
+  ],
+  "pairs": [
+    {
+      "scenario": "mail",
+      "request": "Pull up the last email from Caroline.",
+      "background": "Caroline said the estimate is in my inbox."
+    },
+    {
+      "scenario": "mail",
+      "request": "Put together a short reply saying Thursday suits me.",
+      "background": "Nina, did you get a reply about Thursday?"
+    },
+    {
+      "scenario": "mail",
+      "request": "Get rid of all that junk mail.",
+      "background": "I spent my whole lunch break sorting through junk mail."
+    },
+    {
+      "scenario": "mail",
+      "request": "Can you bring back the draft I was working on?",
+      "background": "The draft's still sitting there, I think."
+    },
+    {
+      "scenario": "mail",
+      "request": "I'd like the invoice attached to my reply.",
+      "background": "Apparently he forgot the attachment again."
+    },
+    {
+      "scenario": "mail",
+      "request": "Mark everything from the school as important.",
+      "background": "Can you check your school email, Ben?"
+    },
+    {
+      "scenario": "mail",
+      "request": "Send the itinerary to my work address.",
+      "background": "I'll send it when I get home."
+    },
+    {
+      "scenario": "mail",
+      "request": "Show me only the messages I haven't read.",
+      "background": "There are about three hundred unread messages in here."
+    },
+    {
+      "scenario": "mail",
+      "request": "Make a folder for receipts in my inbox.",
+      "background": "She keeps all her receipts in a shoe box."
+    },
+    {
+      "scenario": "calendar",
+      "request": "What's on my calendar this afternoon?",
+      "background": "Is it Wednesday already?"
+    },
+    {
+      "scenario": "calendar",
+      "request": "Move my dentist appointment back an hour.",
+      "background": "Honey, could you move your appointment?"
+    },
+    {
+      "scenario": "calendar",
+      "request": "Fit in half an hour for lunch tomorrow.",
+      "background": "We usually eat around one on Fridays."
+    },
+    {
+      "scenario": "calendar",
+      "request": "Remind me the night before my flight.",
+      "background": "My flight's at six, which is ridiculous."
+    },
+    {
+      "scenario": "calendar",
+      "request": "When am I next free for a whole morning?",
+      "background": "I'm free all morning if that helps, Pete."
+    },
+    {
+      "scenario": "calendar",
+      "request": "Set aside every other Friday for planning.",
+      "background": "The planning call got pushed again."
+    },
+    {
+      "scenario": "calendar",
+      "request": "Take the team lunch off my calendar.",
+      "background": "Are you coming to lunch with us, Sue?"
+    },
+    {
+      "scenario": "calendar",
+      "request": "Invite the whole design team to this meeting.",
+      "background": "He told me the whole team was invited."
+    },
+    {
+      "scenario": "calendar",
+      "request": "Give me a heads up ten minutes before that call.",
+      "background": "Ten minutes was hardly enough to get there."
+    },
+    {
+      "scenario": "documents",
+      "request": "Turn this into a one page brief.",
+      "background": "This brief is going to be about six pages."
+    },
+    {
+      "scenario": "documents",
+      "request": "Can you tidy up the spacing in here?",
+      "background": "James, can you proofread the first paragraph?"
+    },
+    {
+      "scenario": "documents",
+      "request": "Put those figures into a table for me.",
+      "background": "Those figures don't look right to me."
+    },
+    {
+      "scenario": "documents",
+      "request": "Read the highlighted bit out loud.",
+      "background": "I read it twice and I'm still confused."
+    },
+    {
+      "scenario": "documents",
+      "request": "I'd like a PDF of this version.",
+      "background": "The PDF she gave us was a scan."
+    },
+    {
+      "scenario": "documents",
+      "request": "Fix the spelling in the last section.",
+      "background": "The kids had a spelling test today."
+    },
+    {
+      "scenario": "documents",
+      "request": "Swap the second and third paragraphs.",
+      "background": "He likes the third paragraph best."
+    },
+    {
+      "scenario": "documents",
+      "request": "Give this a heading that sounds less formal.",
+      "background": "That heading sounds like a court order."
+    },
+    {
+      "scenario": "documents",
+      "request": "Bring up my notes from the retreat.",
+      "background": "Who took notes at the retreat?"
+    },
+    {
+      "scenario": "web",
+      "request": "Look up when the library closes tonight.",
+      "background": "I thought the library stayed open late."
+    },
+    {
+      "scenario": "web",
+      "request": "Get me directions from here to Union Station.",
+      "background": "Dad, which exit did you take for the station?"
+    },
+    {
+      "scenario": "web",
+      "request": "I need you to compare these two laptops for me.",
+      "background": "They both weigh about the same."
+    },
+    {
+      "scenario": "web",
+      "request": "Find a recipe that uses up these pears.",
+      "background": "Auntie, how many pears went in yours?"
+    },
+    {
+      "scenario": "web",
+      "request": "Take me to the airline's baggage policy.",
+      "background": "They charged us extra for the bag."
+    },
+    {
+      "scenario": "web",
+      "request": "Bookmark this for later.",
+      "background": "I lost all my bookmarks last year."
+    },
+    {
+      "scenario": "web",
+      "request": "Can you get that tab back for me?",
+      "background": "I must have hit the wrong thing."
+    },
+    {
+      "scenario": "web",
+      "request": "Show me what this page says in English.",
+      "background": "He's been learning English for a year."
+    },
+    {
+      "scenario": "web",
+      "request": "Check whether the train's running on time.",
+      "background": "We're on the train now, Mum."
+    },
+    {
+      "scenario": "media",
+      "request": "Play the album I was listening to yesterday.",
+      "background": "I used to play that album in the car."
+    },
+    {
+      "scenario": "media",
+      "request": "Skip ahead about thirty seconds.",
+      "background": "There's a long silence at the start."
+    },
+    {
+      "scenario": "media",
+      "request": "Could you turn the volume down a bit?",
+      "background": "Hey Chris, turn it down a bit, will you?"
+    },
+    {
+      "scenario": "media",
+      "request": "Put the captions on in Spanish.",
+      "background": "The subtitles are out of sync again."
+    },
+    {
+      "scenario": "media",
+      "request": "Go back to the beginning of this episode.",
+      "background": "We watched the whole series over Christmas."
+    },
+    {
+      "scenario": "media",
+      "request": "Add this track to my running playlist.",
+      "background": "I heard this at the gym this morning."
+    },
+    {
+      "scenario": "media",
+      "request": "Switch the sound over to my headphones.",
+      "background": "My headphones are in the other room."
+    },
+    {
+      "scenario": "media",
+      "request": "Let's have some quiet piano music.",
+      "background": "She plays piano on Sunday mornings."
+    },
+    {
+      "scenario": "media",
+      "request": "Make the video fill the screen.",
+      "background": "The picture was much clearer at the cinema."
+    },
+    {
+      "scenario": "files",
+      "request": "Where did my last download end up?",
+      "background": "Did that download ever finish on your end, Jo?"
+    },
+    {
+      "scenario": "files",
+      "request": "Put all of today's photos in one place.",
+      "background": "I took about ninety pictures today."
+    },
+    {
+      "scenario": "files",
+      "request": "Call this file March expenses.",
+      "background": "I called it March by mistake."
+    },
+    {
+      "scenario": "files",
+      "request": "Zip up the client folder for me.",
+      "background": "He says the client folder is empty."
+    },
+    {
+      "scenario": "files",
+      "request": "Can you restore the file I just deleted?",
+      "background": "It was gone by the time I got there."
+    },
+    {
+      "scenario": "files",
+      "request": "Sort these by size with the biggest first.",
+      "background": "Maya, which one's the bigger file?"
+    },
+    {
+      "scenario": "files",
+      "request": "Make another copy on the external drive.",
+      "background": "That drive makes a funny noise sometimes."
+    },
+    {
+      "scenario": "files",
+      "request": "Get the latest budget sheet on screen.",
+      "background": "We're still waiting for a budget."
+    },
+    {
+      "scenario": "files",
+      "request": "Clear out my downloads folder.",
+      "background": "I found three copies in downloads."
+    },
+    {
+      "scenario": "meetings",
+      "request": "Mute my mic for a minute.",
+      "background": "Sam, you're on mute."
+    },
+    {
+      "scenario": "meetings",
+      "request": "Bring up the link for my next call.",
+      "background": "The link in the invite worked for me."
+    },
+    {
+      "scenario": "meetings",
+      "request": "Can you take notes while we're talking?",
+      "background": "Are we all here now?"
+    },
+    {
+      "scenario": "meetings",
+      "request": "Share just this window with the group.",
+      "background": "I was sharing the wrong screen earlier."
+    },
+    {
+      "scenario": "meetings",
+      "request": "Put what I just said in the meeting chat.",
+      "background": "Ravi, could you paste that in the chat?"
+    },
+    {
+      "scenario": "meetings",
+      "request": "Give me a rundown of what I missed.",
+      "background": "I missed the first five minutes too."
+    },
+    {
+      "scenario": "meetings",
+      "request": "Join the nine o'clock standup for me.",
+      "background": "We're starting a little late today, folks."
+    },
+    {
+      "scenario": "meetings",
+      "request": "Blur the room behind me.",
+      "background": "I can see your cat behind you."
+    },
+    {
+      "scenario": "meetings",
+      "request": "End the call on my side.",
+      "background": "Thanks for coming, everyone."
+    },
+    {
+      "scenario": "development",
+      "request": "Run the tests for this module.",
+      "background": "The tests passed on my machine."
+    },
+    {
+      "scenario": "development",
+      "request": "Can you tell me why this build failed?",
+      "background": "Joe, did the build fail for you too?"
+    },
+    {
+      "scenario": "development",
+      "request": "Jump to where that function is defined.",
+      "background": "I remember writing that function."
+    },
+    {
+      "scenario": "development",
+      "request": "Show the changes since my last commit.",
+      "background": "There were a lot of changes overnight."
+    },
+    {
+      "scenario": "development",
+      "request": "Start the local server on port eight thousand.",
+      "background": "That server's been down since lunch."
+    },
+    {
+      "scenario": "development",
+      "request": "Format the file I'm editing.",
+      "background": "I like the way she laid it out."
+    },
+    {
+      "scenario": "development",
+      "request": "Look for uses of this variable across the project.",
+      "background": "We used the same name in both places."
+    },
+    {
+      "scenario": "development",
+      "request": "Give me a new terminal down here.",
+      "background": "I was in the wrong terminal."
+    },
+    {
+      "scenario": "development",
+      "request": "Roll back my last edit.",
+      "background": "Kim, let's roll back after the demo."
+    },
+    {
+      "scenario": "system",
+      "request": "Make the text a little bigger everywhere.",
+      "background": "I can barely read the small print."
+    },
+    {
+      "scenario": "system",
+      "request": "How much battery have I got left?",
+      "background": "My battery died halfway through the lecture."
+    },
+    {
+      "scenario": "system",
+      "request": "Connect me to the office Wi-Fi.",
+      "background": "The Wi-Fi's terrible in this room."
+    },
+    {
+      "scenario": "system",
+      "request": "Turn on dark mode until morning.",
+      "background": "I prefer the darker colours myself."
+    },
+    {
+      "scenario": "system",
+      "request": "Get the calculator up for me.",
+      "background": "Did anyone bring a calculator?"
+    },
+    {
+      "scenario": "system",
+      "request": "Put these two windows side by side.",
+      "background": "You can see the river from both windows."
+    },
+    {
+      "scenario": "system",
+      "request": "Keep the display awake for the next hour.",
+      "background": "The display flickered once and then went black."
+    },
+    {
+      "scenario": "system",
+      "request": "I'd like a screenshot of just this part.",
+      "background": "I sent her a screenshot last night."
+    },
+    {
+      "scenario": "system",
+      "request": "Lock my computer now.",
+      "background": "Will you lock the front door, Tom?"
+    },
+    {
+      "scenario": "shopping",
+      "request": "How much is that in Canadian dollars?",
+      "background": "We paid in Canadian dollars last time."
+    },
+    {
+      "scenario": "shopping",
+      "request": "Find me a cheaper one with free shipping.",
+      "background": "There's a cheaper one at the market."
+    },
+    {
+      "scenario": "shopping",
+      "request": "Put two of these in my basket.",
+      "background": "Can you grab two on your way home, Leo?"
+    },
+    {
+      "scenario": "shopping",
+      "request": "Check the return window on this order.",
+      "background": "She returned the blue one."
+    },
+    {
+      "scenario": "shopping",
+      "request": "Track my package from the bike shop.",
+      "background": "The courier left it with a neighbour."
+    },
+    {
+      "scenario": "shopping",
+      "request": "Can you bring up my grocery list?",
+      "background": "I left the list on the fridge."
+    },
+    {
+      "scenario": "shopping",
+      "request": "Get rid of the second pair of socks in my cart.",
+      "background": "I thought we agreed on one pair."
+    },
+    {
+      "scenario": "shopping",
+      "request": "See if they have this in a medium.",
+      "background": "Medium was too tight on me."
+    },
+    {
+      "scenario": "shopping",
+      "request": "Save this to my wish list.",
+      "background": "Grandma, what would you like for Christmas?"
+    }
+  ],
+  "holdout": {
+    "seed": 3387,
+    "size": 20
+  }
+}

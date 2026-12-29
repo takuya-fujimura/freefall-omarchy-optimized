@@ -41,6 +41,89 @@ def cmd(line, **kw):
 
 
 # ----------------------------------------------------------------- grammar
+@pytest.mark.parametrize(
+    "line,args",
+    [
+        ("answer It's here", {"text": "It's here"}),
+        ("answer don't stop", {"text": "don't stop"}),
+        ("answer: here's why", {"text": "here's why"}),
+        ('answer "It\'s here"', {"text": "It's here"}),
+        ('answer 10 10 "hi"', {"x": 10, "y": 10, "text": "hi"}),
+    ],
+)
+def test_answer_apostrophes(line, args):
+    p = cmd(line)
+    assert (p.verb, p.args) == ("answer", args)
+    again = cmd(p.raw)
+    assert (again.verb, again.args, again.raw) == (p.verb, p.args, p.raw)
+
+
+def test_curly_apostrophe_answer():
+    # commands.py decides whether to fold U+2019 to U+0027 (#1769); a lone curly apostrophe must not reject the answer.
+    p = cmd("answer It’s here")
+    assert isinstance(p, Command) and p.verb == "answer"
+    assert p.args in ({"text": "It's here"}, {"text": "It’s here"})
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'answer "It is here',
+        "answer 'It is here",
+        'answer #1 "hi',
+        'answer 10 10 "hi',
+        'answer -10 10 "hi',
+        'label 10 10 "hi',
+        'card 10 10 "hi',
+        'text 10 10 "hi',
+    ],
+)
+def test_unterminated_draw_quotes(line):
+    r = cmd(line)
+    assert isinstance(r, Rejected) and r.reason == "unterminated quoted string"
+
+
+def test_capitalized_answer_remains_prose():
+    assert cmd("Answer It's here") is None
+
+
+@pytest.mark.parametrize(
+    "line,text",
+    [
+        ("answer it's 5 o'clock", "it's 5 o'clock"),
+        ("answer don't, won't", "don't, won't"),
+        ('answer the "Save" button isn\'t there', 'the "Save" button isn\'t there'),
+        ("answer: I\u2019m here", "I'm here"),
+        ("answer don\u2019t, won\u2019t", "don't, won't"),
+        ("answer it\u2019s \u2018fine\u2019", "it's 'fine'"),  # smart quotes fold to straight ones first
+        ("answer -it's fine", "-it's fine"),
+    ],
+)
+def test_unquoted_answer_keeps_straight_and_curly_apostrophes(line, text):
+    p = cmd(line)
+    assert isinstance(p, Command), p
+    assert (p.verb, p.args) == ("answer", {"text": text})
+
+
+@pytest.mark.parametrize(
+    "line,reason",
+    [
+        ("answer 10 10 it's here", "unterminated quoted string"),  # coordinates need quoted text
+        ("answer -10 10 it's here", "unterminated quoted string"),
+        ("answer \u0663 \u0663 it's here", "unterminated quoted string"),  # Arabic-Indic digits read as numbers
+        ("answer #1 it's that one", "unterminated quoted string"),  # so does an element
+        ("answer \"It's here", "unterminated quoted string"),  # the text opens a quote it never closes
+        ("answer: \"don't", "unterminated quoted string"),
+        ("answer 'It's here", "unknown answer option 's'"),  # 'It' is the quoted text; the rest is no option
+        ("label 10 10 it's", "unterminated quoted string"),  # other drawing verbs keep quoting their text
+        ("card it's here", "unterminated quoted string"),
+    ],
+)
+def test_text_that_needs_quotes_still_does(line, reason):
+    r = cmd(line)
+    assert isinstance(r, Rejected) and r.reason == reason, r
+
+
 def test_every_shape_parses_to_a_canonical_line():
     cases = {
         'box 10 10 50 20 "Save" @s color=red keep': (
@@ -91,6 +174,7 @@ def test_element_shapes_need_the_turn_table():
     )
     assert parse_line('step 3 #1 "Type"', elements=t).args["n"] == 3
     assert parse_line('answer #1 "That one"', elements=t).verb == "el_answer"
+    assert parse_line('answer #1 "It\'s here"', elements=t).verb == "el_answer"
     assert parse_line("box #3", elements=t).verb == "el_box"  # a disabled element may be shown
     assert {"el_box", "el_step", "el_answer"} <= ELEMENT_REF_VERBS
     for line, why in [("box #9", "no element #9"), ("line #1", "not #N")]:

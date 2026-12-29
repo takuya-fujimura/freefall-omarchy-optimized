@@ -1,0 +1,57 @@
+{
+  "id": "real-333-python-docs-json",
+  "goal": "open the Python documentation page for the json module",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "multi-step"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://docs.python.org/3/"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "chrome_page": {
+      "url_re": [
+        "docs\\.python\\.org/3(\\.\\d+)?/library/json\\.html"
+      ]
+    }
+  },
+  "oracle": [
+    {
+      "chrome_act": {
+        "op": "open",
+        "url": "https://docs.python.org/3/library/json.html"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null,
+  "harness_yes": [
+    {
+      "reason": "presses Return"
+    },
+    {
+      "reason": "where Return may send",
+      "line": "return"
+    }
+  ]
+}

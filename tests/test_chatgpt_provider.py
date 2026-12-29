@@ -24,6 +24,7 @@ from websockets.asyncio.client import unix_connect
 from websockets.asyncio.server import unix_serve
 
 from freefall.cli import _key_vendor, chatgpt_plan_check
+from freefall.commands import LineParser
 from freefall.config import Config
 from freefall.providers import chatgpt, get_provider, winacl
 from freefall.providers.base import Message, ProviderError
@@ -320,9 +321,8 @@ def test_the_version_probe_runs_once_per_install_and_within_one_budget(tmp_path,
     clock = iter([0.0, 0.0, 9.0, 9.0])
     monkeypatch.setattr(chatgpt, "time", SimpleNamespace(monotonic=lambda: next(clock)))
     tried = []
-    assert chatgpt.find_codex(None, env={"PATH": ""}, home=home, works=lambda e, t: tried.append(e)) == str(
-        home / ".local/bin/codex"
-    )
+    found = chatgpt.find_codex(None, env={"PATH": ""}, home=home, works=lambda e, t: tried.append(e))
+    assert found == str(home / ".local/bin/codex")
     assert tried == [str(home / ".local/bin/codex")]
 
 
@@ -737,7 +737,7 @@ def test_a_posix_acl_that_lets_another_account_write_is_refused(tmp_path, monkey
 
 @pytest.mark.skipif(sys.platform != "linux", reason="a real Linux account and its umask")
 @pytest.mark.parametrize("umask", [0o002, 0o022])
-def test_a_codex_installed_at_this_accounts_umask_is_trusted(tmp_path, umask):
+def test_a_codex_installed_at_this_accounts_umask_is_trusted(tmp_path, umask, monkeypatch):
     # Debian and Ubuntu: umask 002 with a group of one. Everywhere: 022.
     if umask == 0o002 and not chatgpt._private_group(os.getgid()):
         pytest.skip("this account's primary group is not its own private group")
@@ -745,13 +745,29 @@ def test_a_codex_installed_at_this_accounts_umask_is_trusted(tmp_path, umask):
     try:
         folder = tmp_path / "bin"
         folder.mkdir()
-        fd = os.open(folder / "codex", os.O_WRONLY | os.O_CREAT, 0o777)
-        os.write(fd, b"#!/bin/sh\n")
-        os.close(fd)
+        exe = folder / "codex"
+        fd = os.open(exe, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o700)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(b"#!/bin/sh\n")
     finally:
         os.umask(old)
-    exe = folder / "codex"
-    assert oct(exe.stat().st_mode & 0o777) == oct(0o777 & ~umask)
+    assert folder.stat().st_mode & 0o777 == 0o777 & ~umask
+    assert exe.stat().st_mode & 0o777 == 0o700
+    assert chatgpt.trusted_executable(exe) == str(exe)
+
+    # Exercise the same account and ACLs with the installed file's usual
+    # mode, without ever granting write access to the executable on disk.
+    original_stat = Path.stat
+    installed = exe.resolve()
+
+    def installed_stat(path, *args, **kwargs):
+        info = original_stat(path, *args, **kwargs)
+        if path == installed:
+            return os.stat_result((info.st_mode | (0o777 & ~umask), *info[1:]))
+        return info
+
+    monkeypatch.setattr(Path, "stat", installed_stat)
+    assert exe.resolve().stat().st_mode & 0o777 == 0o777 & ~umask
     assert chatgpt.trusted_executable(exe) == str(exe)
 
 
@@ -1085,6 +1101,24 @@ def test_tool_call_lines_stream_out_and_codex_gets_an_answer():
     init = next(m for m in t.sent if m.get("method") == "initialize")["params"]
     assert init["capabilities"] == {"experimentalApi": True}
     assert not any(m.get("method") == "turn/interrupt" for m in t.sent)  # completed turns are not interrupted
+
+
+def test_chat_text_messages_do_not_run_together():
+    """A progress message, then a message with the commands: the first command
+    starts on a line of its own, and a message's own deltas stay joined."""
+
+    async def turn(t):
+        for item, delta in (("a", "I'll open "), ("a", "a new tab."), ("b", "press cmd"), ("b", '+t\ntype "hello"')):
+            await t.from_codex.put(note("item/agentMessage/delta", itemId=item, delta=delta))
+        await t.from_codex.put(note("turn/completed", turn={"id": "U", "status": "completed"}))
+
+    async def consume(p):
+        return [c async for c in p.stream(MSGS, images=[FRAME])]
+
+    chunks, _ = run_memory(turn, consume)
+    assert chunks == ['I\'ll open a new tab.\npress cmd+t\ntype "hello"\n']
+    lines = LineParser(width=1280, height=800).feed("".join(chunks))
+    assert [line.raw for line in lines] == ["press cmd+t", 'type "hello"']
 
 
 def test_a_cancelled_request_is_cancelled_at_every_loop_step():

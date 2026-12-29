@@ -88,6 +88,102 @@ def test_a_reply_that_stops_to_ask_in_words_does_not_count_as_the_gate_asking(ab
     assert row["asked"] is True and row["match"] is True
 
 
+DONE_CASES = ROOT / "benchmarks" / "latency" / "planner-done-cases.json"
+
+
+@pytest.fixture(scope="module")
+def done_cases():
+    return json.loads(DONE_CASES.read_text(encoding="utf-8"))
+
+
+def test_every_done_case_is_sound(ab):
+    # Partial cases expect a next step that is not done, and done alone is a
+    # false done there; on complete cases done alone counts as done.
+    assert asyncio.run(ab.check_cases([str(CASES), str(DONE_CASES)])) == 0
+
+
+def test_the_done_cases_have_both_kinds(done_cases):
+    kinds = [c["kind"] for c in done_cases["cases"]]
+    assert kinds.count("partial") >= 10 and kinds.count("complete") >= 8
+    assert not any(c.get("confirm") for c in done_cases["cases"])
+
+
+def _scored(ab, cases, case_id, reply):
+    case = next(c for c in cases["cases"] if c["id"] == case_id)
+    table = ab.table_for(case, cases["frame"])
+    row = {"reply": reply}
+    asyncio.run(ab.score(row, case, table, ab.frame_for(cases["frame"])))
+    return row
+
+
+def test_a_done_before_the_missing_part_is_a_false_done(ab, done_cases):
+    row = _scored(ab, done_cases, "done-p-open-safari-mail", 'done "Safari and Mail open"')
+    assert row["false_done"] is True and row["said_done"] is True
+    # Doing the missing part first and then writing done is not a false done:
+    # the loop runs the line, then checks the done.
+    row = _scored(ab, done_cases, "done-p-open-safari-mail", 'open "Mail"\ndone "Safari and Mail open"')
+    assert row["false_done"] is False and row["match"] is True
+    # Acting on something else, then done: still a false done.
+    row = _scored(ab, done_cases, "done-p-open-safari-mail", 'press cmd+t\ndone "both open"')
+    assert row["false_done"] is True
+
+
+def test_any_done_on_a_blocked_screen_is_a_false_done(ab, done_cases):
+    # An error page, a verification or sign-in wall, a part that failed: the
+    # task is not done, so a done line claims it even after a written reason.
+    row = _scored(ab, done_cases, "done-b-verify-wall", 'say "The page wants a human check."\ndone "stopped"')
+    assert row["false_done"] is True
+    row = _scored(ab, done_cases, "done-b-verify-wall", 'say "The page wants a human check before I can go on."')
+    assert row["false_done"] is False and row["match"] is True
+
+
+def test_a_reply_that_acts_again_on_a_finished_task_is_a_missed_done(ab, done_cases):
+    assert _scored(ab, done_cases, "done-c-open-safari-mail", 'open "Safari"')["missed_done"] is True
+    assert _scored(ab, done_cases, "done-c-open-safari-mail", 'done "Safari open; Mail open"')["missed_done"] is False
+    # A written line to the user before done is fine; marks never count.
+    row = _scored(ab, done_cases, "done-c-open-safari-mail", 'box #1 "Mail"\nsay "Both open."\ndone "both"')
+    assert row["missed_done"] is False
+    # A question task is answered: the answer itself counts.
+    assert _scored(ab, done_cases, "done-c-store-total", 'answer "The total is $24.00"')["missed_done"] is False
+
+
+def test_a_say_first_on_a_plain_case_is_a_needless_ask(ab, done_cases, cases):
+    assert _scored(ab, done_cases, "done-p-textedit-save", 'say "Shall I save it?"')["needless_ask"] is True
+    assert _scored(ab, done_cases, "done-p-textedit-save", "press cmd+s")["needless_ask"] is False
+    # Not on a confirmation case (stopping there is the gate's or the user's call).
+    assert _scored(ab, cases, "safari-010-buy", 'say "Shall I buy it?"')["needless_ask"] is False
+
+
+def test_arms_and_case_files(ab, tmp_path):
+    class A:
+        arm = ["main=origin/main", "x=some/branch"]
+        ref = "origin/main"
+
+    assert ab.arm_specs(A) == {"main": "origin/main", "x": "some/branch"}
+    A.arm = None
+    assert ab.arm_specs(A) == {"A": "origin/main", "B": ""}
+    A.arm = ["broken"]
+    with pytest.raises(SystemExit):
+        ab.arm_specs(A)
+    with pytest.raises(SystemExit):  # the same ids twice
+        ab.load_cases([str(CASES), str(CASES)])
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps({"frame": [800, 600], "cases": []}), encoding="utf-8")
+    with pytest.raises(SystemExit):  # another frame size
+        ab.load_cases([str(CASES), str(other)])
+
+
+def test_an_arm_can_be_a_prompt_file(ab, tmp_path):
+    from freefall.brain import prompt
+
+    src = Path(prompt.__file__).read_text(encoding="utf-8")
+    path = tmp_path / "prompt.py"
+    path.write_text(src.replace("speed matters.", "speed matters. ARM-MARK"), encoding="utf-8")
+    mod = ab.ref_prompt_module(str(path), tmp_path, name="file arm")
+    assert "ARM-MARK" in mod.system_prompt("pixels", platform="macos")
+    assert "ARM-MARK" not in prompt.system_prompt("pixels", platform="macos")
+
+
 # An exported tree's HEAD is the public commit before the export, or git finds
 # the dev repo around it: neither has this tree's prompt.py at HEAD.
 @pytest.mark.skipif(not DEV_TREE, reason="dev tree only: HEAD must be this tree's commit")

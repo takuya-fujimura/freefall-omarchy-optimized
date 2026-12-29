@@ -1,0 +1,51 @@
+{
+  "id": "real-345-tab-to-own-window",
+  "goal": "move the GitHub tab into a window of its own",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "multi-window"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://en.wikipedia.org/wiki/Paris",
+              "https://github.com/cli/cli"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "chrome_windows": {
+      "windows_min": 2,
+      "apart": [
+        "github\\.com/cli/cli",
+        "wiki/Paris"
+      ]
+    }
+  },
+  "oracle": [
+    {
+      "chrome_act": {
+        "op": "split",
+        "pattern": "github\\.com"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null
+}

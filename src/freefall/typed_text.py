@@ -105,6 +105,23 @@ def remember(value: Any, kind: str = "text") -> None:
         _pattern = None
 
 
+def holds_password(text: str) -> bool:
+    """`text` holds a value this brain typed into a password field (kind
+    `password`), found as `scrub` finds it: a value shorter than
+    WORD_ONLY_BELOW only as a whole word."""
+    if not isinstance(text, str) or not text:
+        return False
+    with _lock:
+        values = [v for v, k in _values.items() if k == "password" and len(v) >= MIN_VALUE_CHARS]
+    for v in values:
+        if len(v) < WORD_ONLY_BELOW:
+            if re.search(rf"(?<!\w){re.escape(v)}(?!\w)", text):
+                return True
+        elif v in text:
+            return True
+    return False
+
+
 def forget_all() -> None:
     """Drop every remembered value (tests)."""
     global _pattern
@@ -145,6 +162,92 @@ def scrub(text: Any) -> Any:
     pattern = _value_pattern()
     if pattern is not None and pattern.pattern != "(?!)":
         out = pattern.sub(lambda m: placeholder(m.group(0)), out)
+    return out
+
+
+SECRET_KINDS = frozenset(KINDS) - {"text"}
+
+
+def _secret_kind(value: str) -> str | None:
+    """The value's kind when it is a secret (a password, a credential, a
+    payment value, a card number by its shape), else None."""
+    kind = _known_kind(value)
+    return kind if kind in SECRET_KINDS else None
+
+
+# A quoted type value up to its own closing quote, read with the escapes
+# commands.quote writes (\" \\ \n \t): several type lines joined on one line
+# ("Recent: type "a" (ok); type "b" (ok)") are each found, and a value that
+# holds a quote or a backslash is read whole.
+_TYPE_QUOTED = re.compile(
+    r"""\b(type|write)(\s*#\s*\d+)?(?:\s+|\s*:\s*)"""
+    r"""(?:"((?:[^"\\\r\n]|\\.)*)"|'((?:[^'\\\r\n]|\\.)*)'|“([^”\r\n]*)”|`([^`\r\n]*)`)""",
+    re.I,
+)
+_ESCAPES = {"n": "\n", "t": "\t", '"': '"', "'": "'", "\\": "\\"}
+
+
+def _unescape(value: str) -> str:
+    """A quoted value as the parser reads it (commands._unquote)."""
+    out, i = [], 0
+    while i < len(value):
+        if value[i] == "\\" and i + 1 < len(value):
+            out.append(_ESCAPES.get(value[i + 1], "\\" + value[i + 1]))
+            i += 2
+            continue
+        out.append(value[i])
+        i += 1
+    return "".join(out)
+
+
+def _escaped(value: str) -> str:
+    """The value as it stands inside a quoted line (commands.quote without its quotes)."""
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t")
+
+
+def _secret_line(m: re.Match[str]) -> str:
+    verb, el = m.group(1), m.group(2) or ""
+    raw = next(v for v in m.groups()[2:] if v is not None)
+    value = _unescape(raw) if m.group(3) is not None or m.group(4) is not None else raw
+    if _PLACEHOLDER.fullmatch(value.strip()) or (kind := _secret_kind(value) or _secret_kind(raw)) is None:
+        return m.group(0)
+    return f"{verb}{el} {placeholder(value, kind)}"
+
+
+def _anywhere(value: str) -> bool:
+    """Replaced wherever it stands (pass 2): long enough not to eat ordinary
+    words and numbers. A short value or a short all-digit one (a CVV 737, a
+    PIN) is replaced only as a type line's value: anywhere else it would
+    also replace the 737 of "click 737 412" and move the decider's target."""
+    if len(value) < MIN_VALUE_CHARS:
+        return False
+    return not (value.isdigit() and len(value) < WORD_ONLY_BELOW)
+
+
+def scrub_secrets(text: Any) -> Any:
+    """`text` with only the typed secrets replaced by their placeholders:
+    1. the value of a quoted type line whose kind is a secret (SECRET_KINDS),
+       escapes read as the parser reads them;
+    2. a remembered secret right after a bare type verb (`type 737`);
+    3. every remembered secret long enough (`_anywhere`) wherever it appears,
+       as typed and as quoted (its escapes), in a status or an error.
+    Plain typed text stays, so a check that reads the lines that ran (the
+    done check, decide/base.lines_that_ran_text) still sees what was typed
+    into a search box or a note, while a password never leaves the brain."""
+    if not isinstance(text, str) or not text:
+        return text
+    out = _TYPE_QUOTED.sub(_secret_line, text)
+    with _lock:
+        secrets = [(v, kind_of(v, k)) for v, k in _values.items()]
+    secrets = sorted(((v, k) for v, k in secrets if k in SECRET_KINDS), key=lambda vk: len(vk[0]), reverse=True)
+    for value, kind in secrets:
+        mark = placeholder(value, kind)
+        bare = rf"\b(type|write)(\s*#\s*\d+)?(\s+|\s*:\s*){re.escape(value)}(?=$|[\s),;])"
+        out = re.sub(bare, lambda m, mark=mark: f"{m.group(1)}{m.group(2) or ''} {mark}", out, flags=re.I)
+        if _anywhere(value):
+            for form in dict.fromkeys((value, _escaped(value))):
+                e = re.escape(form)
+                out = re.sub(rf"(?<!\w){e}(?!\w)" if len(form) < WORD_ONLY_BELOW else e, mark, out)
     return out
 
 

@@ -15,12 +15,13 @@ from test_brain import _clicks, _live, _screen_moves_after_each_action
 def test_a_failed_done_check_does_not_reset_repeated_clicks(limit):
     brain, provider, backend, _ = _live('click 746 519\ndone "opened"\n', max_turns=limit)
     result = asyncio.run(brain.run("open the video"))
-    assert result.status == "stuck" and result.turns == 3
-    assert _clicks(backend) == 2 and len(provider.calls) == 3
+    # The click changed nothing, so done was refused before the verifier
+    # (public #624); the second done with no change ends the task as not
+    # done (public #1297), before a third copy.
+    assert result.status == "no_effect" and result.turns == 2
+    assert _clicks(backend) == 2 and len(provider.calls) == 2
     assert "click 746 519" in result.error
-    feedback = provider.calls[2]["messages"][1].content
-    # The click changed nothing, so done was refused before the verifier (public #624).
-    assert "changed nothing on screen" in feedback and "exactly the same actions" in feedback
+    assert "changed nothing on screen" in provider.calls[1]["messages"][1].content
 
 
 def test_a_failed_verifier_check_does_not_reset_repeated_actions():
@@ -36,11 +37,11 @@ def test_a_failed_verifier_check_does_not_reset_repeated_actions():
 
 
 def test_shorter_third_attempt_reports_only_the_skipped_prefix():
-    pair = "click 1 1\nclick 20 20\n"
-    brain, _, backend, _ = _live([pair, pair, "click 1 1\n"])
+    pair = "click 11 11\nclick 20 20\n"
+    brain, _, backend, _ = _live([pair, pair, "click 11 11\n"])
     result = asyncio.run(brain.run("select"))
     assert result.status == "stuck" and _clicks(backend) == 4
-    assert "third attempt" in result.error and "click 1 1" in result.error and "click 20 20" not in result.error
+    assert "third attempt" in result.error and "click 11 11" in result.error and "click 20 20" not in result.error
 
 
 def test_a_repeated_done_batch_is_stuck_even_when_the_screen_moves():
@@ -91,9 +92,9 @@ def test_a_failed_done_check_does_not_settle_twice():
 @pytest.mark.parametrize("verb", ["type", "write"])
 def test_stuck_error_omits_typed_text(verb):
     # Regression suggested by @5aranx in #274. Keep comparison on the original lines.
-    brain, _, _, _ = _live(f'click 1 1\n{verb} "sample message"\n')
+    brain, _, _, _ = _live(f'click 11 11\n{verb} "sample message"\n')
     result = asyncio.run(brain.run("fill the box"))
-    assert result.status == "stuck" and "click 1 1" in result.error
+    assert result.status == "stuck" and "click 11 11" in result.error
     assert "type [redacted]" in result.error and "sample message" not in result.error
 
 
@@ -123,11 +124,11 @@ def test_app_skips_just_the_repeated_line_and_finishes_the_check(rest):
 
         s.emit, s.request = emit, request
         try:
-            click = "click 1 1\n"
+            click = "click 11 11\n"
             brain = s.brain(model=FakeProvider(script=[click, click, click + rest]))
             result = await brain.run("select the button")
             assert result.status == ("done" if rest else "stuck")
-            assert sent == ["click 1 1", "click 1 1", *rest.splitlines()]
+            assert sent == ["click 11 11", "click 11 11", *rest.splitlines()]
             assert [cmd_id for cmd_id, _ in finished] == started
             assert finished[2][1] == "block"
             assert not brain.killswitch.stopped

@@ -28,12 +28,12 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import BinaryIO, Callable
 
 from .providers import chatgpt
 
 TIMEOUT = 5.0  # seconds per status command
-LIMIT = 64 * 1024  # bytes of output read, at most
+LIMIT = 64 * 1024  # bytes of output retained, at most
 
 SIGNED_IN, API_KEY_ONLY, SIGNED_OUT, UNKNOWN, TIMED_OUT, MISSING = (
     "signed-in",
@@ -125,6 +125,14 @@ def find(cli: AgentCLI, env: dict[str, str] | None = None, home: Path | None = N
     return None
 
 
+def _read_bounded(stream: BinaryIO, out: bytearray) -> None:
+    # Keep draining after the prefix so a verbose CLI can finish writing.
+    with stream:
+        while chunk := stream.read(8192):
+            if len(out) < LIMIT:
+                out.extend(memoryview(chunk)[: LIMIT - len(out)])
+
+
 def run_status(argv: list[str], env: dict[str, str], cwd: str, timeout: float = TIMEOUT) -> tuple[int, str] | None:
     """(exit code, output) or None when it could not start or ran past `timeout`.
     The CLI runs in its own process group, so a child it left behind is stopped too."""
@@ -140,17 +148,28 @@ def run_status(argv: list[str], env: dict[str, str], cwd: str, timeout: float = 
         )
     except OSError:
         return None
+    assert p.stdout is not None
+    deadline = time.monotonic() + timeout
+    out = bytearray()
+    reader = threading.Thread(target=_read_bounded, args=(p.stdout, out), daemon=True)
+    reader.start()
     try:
-        out, _ = p.communicate(timeout=timeout)
+        p.wait(timeout=max(0, deadline - time.monotonic()))
+        # A descendant may still own the pipe after the CLI exits.
+        reader.join(max(0, deadline - time.monotonic()))
+        if reader.is_alive():
+            raise subprocess.TimeoutExpired(argv, timeout)
     except subprocess.TimeoutExpired:
         # Its process group, or on Windows its process tree (taskkill /T).
         chatgpt.kill_tree(p)
         try:
-            p.communicate(timeout=1)
+            cleanup = time.monotonic() + 1
+            p.wait(timeout=1)
+            reader.join(max(0, cleanup - time.monotonic()))
         except subprocess.TimeoutExpired:
             pass
         return None
-    return p.returncode, out[:LIMIT].decode("utf-8", "replace")
+    return p.returncode, out.decode("utf-8", "replace")
 
 
 def check(cli: AgentCLI, env: dict[str, str] | None = None, home: Path | None = None, timeout: float = TIMEOUT) -> str:

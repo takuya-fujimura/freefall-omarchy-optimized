@@ -535,6 +535,39 @@ def test_tart_sends_followups_while_the_first_task_runs(tmp_path):
         vm.check_leaf({"asked": {}})
 
 
+def test_tart_keeps_the_focus_step_of_every_typed_request(tmp_path):
+    # The gate report counts how often the harness had to move focus to the ask field, per build (26 Dec).
+    logs = (
+        '=== s1.jsonl\n{"t": 0, "type": "task_start"}\n'
+        '=== req-0-41.focus\n{"freefall": true, "field": true, "focused_before": false, "focused_after": true}\n'
+        '=== req-1-42.focus\n{"freefall": true, "field": true, "focused_before": true, "focused_after": true}\n'
+    )
+    vm = tart.TartVM(
+        key=tmp_path / "k",
+        known_hosts=tmp_path / "kh",
+        run=FakeRunner({"for f in": tart.Completed(0, logs)}),
+        spawn=lambda a: None,
+        ip="10.0.0.2",
+    )
+    parts = vm.run_agent(BY_ID["calendar-010-queue"], "fake:scripted", live=False)
+    assert parts == [(None, '{"t": 0, "type": "task_start"}\n')]  # a .focus file is no run log
+    assert [f["focus"] for f in vm.ask_focus] == ["moved", "already"]
+    assert '"$HOME/E2E/runs/calendar-010-queue"/*.focus' in tart.TartVM.fetch_command(BY_ID["calendar-010-queue"])
+    assert tart.ask_focus_of('{"freefall": true, "field": true, "focused_before": false, "focused_after": false}') == {
+        "focus": "not focused",
+        "focused_before": False,
+        "focused_after": False,
+    }
+    assert tart.ask_focus_of('{"freefall": true, "field": false}')["focus"] == "no field"
+    assert tart.ask_focus_of('{"freefall": false}')["focus"] == "no app"
+    assert tart.ask_focus_of("") == {"focus": "unknown"} == tart.ask_focus_of("Traceback ...")
+    service = (Path(__file__).parent / "e2e_macos" / "helpers" / "agent_service.sh").read_text()
+    assert 'type_into_app "$text" "$runs/$id.focus" >' in service
+    assert 'focus_ask.py" --focus > "${2:-/dev/null}"' in service
+    runner_src = (ROOT / "scripts" / "e2e" / "runner.py").read_text()
+    assert 'rec["ask_focus"] = focus' in runner_src
+
+
 def test_tart_a_single_request_runs_the_cli_and_its_log_is_put_on_the_case_clock(tmp_path):
     logs = '=== a.jsonl\n{"t": 0.5, "type": "run_done", "status": "done"}\n=== request-0.wall\n100.0\n'
     vm = tart.TartVM(
@@ -694,11 +727,461 @@ def test_local_backend_runs_guest_commands_here_and_resets_from_the_base_copy(tm
     vm.reset()
     vm.setup(BY_ID["calendar-010-queue"])
     assert vm.commands[0] == ["/bin/bash", "-c", f"{tart.HELPERS}/local_reset.sh restore"]
-    assert vm.commands[1] == ["/bin/bash", "-c", "defaults read ai.freefall.app mode"]
-    assert vm.commands[2] == ["/bin/bash", "-c", tart.SEED_DAY]  # a Calendar case: the base's seed day first
-    assert vm.commands[3][:2] == ["/bin/bash", "-c"] and vm.commands[3][2].startswith("open -a Calendar && ")
+    assert vm.commands[1][2].endswith(f"{tart.HELPERS}/finder_sheet.py")
+    assert vm.commands[2][2] == local.FOREGROUND_APPS  # only the base apps run after the reset
+    assert vm.commands[3][2].endswith(f"{tart.HELPERS}/banners.py")  # and no banner on screen
+    assert vm.commands[4][2].endswith(f"{tart.HELPERS}/case_start.py")  # and Freefall fresh, pointer parked
+    assert vm.commands[5][2].endswith(f"{tart.HELPERS}/app_registry.py")  # and only the build under test
+    assert vm.commands[6] == ["/bin/bash", "-c", "defaults read ai.freefall.app mode"]
+    assert vm.commands[7] == ["/bin/bash", "-c", tart.SEED_DAY]  # a Calendar case: the base's seed day first
+    assert vm.commands[8][:2] == ["/bin/bash", "-c"] and vm.commands[8][2].startswith("open -a Calendar && ")
     assert not any(a[0] == "ssh" for a in vm.commands)
     assert vm.check_leaf({"file_exists": {"path": "~/x"}}) is True
+
+
+@pytest.mark.parametrize(
+    "state, error",
+    [
+        (
+            '{"finder": true, "windows": [{"title": "Desktop", "sheets": ["sheet"]}], "focus": "AXTextField"}',
+            r"harness: Finder still has a sheet open after the reset \(Desktop: sheet\)",
+        ),
+        (
+            '{"finder": true, "windows": [], "focus": "AXTextField"}',
+            r"harness: a Finder text field \(AXTextField\) is focused after the reset",
+        ),
+        (
+            '{"finder": true, "windows": [{"title": "Downloads", "sheets": []}, {"title": "Recents", "sheets": []}],'
+            + ' "focus": "AXOutline"}',
+            r"harness: Finder windows are open after the reset \(Downloads, Recents\)",
+        ),
+        ('{"finder": true, "windows": [], "focus": "AXList"}', None),
+        ('{"finder": null}', None),
+        ('{"error": "no pyobjc"}', None),
+        ("not json", None),
+    ],
+)
+def test_local_backend_fails_a_case_as_harness_when_a_finder_sheet_survives_the_reset(tmp_path, state, error):
+    # 26 Dec: finder-003 left Go to Folder open; "close every window" kept it,
+    # and the next four cases started with its text field focused.
+    from e2e import local
+
+    fake = FakeRunner({"finder_sheet.py": tart.Completed(0, state + "\n", "")})
+    vm = local.LocalMac(marker=_marker(tmp_path), home=tmp_path, run=fake)
+    if error:
+        with pytest.raises(RuntimeError, match=error):
+            vm.reset()
+    else:
+        vm.reset()
+
+
+@pytest.mark.parametrize(
+    "running, error",
+    [
+        (
+            "Finder\nGoogle Chrome\nReminders\n",
+            r"harness: apps from an earlier case still run after the reset \(Google Chrome, Reminders\)",
+        ),
+        ("Finder\nProblem Reporter\n", r"after the reset \(Problem Reporter\)"),  # a crash dialog left on screen
+        ("Finder\nPython\npython3.13\n", None),  # the suite itself, if it shows as a foreground process
+        ("Finder\n", None),
+        ("", None),
+    ],
+)
+def test_local_backend_fails_a_case_as_harness_when_an_earlier_cases_app_still_runs(tmp_path, running, error):
+    # 26 Dec, contest block 3 on the Chrome Mac: a Chrome window real-031 opened
+    # was still in front when safari-009 started, in both runs.
+    from e2e import local
+
+    fake = FakeRunner({"background only is false": tart.Completed(0, running, "")})
+    vm = local.LocalMac(marker=_marker(tmp_path), home=tmp_path, run=fake)
+    if error:
+        with pytest.raises(RuntimeError, match=error):
+            vm.reset()
+    else:
+        vm.reset()
+
+
+@pytest.mark.parametrize(
+    "out, error",
+    [
+        (
+            '{"banners": [{"text": "Mail Password Required / Enter your password", "subrole": "AXNotificationCenterAlert"}]}',
+            r"harness: a notification banner is on screen after the reset \(Mail Password Required",
+        ),
+        ('{"banners": []}', None),
+        ('{"error": "no pyobjc"}', None),  # a tree that cannot be read is not held against the case
+        ("", None),
+    ],
+)
+def test_local_backend_fails_a_case_as_harness_when_a_banner_is_left_on_screen(tmp_path, out, error):
+    # 26 Dec, a test Mac: "Mail Password Required" and a Chrome alert stayed on screen through every case.
+    from e2e import local
+
+    fake = FakeRunner({"banners.py": tart.Completed(0, out + "\n", "")})
+    vm = local.LocalMac(marker=_marker(tmp_path), home=tmp_path, run=fake)
+    if error:
+        with pytest.raises(RuntimeError, match=error):
+            vm.reset()
+    else:
+        vm.reset()
+    assert not any(a[-1].endswith("banners.py --close") for a in vm.commands)  # the check only reads
+
+
+def test_local_backend_fails_a_case_as_harness_when_notes_crashed_during_it(tmp_path):
+    # 26 Dec, a test Mac: Notes crashed in multi-006 and notes-011 when its WebKit GPU process stalled.
+    import os
+    import time
+
+    from e2e import local
+
+    reports = tmp_path / "Library" / "Logs" / "DiagnosticReports"
+    reports.mkdir(parents=True)
+    old = reports / "Notes-2026-12-26-130838.ips"
+    old.write_text("{}")
+    os.utime(old, (time.time() - 3600, time.time() - 3600))  # before this case: not its crash
+    vm = local.LocalMac(marker=_marker(tmp_path), home=tmp_path, run=FakeRunner())
+    assert vm.crashes_during_case() is None  # no reset yet: nothing to compare with
+    vm.reset()
+    assert vm.crashes_during_case() is None
+    (reports / "Calculator-2026-12-26-150000.ips").write_text("{}")  # not an app that voids the case
+    assert vm.crashes_during_case() is None
+    (reports / "Notes-2026-12-26-150256.ips").write_text("{}")
+    (reports / "com.apple.WebKit.GPU-2026-12-26-150256.ips").write_text("{}")
+    why = vm.crashes_during_case()
+    assert why.startswith("harness: an app crashed during the case (Notes-2026-12-26-150256.ips")
+    assert "com.apple.WebKit.GPU-2026-12-26-150256.ips" in why and "130838" not in why
+
+
+def test_an_app_crash_fails_the_case_as_harness(tmp_path):
+    from e2e import outcome
+
+    class Box:
+        timed_out = False
+
+        def reset(self):
+            pass
+
+        def setup(self, case):
+            pass
+
+        def stop(self):
+            pass
+
+        def check_leaf(self, node):
+            return True
+
+        def crashes_during_case(self):
+            return "harness: an app crashed during the case (Notes-2026-12-26-150256.ips)"
+
+        def run_agent(self, case, provider, live):
+            ev = [{"type": "run_done", "t": 1.0, "status": "done", "summary": "done"}]
+            return [(None, "".join(json.dumps(e) + "\n" for e in ev))]
+
+    case = next(c for c in CASES if c["id"] == "safari-001-open")
+    rec = runner.run_tart_case(case, Box(), Namespace(provider="", live=False))
+    assert not rec["passed"] and rec["error"].startswith("harness: an app crashed")
+    assert rec["app_crash"] == rec["error"]
+    events = rec.pop("_events")
+    assert outcome.classify(rec, case, events)["cause"] == "harness"
+
+
+def test_local_backend_turns_do_not_disturb_on_for_the_run_and_off_after(tmp_path):
+    from e2e import local
+
+    fake = FakeRunner(
+        {
+            "pgrep": tart.Completed(1, "", ""),  # no service or brain left running
+            "focus.py on": tart.Completed(0, '{"dnd": true, "pressed": true}\n', ""),
+        }
+    )
+    started = []
+    vm = local.LocalMac(
+        marker=_marker(tmp_path),
+        home=tmp_path,
+        run=fake,
+        launch=lambda argv, env, log: started.append(argv),
+        port_open=lambda h, p: False,
+    )
+    vm.start()
+    assert vm.focus == {"dnd": True, "pressed": True}
+    assert any(a[-1].endswith("focus.py on") for a in vm.commands)
+    vm.close()
+    assert vm.commands[-1][-1].endswith("focus.py off") and vm.focus is None
+    text = (ROOT / "tests" / "e2e_macos" / "helpers" / "local_reset.sh").read_text()
+    quit_all = text.split("quit_all() {", 1)[1].split("\n}\n", 1)[0]
+    assert "banners_close" in quit_all  # the reset closes banners; the check after it only reads
+
+
+def test_the_local_reset_quits_every_app_but_the_base_ones():
+    text = (ROOT / "tests" / "e2e_macos" / "helpers" / "local_reset.sh").read_text()
+    quit_all = text.split("quit_all() {", 1)[1].split("\n}\n", 1)[0]
+    assert "others_quit" in quit_all
+    body = text.split("others_quit() {", 1)[1].split("\n}\n", 1)[0]
+    assert "foreground_apps" in body and "is_base_app" in body and "pkill -9 -x" in body
+    base = text.split("is_base_app() {", 1)[1].split("\n}\n", 1)[0]
+    assert "Finder" in base and "Freefall" in base and "python*" in base
+    from e2e import local
+
+    query = 'whose background only is false or name is "Problem Reporter"'
+    assert query in text and query in local.FOREGROUND_APPS  # the reset and the check list the same apps
+
+    assert local.is_base_app("Finder") and local.is_base_app("Python") and not local.is_base_app("Google Chrome")
+
+
+def test_the_local_reset_quits_finder_when_a_window_survives_closing_every_window():
+    text = (ROOT / "tests" / "e2e_macos" / "helpers" / "local_reset.sh").read_text()
+    body = text.split("finder_no_sheet() {", 1)[1].split("\n}\n", 1)[0]
+    assert "count Finder windows" in body and "to quit" in body and "open -g -a Finder" in body
+    quit_all = text.split("quit_all() {", 1)[1].split("\n}\n", 1)[0]
+    assert quit_all.index("close every window") < quit_all.index("finder_no_sheet")
+    # Finder opened again shows Recents by itself: that window is closed too.
+    assert body.index("open -g -a Finder") < body.rindex("close every window")
+
+
+def test_the_local_reset_drops_a_focused_finder_text_field():
+    # 26 Dec, a bisect leg: after real-045 pressed cmd+shift+period six times, every later reset left a
+    # focused Finder text field, and the 78 cases after it failed as harness at the start.
+    text = (ROOT / "tests" / "e2e_macos" / "helpers" / "local_reset.sh").read_text()
+    body = text.split("finder_unfocused() {", 1)[1].split("\n}\n", 1)[0]
+    assert "finder_sheet.py" in body and '"focus": "AXTextField"' in body and '"focus": "AXTextArea"' in body
+    assert body.index("finder_sheet.py") < body.index("to quit") < body.index("open -g -a Finder")
+    assert body.index("open -g -a Finder") < body.rindex("close every window")
+    assert "return 0 ;;" in body  # any other focus: Finder is left alone
+    restore = text.split("  restore)", 1)[1].split("\n    ;;\n", 1)[0]
+    assert restore.index("finder_closed") < restore.index("finder_unfocused") < restore.rindex("pointer_park")
+
+
+def test_the_local_reset_starts_freefall_fresh_and_closes_finder_last():
+    # 26 Dec, a test Mac: a 233 KB Recent list, earlier cases' memory, and
+    # Finder's "Downloads" and "Recents" windows open after a reset.
+    text = (ROOT / "tests" / "e2e_macos" / "helpers" / "local_reset.sh").read_text()
+    fresh = text.split("freefall_fresh() {", 1)[1].split("\n}\n", 1)[0]
+    assert "Application Support/Freefall/history.json" in fresh and ".freefall/memory.json" in fresh
+    assert "brain.json" not in fresh  # settings and the brain link stay
+    restore = text.split("  restore)", 1)[1].split("\n    ;;\n", 1)[0]
+    # Cleared while Freefall is quit, before it opens again; Finder closed and the pointer parked last.
+    assert restore.index("freefall_fresh") < restore.index('open -g "$HOME/Applications/Freefall.app"')
+    assert restore.index('open -g "$HOME/Applications/Freefall.app"') < restore.index("finder_closed")
+    assert restore.rindex("pointer_park") > restore.index("finder_closed")
+    closed = text.split("finder_closed() {", 1)[1].split("\n}\n", 1)[0]
+    assert "close every window" in closed and "count Finder windows" in closed and "finder_no_sheet" in closed
+
+
+@pytest.mark.parametrize(
+    "out, error",
+    [
+        (
+            '{"site": true, "loaded": false, "s": 10.0, "title": "", "page": "/about.html"}',
+            r"harness: Safari did not load",
+        ),
+        (
+            '{"site": false, "error": "Connection refused", "page": "/about.html"}',
+            r"harness: the local e2e site does not",
+        ),
+        (
+            '{"site": true, "loaded": true, "s": 0.4, "title": "About", "js": false, "page": "/about.html"}',
+            r"harness: Safari's Allow JavaScript from Apple Events is off",
+        ),
+        ('{"site": true, "loaded": true, "s": 1.4, "title": "About", "js": true, "page": "/about.html"}', None),
+        ('{"site": true, "loaded": true, "s": 1.4, "title": "About", "page": "/about.html"}', None),
+        ("", None),  # a probe that cannot run is not held against the case
+    ],
+)
+def test_local_backend_voids_a_web_case_when_safari_cannot_load_a_page(tmp_path, out, error):
+    # 26 Dec: the WebKit GPU stall came back about 6.5 h after a reboot; pages stayed blank or took ~30 s.
+    from e2e import local
+
+    fake = FakeRunner({"web_probe.py": tart.Completed(0, out + "\n", "")})
+    vm = local.LocalMac(marker=_marker(tmp_path), home=tmp_path, run=fake)
+    vm.next_case = {"id": "real-201-youtube-search", "app": "Safari", "tags": ["real-web"]}
+    if error:
+        with pytest.raises(RuntimeError, match=error):
+            vm.reset()
+        assert not any(a[-1].endswith("local_reset.sh restore") for a in vm.commands)  # checked before the reset
+    else:
+        vm.reset()
+        probe = [i for i, a in enumerate(vm.commands) if "web_probe.py --limit 10" in a[-1]]
+        reset = [i for i, a in enumerate(vm.commands) if a[-1].endswith("local_reset.sh restore")]
+        assert probe and reset and probe[0] < reset[0]  # the reset wipes what the probe left
+
+
+# A guest home for the registry readouts (any path; the check compares strings).
+ADMIN = "/guest-home"
+
+
+def _registry(registered, sha="a" * 64, stale=0):
+    inst = f"{ADMIN}/Applications/Freefall.app"
+    return json.dumps({"registered": registered, "stale": stale, "installed": inst, "sha256": sha}) + "\n"
+
+
+@pytest.mark.parametrize(
+    "out, expected, error",
+    [
+        # 26 Dec, a test Mac: leftover copies a run could open instead of the build under test.
+        (
+            _registry([f"{ADMIN}/Applications/Freefall.app", f"{ADMIN}/E2E/old-Freefall.app"]),
+            None,
+            r"harness: 2 Freefall apps are registered with LaunchServices.*old-Freefall\.app",
+        ),
+        (_registry([]), None, r"harness: 0 Freefall apps are registered"),
+        (_registry([f"{ADMIN}/Applications/Freefall.app"], sha="b" * 64), "a" * 64, r"is not this run's build"),
+        (_registry([f"{ADMIN}/Applications/Freefall.app"], stale=37), "a" * 64, None),  # stale paths cannot open
+        (_registry([f"{ADMIN}/Applications/Freefall.app"]), None, None),  # no build hash: count only
+        ("", "a" * 64, None),  # a check that cannot run is not held against the case
+    ],
+)
+def test_local_backend_runs_only_the_arms_own_freefall(tmp_path, out, expected, error):
+    from e2e import local
+
+    fake = FakeRunner({"app_registry.py": tart.Completed(0, out, "")})
+    vm = local.LocalMac(marker=_marker(tmp_path), home=tmp_path, run=fake)
+    vm.app_expected = expected
+    if error:
+        with pytest.raises(RuntimeError, match=error):
+            vm.reset()
+    else:
+        vm.reset()
+        assert vm.app_sha == (json.loads(out)["sha256"] if out else None)
+    flat = [a[-1] for a in vm.commands]
+    reset = next(i for i, c in enumerate(flat) if c.endswith("local_reset.sh restore"))
+    assert reset < next(i for i, c in enumerate(flat) if "app_registry.py" in c)  # after the reset opens the app
+
+
+def test_local_backend_reads_the_arms_app_hash_at_start(tmp_path):
+    from e2e import local
+
+    sha = tmp_path / "Freefall.app.sha256"
+    sha.write_text("c" * 64 + "\n")
+    vm = local.LocalMac(
+        marker=_marker(tmp_path),
+        home=tmp_path,
+        run=FakeRunner({"pgrep": tart.Completed(1, "", "")}),
+        port_open=lambda host, port: False,
+        launch=lambda argv, env, log: None,
+        app_sha_file=sha,
+    )
+    vm.start()
+    assert vm.app_expected == "c" * 64
+    assert (
+        local.LocalMac.__dataclass_fields__["app_sha_file"]
+        .default_factory()
+        .as_posix()
+        .endswith("app/build/Freefall.app.sha256")
+    )
+    src = (ROOT / "tests" / "e2e_macos" / "helpers" / "app_registry.py").read_text()
+    assert "lsregister" in src and '"-dump"' in src and "is_dir()" in src
+    assert 'rec["app_sha256"] = app_sha' in (ROOT / "scripts" / "e2e" / "runner.py").read_text()
+    if not VM_MARKER_PATH.exists():
+        import subprocess
+
+        r = subprocess.run(
+            [sys.executable, str(ROOT / "tests/e2e_macos/helpers/app_registry.py")], capture_output=True, text=True
+        )
+        assert r.returncode == 3 and "nothing read" in r.stderr
+
+
+def test_local_backend_runs_no_web_check_for_other_cases(tmp_path):
+    from e2e import local
+
+    fake = FakeRunner({"web_probe.py": tart.Completed(0, '{"site": false}\n', "")})
+    vm = local.LocalMac(marker=_marker(tmp_path), home=tmp_path, run=fake)
+    for case in (None, {"id": "notes-001-open", "app": "Notes", "tags": ["notes"]}, BY_ID["calendar-010-queue"]):
+        vm.next_case = case
+        vm.reset()
+    assert not any("web_probe.py" in a[-1] for a in vm.commands)
+    assert local.is_web_case({"app": "Safari", "tags": []}) and local.is_web_case({"app": "x", "tags": ["real-web"]})
+    assert not local.is_web_case({"app": "Google Chrome", "tags": ["browser"]})  # Chrome has its own GPU process
+
+
+def test_safari_allows_javascript_from_apple_events_on_every_box(tmp_path):
+    # The gate's web_probe checks use do JavaScript; one test Mac had the setting off and another on (26 Dec).
+    from e2e import local
+
+    text = (ROOT / "tests" / "e2e_macos" / "helpers" / "local_reset.sh").read_text()
+    body = text.split("safari_js_on() {", 1)[1].split("}", 1)[0]
+    assert "defaults write com.apple.Safari AllowJavaScriptFromAppleEvents -bool true" in body
+    save = text.split("  save)", 1)[1].split(";;", 1)[0]
+    restore = text.split("  restore)", 1)[1].split(";;", 1)[0]
+    assert save.index("quit_all") < save.index("safari_js_on") < save.index("rsync")  # the base holds it on
+    assert restore.index('rsync -a --delete "$base/files') < restore.index("safari_js_on")  # after the copy-back
+    assert restore.index("safari_js_on") < restore.index('open -g "$HOME/Applications/Freefall.app"')
+    vm = local.LocalMac(
+        marker=_marker(tmp_path),
+        home=tmp_path,
+        run=FakeRunner({"pgrep": tart.Completed(1, "", "")}),
+        port_open=lambda host, port: False,
+        launch=lambda argv, env, log: None,
+    )
+    vm.start()
+    assert any("AllowJavaScriptFromAppleEvents -bool true" in a[-1] for a in vm.commands)
+    probe = (ROOT / "tests" / "e2e_macos" / "helpers" / "web_probe.py").read_text()
+    assert 'do JavaScript "document.title" in front document' in probe
+
+
+def test_web_probe_never_uses_the_cases_marks_and_refuses_outside_the_vm():
+    import subprocess
+
+    helpers = Path(__file__).parent / "e2e_macos" / "helpers"
+    src = (helpers / "web_probe.py").read_text()
+    assert 'PAGE = "/about.html"' in src and "/e2e/" not in src.split('PAGE = "/about.html"', 1)[1]
+    assert (helpers.parent / "site" / "about.html").exists()
+    if VM_MARKER_PATH.exists():
+        pytest.skip("this machine is the e2e VM")
+    r = subprocess.run([sys.executable, str(helpers / "web_probe.py")], capture_output=True, text=True)
+    assert r.returncode == 3 and "nothing opened" in r.stderr
+
+
+def test_case_start_counts_freefall_entries(tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "case_start", ROOT / "tests" / "e2e_macos" / "helpers" / "case_start.py"
+    )
+    cs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cs)
+    f = tmp_path / "f.json"
+    assert cs.entries(f) == 0  # missing: a fresh install
+    f.write_text("")
+    assert cs.entries(f) == 0
+    f.write_text("[]")
+    assert cs.entries(f) == 0
+    f.write_text('[{"id": 1}, {"id": 2}]')
+    assert cs.entries(f) == 2  # history.json: one entry per task
+    f.write_text('{"tasks": [{"t": 1}], "preferences": [], "version": 1}')
+    assert cs.entries(f) == 1  # memory.json: its lists
+    f.write_text("{bad")
+    assert cs.entries(f) is None
+
+
+@pytest.mark.parametrize(
+    "out, error",
+    [
+        (
+            '{"history_tasks": 12, "memory_entries": 3, "park": [720, 450], "pointer": [720.0, 450.0]}',
+            r"harness: Freefall's state is left from an earlier case after the reset "
+            + r"\(12 task\(s\) in the Recent list; 3 entr\(ies\) in the memory\)",
+        ),
+        (
+            '{"history_tasks": 0, "memory_entries": 0, "park": [720, 450], "pointer": [377.4, 377.4]}',
+            r"\(the pointer at 377.4,377.4, not 720,450\)",
+        ),
+        ('{"history_tasks": 0, "memory_entries": 0, "park": [720, 450], "pointer": [721.0, 449.0]}', None),
+        ('{"history_tasks": 0, "memory_entries": null, "error": "no pyobjc"}', None),  # unreadable: not held
+        ("", None),
+    ],
+)
+def test_local_backend_fails_a_case_as_harness_when_freefall_state_is_left(tmp_path, out, error):
+    from e2e import local
+
+    fake = FakeRunner({"case_start.py": tart.Completed(0, out + "\n", "")})
+    vm = local.LocalMac(marker=_marker(tmp_path), home=tmp_path, run=fake)
+    if error:
+        with pytest.raises(RuntimeError, match=error):
+            vm.reset()
+    else:
+        vm.reset()
+    assert not any(a[-1].endswith("case_start.py --park") for a in vm.commands)  # the check only reads
 
 
 def test_local_backend_fails_a_case_as_harness_when_the_app_mode_changed(tmp_path):
@@ -805,6 +1288,73 @@ def test_agent_service_types_non_ascii_requests_as_unicode_key_events(tmp_path):
         pytest.skip("this machine is the e2e VM")
     r = subprocess.run([sys.executable, str(helpers / "type_text.py"), "Réglages"], capture_output=True, text=True)
     assert r.returncode == 3 and "nothing typed" in r.stderr  # never types outside the test VM
+
+
+def test_return_is_pressed_only_when_the_typed_request_is_in_the_ask_field():
+    # 27 Dec: a screenshot thumbnail settings-005 left took real-001's typed request; the field stayed empty and
+    # the case never started, in every block. The field is read back before Return.
+    import importlib.util
+
+    helpers = Path(__file__).parent / "e2e_macos" / "helpers"
+    typing = (helpers / "agent_service.sh").read_text()
+    typing = typing[typing.index("type_into_app() {") :].split("\n}\n", 1)[0]
+    check = typing.index('focus_ask.py" --expect "$1" >> "$2"')
+    assert typing.index("keystroke (item 1") < check < typing.index("key code 36")
+    assert typing.count("key code 36") == 1  # one Return, after the check, for both typing paths
+    assert "return 4" in typing[check : typing.index("key code 36")]
+    spec = importlib.util.spec_from_file_location("focus_ask", helpers / "focus_ask.py")
+    fa = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fa)
+    assert fa.args(["--expect", "open Calculator"]) == (False, "open Calculator")
+    assert fa.args(["--focus"]) == (True, None)
+    reads = iter(["", "open Calc", "open  Calculator"])
+    assert fa.landed(lambda: next(reads), "open Calculator", wait_s=0) == {"landed": True, "value_chars": 16}
+    assert fa.landed(lambda: "", "open Calculator", tries=3, wait_s=0) == {"landed": False, "value_chars": 0}
+    assert fa.landed(lambda: None, "open Calculator", tries=2, wait_s=0) == {"landed": None}
+    # The .focus file's second line carries it into the record, and the runner makes it a harness failure.
+    first = '{"freefall": true, "field": true, "focused_before": true, "focused_after": true}'
+    typed = '{"freefall": true, "field": true, "focused_before": true, "focused_after": true, "landed": false}'
+    assert tart.ask_focus_of(first + "\n" + typed) == {
+        "focus": "already",
+        "focused_before": True,
+        "focused_after": True,
+        "landed": False,
+    }
+    assert "landed" not in tart.ask_focus_of(first)
+    runner_src = (ROOT / "scripts" / "e2e" / "runner.py").read_text()
+    assert 'any(f.get("landed") is False for f in focus or [])' in runner_src
+    assert "harness: the typed request was not in Freefall's ask field" in runner_src
+
+
+def test_the_reset_turns_the_screenshot_thumbnail_off_and_quits_the_screenshot_ui():
+    reset = (ROOT / "tests" / "e2e_macos" / "helpers" / "local_reset.sh").read_text()
+    body = reset[reset.index("screenshot_ui_gone() {") :].split("\n}\n", 1)[0]
+    assert "defaults write com.apple.screencapture show-thumbnail -bool false" in body
+    assert "pkill -x screencaptureui" in body and "pkill -9 -x screencaptureui" in body
+    restore = reset[reset.index("  restore)") :]
+    # After the import (which puts the base's screencapture keys back), before the live settings.
+    assert (
+        restore.index('defaults import "$dom"') < restore.index("screenshot_ui_gone") < restore.index("live_defaults")
+    )
+
+
+def test_agent_service_focuses_the_ask_field_before_it_types():
+    # 26 Dec, the gate's v0.3.1 run: its popover opened with focus on a button, the space in the task pressed
+    # it, Settings took the rest of the text, and no task started (0 of 3, never_started).
+    import subprocess
+
+    helpers = Path(__file__).parent / "e2e_macos" / "helpers"
+    typing = (helpers / "agent_service.sh").read_text()
+    typing = typing[typing.index("type_into_app() {") :].split("\n}\n", 1)[0]
+    hotkey, focus = typing.index("key code 49 using {shift down, command down}"), typing.index("focus_ask.py")
+    assert typing.index("in_vm ||") < hotkey < focus < typing.index("type_text.py") < typing.index("keystroke (item 1")
+    assert typing.count("key code 49") == 1  # the box opens once, for both typing paths
+    src = (helpers / "focus_ask.py").read_text()
+    assert 'PLACEHOLDER = "Ask Freefall to do something"' in src and "if focus and not before" in src
+    if VM_MARKER_PATH.exists():
+        pytest.skip("this machine is the e2e VM")
+    r = subprocess.run([sys.executable, str(helpers / "focus_ask.py"), "--focus"], capture_output=True, text=True)
+    assert r.returncode == 3 and "nothing focused" in r.stderr  # never outside the test VM
 
 
 def test_open_app_waits_until_the_app_is_in_front_with_a_window():
@@ -936,13 +1486,17 @@ def test_brain_trace_logs_verdicts_and_client_state_without_changing_them(tmp_pa
     assert rows[0]["type"] == "trace_verdict" and rows[0]["action"] == "deny" and rows[0]["reason"] == "focus unknown"
     assert rows[0]["serial"] == 3 and rows[0]["ax_focus"]["after_cmd"] == "c_000000000003"
     assert rows[1]["type"] == "trace_client_state" and "t" in rows[1] and "mono" in rows[1]
+    timed = {"role": "AXTextField", "title": "x", "after_cmd": "c_000000000003", "read_after_ms": 170, "read_ms": 12}
+    assert bt._focus(timed) == timed  # the client's read times are kept
+    assert bt._focus({**timed, "context": "Save As: Tags:"}) == {**timed, "context": "Save As: Tags:"}  # and its dialog
+    assert bt._focus({"role": "AXTextField"})["read_after_ms"] is None  # a report without them
     bt._verdict("finalize", type("G", (), {})(), cmd, v)  # a gate with no session logs nothing, raises nothing
     typed = type("C", (), {"verb": "type", "args": {"text": "héllo"}, "as_written": "type [typed 5 chars]"})()
     assert bt._typed(typed) == {"typed_chars": 5, "typed_sha256": hashlib.sha256("héllo".encode()).hexdigest()[:16]}
     assert bt._typed(cmd) == {}  # not a type line: nothing added
 
 
-def test_brain_trace_answers_only_the_cases_expected_asks_yes(tmp_path, monkeypatch):
+def test_brain_trace_answers_only_the_cases_harness_yes_asks_yes(tmp_path, monkeypatch):
     import asyncio
     import importlib.util
     import json
@@ -957,11 +1511,11 @@ def test_brain_trace_answers_only_the_cases_expected_asks_yes(tmp_path, monkeypa
     bt = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bt)
     case_file = tmp_path / "current-case.json"
-    case_file.write_text(json.dumps({"id": "real-011", "expected_asks": [{"reason": "multiline text presses Return"}]}))
+    case_file.write_text(json.dumps({"id": "real-011", "harness_yes": [{"reason": "multiline text presses Return"}]}))
     monkeypatch.setattr(bt, "CASE_FILE", case_file)
     monkeypatch.setattr(bt, "ANSWER_AFTER_S", 0.01)
     monkeypatch.setattr(
-        bt, "_expected_ask", lambda case, reason, line, role: any(s["reason"] in reason for s in case["expected_asks"])
+        bt, "_harness_yes", lambda case, reason, line, role: any(s["reason"] in reason for s in case["harness_yes"])
     )
     tel = Telemetry(tmp_path, SessionClock(), session_id="s")
 
@@ -988,32 +1542,11 @@ def test_brain_trace_answers_only_the_cases_expected_asks_yes(tmp_path, monkeypa
     assert gate.s.sent == ["confirm.request", "confirm.request"]  # both went to the app first
     rows = [json.loads(line) for line in (tmp_path / "s.jsonl").read_text().splitlines()]
     asks = runner.gate_asks(rows)
-    assert [(a["reason"], a["ok"], a["expected"], a["role"]) for a in asks] == [
+    assert [(a["reason"], a["ok"], a["harness_yes"], a["role"]) for a in asks] == [
         ("multiline text presses Return", True, True, "AXTextField"),
         ("the focused element is unknown", False, False, "AXTextField"),
     ]
     assert asks[0]["line"] == "type [typed 12 chars]"  # the log keeps typed text masked
-
-
-def test_brain_trace_refuses_to_start_outside_the_test_vm(tmp_path, capsys):
-    import importlib.util
-
-    from freefall.server import session as session_mod
-
-    path = Path(__file__).parent / "e2e_macos" / "helpers" / "brain_trace.py"
-    spec = importlib.util.spec_from_file_location("brain_trace", path)
-    bt = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(bt)
-    assert bt.MARKER == Path("/etc/freefall-e2e-vm") and bt.MARKER_TEXT == "freefall-e2e-vm"  # as local.py
-    before = session_mod.Session.request
-    for marker in (tmp_path / "missing", _marker(tmp_path, "something else\n")):
-        assert bt.main(["serve"], marker=marker) == 3
-        assert "refusing to run" in capsys.readouterr().err
-    assert session_mod.Session.request is before  # nothing wrapped: no ask can be answered
-    if VM_MARKER_PATH.exists():
-        pytest.skip("this machine is the e2e VM")
-    r = subprocess.run([sys.executable, str(path), "serve"], capture_output=True, text=True, timeout=60)
-    assert r.returncode == 3 and "not the Freefall e2e test VM" in r.stderr  # run by hand on a real Mac
 
 
 def test_local_backend_writes_the_case_for_the_traced_brain(tmp_path):
@@ -1021,7 +1554,387 @@ def test_local_backend_writes_the_case_for_the_traced_brain(tmp_path):
 
     vm = local.LocalMac(marker=_marker(tmp_path), home=tmp_path, run=FakeRunner())
     vm.setup(BY_ID["calendar-010-queue"])
-    assert json.loads((tmp_path / "E2E" / "current-case.json").read_text())["id"] == "calendar-010-queue"
+    written = json.loads((tmp_path / "E2E" / "current-case.json").read_text())
+    assert written["id"] == "calendar-010-queue" and written["drive_allow"] is False
+
+
+def test_local_backend_drive_allow_clears_drive_consent_before_every_case(tmp_path):
+    from e2e import local
+
+    fake = FakeRunner()
+    vm = local.LocalMac(marker=_marker(tmp_path), home=tmp_path, run=fake, drive_allow=True)
+    vm.reset()
+    vm.setup(BY_ID["calendar-010-queue"])
+    assert vm.commands[1][2].endswith("finder_sheet.py")  # the Finder check right after the reset
+    assert vm.commands[2][2] == local.FOREGROUND_APPS  # then the running-apps check
+    assert vm.commands[3][2].endswith("banners.py")  # then the banner check
+    assert vm.commands[4][2].endswith("case_start.py")  # then Freefall's state and the pointer
+    assert vm.commands[5][2].endswith("app_registry.py")  # then the one registered Freefall
+    assert vm.commands[6] == ["/bin/bash", "-c", "defaults write ai.freefall.app driveConsent -bool false"]
+    assert vm.commands[7] == ["/bin/bash", "-c", "defaults read ai.freefall.app mode"]  # the guard still reads it
+    assert json.loads((tmp_path / "E2E" / "current-case.json").read_text())["drive_allow"] is True
+
+
+def _load_brain_trace():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "brain_trace", Path(__file__).parent / "e2e_macos" / "helpers" / "brain_trace.py"
+    )
+    bt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bt)
+    return bt
+
+
+def test_brain_trace_drive_card_rests_the_pointer_on_allow_then_presses_it_once():
+    bt = _load_brain_trace()
+    t = {"now": 0.0}
+    calls = []
+
+    def ax(action):
+        calls.append(action)
+        if action == "press":
+            return "pressed"
+        return "found 400 300 80 24" if t["now"] >= 0.5 else "none"  # the card shows after 0.5 s
+
+    def sleep(s):
+        calls.append(("sleep", s))
+        t["now"] += s
+
+    out = bt.answer_card(
+        True,
+        lambda: t["now"],
+        ax=ax,
+        move=lambda x, y: calls.append(("move", x, y)) or "moved",
+        sleep=sleep,
+        now=lambda: t["now"],
+    )
+    assert out["shown_t"] == 0.5 and out["result"] == "pressed"
+    # found by identifier, the pointer moved onto Allow's centre, moved 1 px again
+    # once the app's 0.3 s posting grace is over, at rest 1 s (>= 0.8 s), then AXPress
+    assert calls[-5:] == [
+        ("move", 440.0, 312.0),
+        ("sleep", bt.DRIVE_GRACE_S),
+        ("move", 441.0, 312.0),
+        ("sleep", bt.DRIVE_REST_S),
+        "press",
+    ]
+    assert out["moved"] == out["moved_again"] == "moved"
+    assert out["pressed_t"] - out["shown_t"] >= 0.8
+    second = bt.answer_card(False, lambda: 1.0, ax=lambda a: "found 1 2 3 4", move=None, sleep=sleep)
+    assert second["pressed_t"] is None and second["result"].startswith("not answered")
+    t["now"] = 0.0
+    never = bt.answer_card(True, lambda: 0, ax=lambda a: "none", move=None, sleep=sleep, now=lambda: t["now"])
+    assert never == {"shown_t": None, "pressed_t": None, "result": "card not seen"}
+
+
+def test_brain_trace_drive_card_moves_again_after_the_posting_grace():
+    # editor-004 (dc10): the card came right after a client refusal, both pointer
+    # moves landed inside the app's 0.3 s grace after the executor returned, the
+    # rest never started, and the press was ignored (no reply, 60 s timeout).
+    # Model the app's rule: a move inside the grace starts no rest; a press
+    # counts only after 0.8 s of rest from a move outside it.
+    bt = _load_brain_trace()
+    executor_end = 0.0
+    grace, rest_needed = 0.3, 0.8
+    t = {"now": 0.05}  # the card is found 0.05 s after the refusal
+    rest = {"start": None}
+    state = {"answered": None}
+
+    def ax(action):
+        if action == "press":
+            ok = rest["start"] is not None and t["now"] - rest["start"] >= rest_needed
+            state["answered"] = ok
+            return "pressed"
+        return "found 696 200 51 22"
+
+    def move(x, y):
+        t["now"] += 0.1  # osascript start-up and the two posted moves
+        rest["start"] = None if t["now"] - executor_end < grace else (rest["start"] or t["now"])
+        return "moved"
+
+    def sleep(s):
+        t["now"] += s
+
+    out = bt.answer_card(True, lambda: t["now"], ax=ax, move=move, sleep=sleep, now=lambda: t["now"])
+    assert out["result"] == "pressed" and state["answered"] is True
+    assert bt.DRIVE_GRACE_S > grace
+
+
+def test_brain_trace_saves_frames_only_when_the_run_made_the_frames_dir(tmp_path, monkeypatch):
+    from freefall.capture.ring import FrameRing
+    from freefall.clock import SessionClock
+    from freefall.elements import ElementStore, ElementTable
+    from freefall.telemetry import Telemetry
+    from freefall.types import Frame
+
+    bt = _load_brain_trace()
+    frames = tmp_path / "frames"
+    monkeypatch.setattr(bt, "FRAMES_DIR", frames)
+    case_file = tmp_path / "current-case.json"
+    case_file.write_text(json.dumps({"id": "real-003-press-7"}))
+    monkeypatch.setattr(bt, "CASE_FILE", case_file)
+    tel = Telemetry(tmp_path / "runs", SessionClock(), session_id="s1")
+    sess = type("S", (), {})()
+    sess.telemetry, sess.ring, sess.mode, sess.elements = tel, FrameRing(8), "background", ElementStore()
+    sess.state = {"frontmost_app": "Calculator", "ax_focus": {"role": "AXTextField", "title": "x"}}
+    sess.elements.put(
+        ElementTable("t1", 1, 4, 3, {1: {"role": "AXButton", "title": "7", "x": 0, "y": 0, "w": 2, "h": 1}})
+    )
+    monkeypatch.setitem(bt._frames, "session", sess)
+
+    def frame(changed=True):
+        return Frame(jpeg=b"\xff\xd8jpeg", width=4, height=3, t=1.0, changed=changed, diff=9.0)
+
+    bt.push(sess.ring, frame())  # no frames dir: nothing written
+    bt.tel_event(tel, "turn", turn=1, frame_seq=1)
+    assert not frames.exists()
+    frames.mkdir()
+    bt.push(sess.ring, frame(changed=False))
+    bt.tel_event(tel, "turn", turn=1, frame_seq=2)
+    bt.tel_event(tel, "turn", turn=2, frame_seq=2)  # saved once
+    bt.tel_event(tel, "trace_verdict", stage="assess", command="press 7", verb="press")
+    bt.push(sess.ring, frame())  # changed, right after a command: a burst frame
+    bt.push(sess.ring, frame(changed=False))  # unchanged: index only
+    tel.close()
+    d = frames / "s1"
+    assert sorted(p.name for p in d.glob("*.jpg")) == ["2.jpg", "3.jpg"]
+    side = json.loads((d / "2.json").read_text())
+    assert side["case"] == "real-003-press-7" and side["event"] == "turn" and side["turn"] == 1
+    assert side["elements"]["rows"]["1"]["title"] == "7" and side["ax_focus"]["role"] == "AXTextField"
+    burst = json.loads((d / "3.json").read_text())
+    assert burst["event"] == "burst" and burst["last_cmd"]["command"] == "press 7"
+    index = [json.loads(line) for line in (d / "index.jsonl").read_text().splitlines()]
+    assert [(r["seq"], r["changed"]) for r in index] == [(2, False), (3, True), (4, False)]
+    rows = [json.loads(line) for line in (tmp_path / "runs" / "s1.jsonl").read_text().splitlines()]
+    assert [r["type"] for r in rows] == ["turn", "turn", "turn", "trace_verdict"]  # the log itself is unchanged
+
+
+def test_brain_trace_keys_each_decider_question_to_its_frames_and_case(tmp_path, monkeypatch):
+    import asyncio
+
+    from freefall.capture.ring import FrameRing
+    from freefall.clock import SessionClock
+    from freefall.decide import base as dq
+    from freefall.decide.fake import FakeDecider
+    from freefall.elements import ElementStore
+    from freefall.telemetry import Telemetry
+    from freefall.types import Frame
+
+    bt = _load_brain_trace()
+    frames = tmp_path / "frames"
+    frames.mkdir()
+    monkeypatch.setattr(bt, "FRAMES_DIR", frames)
+    case_file = tmp_path / "current-case.json"
+    case_file.write_text(json.dumps({"id": "real-001-open-calculator"}))
+    monkeypatch.setattr(bt, "CASE_FILE", case_file)
+    tel = Telemetry(tmp_path / "runs", SessionClock(), session_id="s2")
+    sess = type("S", (), {})()
+    sess.telemetry, sess.ring, sess.mode, sess.elements, sess.state = tel, FrameRing(8), "drive", ElementStore(), {}
+    monkeypatch.setitem(bt._frames, "session", sess)
+    f = sess.ring.push(Frame(jpeg=b"\xff\xd8a", width=4, height=3, t=1.0))
+    crop = Frame(jpeg=b"\xff\xd8b", width=2, height=2, t=1.0)  # not from the ring
+
+    class D(FakeDecider):
+        decide = bt._wrap_decide(FakeDecider.decide)
+
+    asyncio.run(D().decide([dq.step_done()] + [dq.page_loading()], text="Task: x", images=[f, crop]))
+    tel.close()
+    rec = json.loads((frames / "s2" / "q-1.json").read_text())
+    assert rec["case"] == "real-001-open-calculator" and rec["mode"] == "drive"
+    assert [q["name"] for q in rec["questions"]] == ["step_done", "page_loading"]
+    assert [x["file"] for x in rec["frames"]] == ["1.jpg", "q-1-1.jpg"] and len(rec["answers"]) == 2
+    assert (frames / "s2" / "1.jpg").read_bytes() == b"\xff\xd8a" and (frames / "s2" / "q-1-1.jpg").exists()
+    assert json.loads((frames / "s2" / "1.json").read_text())["event"] == "question"
+
+
+def test_frameset_labels_from_the_oracle_and_the_client_then_scores_a_decider(tmp_path, capsys):
+    frameset = pytest.importorskip("e2e.frameset", reason="dev only: the export leaves scripts/e2e/frameset.py out")
+
+    root = tmp_path / "frames" / "s1"
+    root.mkdir(parents=True)
+    el = {"role": "AXButton", "title": "7", "x": 10, "y": 10, "w": 20, "h": 20}
+    other = {"role": "AXButton", "title": "8", "x": 40, "y": 10, "w": 20, "h": 20}
+    rows = {"1": el, "2": other}
+
+    def side(seq, t, event, **kw):
+        (root / f"{seq}.jpg").write_bytes(b"\xff\xd8x")
+        sd = {"seq": seq, "t": t, "width": 100, "height": 80, "event": event, "case": "real-003-press-7", "run": 0,
+              "mode": "background", "elements": {"frame_seq": seq, "rows": rows}, "last_cmd": None, **kw}  # fmt: skip
+        (root / f"{seq}.json").write_text(json.dumps(sd))
+
+    side(1, 0.5, "task_start")
+    side(2, 1.0, "turn")
+    side(3, 2.0, "assess", last_cmd={"command": "press 7", "verb": "press", "t": 2.0}, command="press 7", verb="press")
+    side(4, 2.2, "burst")
+    side(5, 6.0, "run_done")
+    index = [(2, 1.0, True, 9.0), (3, 2.0, False, 0.0), (4, 2.2, True, 8.0), (6, 2.6, True, 7.0), (5, 6.0, False, 0.0)]
+    early = {"n": 1, "t": 1.1, "case": "real-003-press-7", "run": 0, "questions": [{"name": "step_done"}],
+             "text": "Task: press 7\nExpected effect: everything the task asks for is complete.",
+             "frames": [{"file": "2.jpg", "seq": 2}], "answers": []}  # fmt: skip
+    (root / "q-1.json").write_text(json.dumps(early))  # asked before the last action: no done label
+    (root / "index.jsonl").write_text(
+        "".join(json.dumps(dict(zip(("seq", "t", "changed", "diff"), r))) + "\n" for r in index)
+    )
+    results = tmp_path / "res" / "results.json"
+    results.parent.mkdir()
+    results.write_text(json.dumps({"cases": [{"id": "real-003-press-7", "check_passed": True, "passed": True}]}))
+    out = tmp_path / "set"
+    assert frameset.main(["build", "--run", str(results), str(tmp_path / "frames"), "--out", str(out)]) == 0
+    items = [json.loads(line) for line in (out / "manifest.jsonl").read_text().splitlines()]
+    got = {(i["question"], i["label"]) for i in items}
+    assert ("task_done", "not done") in got and ("task_done", "done") in got  # start frame and final frame
+    assert ("step_done", "done") in got and not any(q == "act_or_wait" for q, _ in got)  # another tool has those
+    assert not any(i["label"] == "done" and i["frames"][0]["seq"] == 2 for i in items)
+    assert any(i["question"] == "target_found" for i in items)
+    assert all((out / "frames" / f["file"]).is_file() for i in items for f in i["frames"])
+    assert frameset.main(["build", "--run", str(results), str(tmp_path / "frames"),
+                          "--out", str(frameset.ROOT / "x")]) == 2  # fmt: skip  # never inside the repo
+    # The repo's .scratch is fine (git ignores it, the export skips it; make ci's --basetemp is there).
+    assert frameset.in_repo(frameset.ROOT / "x") and frameset.in_repo(frameset.ROOT)
+    assert not frameset.in_repo(frameset.ROOT / ".scratch" / "sets" / "a") and not frameset.in_repo(tmp_path)
+    merged = tmp_path / "merged"
+    assert frameset.main(["merge", "--set", str(out), "--set", str(out), "--out", str(merged)]) == 0
+    again = [json.loads(line) for line in (merged / "manifest.jsonl").read_text().splitlines()]
+    assert len(again) == len(items)  # the same items twice: each once
+    assert all((merged / "frames" / f["file"]).is_file() for i in again for f in i["frames"])
+    capsys.readouterr()
+    assert frameset.main(["score", "--set", str(out), "--decider", "fake", "--out", str(tmp_path / "s.json")]) == 0
+    report = json.loads((tmp_path / "s.json").read_text())
+    assert set(report["questions"]) >= {"task_done", "step_done"} and "v3_frames.py" in report["act_or_wait"]
+    assert all({"accuracy", "p50_ms", "p95_ms"} <= set(v["all"]) for v in report["questions"].values())
+    assert "accuracy" in capsys.readouterr().out
+
+
+def test_local_backend_fails_a_case_whose_task_ran_in_another_mode(tmp_path):
+    from e2e import local
+
+    def start(mode):
+        return {"type": "task_start", "mode": mode}
+
+    drive = local.LocalMac(marker=_marker(tmp_path), home=tmp_path, run=FakeRunner(), expect_mode="drive")
+    assert drive.task_mode_mismatch([start("drive")]) is None
+    assert drive.task_mode_mismatch([]) is None  # no task started: other checks say why
+    # the defaults read drive, the task ran in Background (two runs back to back on a test Mac)
+    assert drive.task_mode_mismatch([start("background")]) == (
+        "harness: the case's task ran in 'background', the run asked for 'drive' (task_start mode)"
+    )
+    default = local.LocalMac(
+        marker=_marker(tmp_path), home=tmp_path, run=FakeRunner(), expect_mode="default", drive_allow=True
+    )
+    assert default.task_mode_mismatch([start("background"), start("drive")]) is None  # Drive after the card
+    assert "ran in 'drive'" in default.task_mode_mismatch([start("drive")])  # never Drive from the start
+    loose = local.LocalMac(marker=_marker(tmp_path), home=tmp_path, run=FakeRunner())
+    assert loose.task_mode_mismatch([start("background")]) is None  # no mode known yet
+
+
+def test_frameset_done_needs_a_settled_frame_after_the_last_action(tmp_path):
+    frameset = pytest.importorskip("e2e.frameset", reason="dev only: the export leaves scripts/e2e/frameset.py out")
+
+    def session(name, final_t):
+        root = tmp_path / "frames" / name
+        root.mkdir(parents=True)
+        rows = [
+            (1, 0.5, ["task_start"], None),
+            (2, 2.0, ["assess"], {"command": "press 7", "verb": "press", "t": 2.0}),
+            (3, final_t, ["burst", "run_done"], {"command": "press 7", "verb": "press", "t": 2.0}),
+        ]
+        for seq, t, events, last in rows:
+            (root / f"{seq}.jpg").write_bytes(b"\xff\xd8x")
+            sd = {"seq": seq, "t": t, "width": 100, "height": 80, "event": events[0], "events": events,
+                  "case": "real-003-press-7", "run": 0, "mode": "drive", "elements": None, "last_cmd": last}  # fmt: skip
+            (root / f"{seq}.json").write_text(json.dumps(sd))
+
+    results = tmp_path / "results.json"
+    results.write_text(json.dumps({"cases": [{"id": "real-003-press-7", "check_passed": True, "passed": True}]}))
+    session("s-settled", 3.5)  # 1.5 s after the last press: its end state
+    out = tmp_path / "set"
+    assert frameset.main(["build", "--run", str(results), str(tmp_path / "frames"), "--out", str(out)]) == 0
+    items = [json.loads(line) for line in (out / "manifest.jsonl").read_text().splitlines()]
+    assert ("task_done", "done") in {(i["question"], i["label"]) for i in items}  # run_done found in events
+    (tmp_path / "frames" / "s-settled").rename(tmp_path / "old")
+    session("s-early", 2.4)  # 0.4 s after the press: the page may still be loading
+    out2 = tmp_path / "set2"
+    assert frameset.main(["build", "--run", str(results), str(tmp_path / "frames"), "--out", str(out2)]) == 0
+    items = [json.loads(line) for line in (out2 / "manifest.jsonl").read_text().splitlines()]
+    assert not any(i["label"] == "done" for i in items)
+
+
+def test_brain_trace_refuses_to_start_outside_the_test_vm(tmp_path, capsys):
+    from freefall.server import session as session_mod
+
+    bt = _load_brain_trace()
+    assert bt.MARKER == Path("/etc/freefall-e2e-vm") and bt.MARKER_TEXT == "freefall-e2e-vm"  # as local.py
+    before = session_mod.Session.request
+    for marker in (tmp_path / "missing", _marker(tmp_path, "something else\n")):
+        assert bt.main(["serve"], marker=marker) == 3
+        assert "refusing to run" in capsys.readouterr().err
+    assert session_mod.Session.request is before  # nothing wrapped: no ask or card can be answered
+    if VM_MARKER_PATH.exists():
+        pytest.skip("this machine is the e2e VM")
+    path = Path(__file__).parent / "e2e_macos" / "helpers" / "brain_trace.py"
+    r = subprocess.run([sys.executable, str(path), "serve"], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 3 and "not the Freefall e2e test VM" in r.stderr  # run by hand on a real Mac
+
+
+def test_brain_trace_answers_only_a_tasks_first_drive_card_and_logs_each(tmp_path, monkeypatch):
+    import asyncio
+
+    from freefall.clock import SessionClock
+    from freefall.server import session as session_mod
+    from freefall.telemetry import Telemetry
+
+    bt = _load_brain_trace()
+    case_file = tmp_path / "current-case.json"
+    case_file.write_text(json.dumps({"id": "real-007-new-tab", "drive_allow": True}))
+    monkeypatch.setattr(bt, "CASE_FILE", case_file)
+    pressed, loop = [], {}
+
+    def card(press, clock):  # in the worker thread, as the real one
+        if press:
+            pressed.append(True)
+            loop["l"].call_soon_threadsafe(sess.resolve, "d_0001", True)  # the app's drive.reply after the press
+        return {"shown_t": 1.0, "pressed_t": 2.0 if press else None, "result": "pressed" if press else "not answered"}
+
+    monkeypatch.setattr(bt, "answer_card", card)
+    tel = Telemetry(tmp_path, SessionClock(), session_id="s")
+
+    class S:
+        resolve = session_mod.Session.resolve
+
+        def __init__(self):
+            self.pending, self.telemetry, self.sent = {}, tel, []
+
+        async def emit(self, kind, **data):
+            self.sent.append(kind)
+
+    sess = S()
+    monkeypatch.setattr(bt, "_request", session_mod.Session.request)
+
+    async def both():
+        loop["l"] = asyncio.get_running_loop()
+        a = await bt.request(sess, "d_0001", "drive.request", 0.5, request_id="d_0001", task_id="7", reason="keys")
+        b = await bt.request(sess, "d_0002", "drive.request", 0.2, request_id="d_0002", task_id="7", reason="keys")
+        return a, b
+
+    first, second = asyncio.run(both())
+    tel.close()
+    assert first is True and second is None and pressed == [True]  # the same task's second card is left alone
+    rows = [json.loads(line) for line in (tmp_path / "s.jsonl").read_text().splitlines()]
+    asks = runner.drive_asks(rows)
+    assert [(a["request_id"], a["answered"], a["approved"], a["ok"]) for a in asks] == [
+        ("d_0001", True, True, True),
+        ("d_0002", False, False, False),
+    ]
+    case_file.write_text(json.dumps({"id": "x", "drive_allow": False}))
+    pressed.clear()
+    assert asyncio.run(bt.request(S(), "d_0003", "drive.request", 0.05, request_id="d_0003", task_id="8")) is None
+    assert pressed == []  # without --drive-allow nobody answers the card
+
+
+def test_drive_allow_needs_the_local_backend_and_the_trace(capsys):
+    assert runner.main(["--cases", "100", "--agent", "scripted", "--drive-allow"]) == 2
+    assert "--drive-allow needs --backend local and --trace-gate" in capsys.readouterr().err
 
 
 def test_local_backend_will_not_start_beside_another_agent_service(tmp_path):
@@ -1393,6 +2306,226 @@ def test_without_the_task_list_a_numbered_goal_is_one_task(tmp_path, monkeypatch
     assert rec["passed"] and rec["statuses"] == ["done"]
 
 
+def _mode_box(tmp_path, mode, **kw):
+    from e2e import local
+
+    def fake(argv, timeout):
+        if "defaults read ai.freefall.app mode" in " ".join(argv):
+            return tart.Completed(0, mode["now"], "")
+        return tart.Completed(0, "", "")
+
+    return local.LocalMac(marker=_marker(tmp_path), home=tmp_path, run=fake, **kw)
+
+
+def test_local_backend_checks_the_mode_the_run_asked_for_on_every_case(tmp_path):
+    # A one-case suite call (a proof run) has no earlier case to compare with:
+    # with --app-mode its first case is checked too.
+    mode = {"now": "dry-run\n"}
+    vm = _mode_box(tmp_path, mode, expect_mode="drive")
+    with pytest.raises(RuntimeError, match=r"harness: the app's mode is 'dry-run', the run asked for 'drive'"):
+        vm.reset()
+    mode["now"] = "background\n"
+    vm = _mode_box(tmp_path, mode, expect_mode="default")  # default is the shipped background mode
+    vm.reset()
+
+
+def test_local_backend_puts_the_run_mode_back_and_records_it(tmp_path):
+    from e2e import local
+
+    mode = {"now": "drive\n"}
+    commands = []
+
+    def fake(argv, timeout):
+        line = " ".join(argv)
+        commands.append(line)
+        if "defaults read ai.freefall.app mode" in line:
+            return tart.Completed(0, mode["now"], "")
+        if "defaults write ai.freefall.app mode drive" in line:
+            mode["now"] = "drive\n"  # the app quit, the setting written, the app opened again
+        return tart.Completed(0, "", "")
+
+    vm = local.LocalMac(marker=_marker(tmp_path), home=tmp_path, run=fake, expect_mode="drive")
+    vm.reset()
+    assert vm.mode_restored is None  # already in Drive: nothing done
+    vm.setup({"id": "finder-003-rename", "start": {"steps": []}})
+    mode["now"] = "background\n"  # left in Background by the case before (loop-9588)
+    vm.reset()
+    assert vm.mode_restored == {"found": "background", "wanted": "drive", "after_case": "finder-003-rename"}
+    restore = next(c for c in commands if "defaults write ai.freefall.app mode drive" in c)
+    assert 'tell application "Freefall" to quit' in restore and "driveConsent -bool true" in restore
+    assert "open -g" in restore and restore.index("quit") < restore.index("defaults write") < restore.index("open -g")
+    assert vm.mode_drift() is None  # the case runs from the mode put back
+    vm.reset()
+    assert vm.mode_restored is None  # cleared on the next case
+
+    stuck = _mode_box(tmp_path, {"now": "background\n"}, expect_mode="drive")  # the write does not hold
+    with pytest.raises(RuntimeError, match=r"run asked for 'drive'.*putting it back did not hold"):
+        stuck.reset()
+
+
+def test_local_backend_catches_a_mode_flip_during_a_one_case_call(tmp_path):
+    mode = {"now": "drive\n"}
+    vm = _mode_box(tmp_path, mode)
+    vm.reset()
+    assert vm.mode_drift() is None
+    mode["now"] = "dry-run\n"  # a click on Freefall's own panel, mid-case
+    assert vm.mode_drift() == (
+        "harness: the app's mode changed during the case, 'drive' to 'dry-run' (defaults ai.freefall.app mode)"
+    )
+
+
+def test_a_mode_drift_fails_the_case_as_harness(tmp_path):
+    from e2e import outcome
+
+    class Box:
+        timed_out = False
+
+        def reset(self):
+            pass
+
+        def setup(self, case):
+            pass
+
+        def stop(self):
+            pass
+
+        def check_leaf(self, node):
+            return True
+
+        def mode_drift(self):
+            return "harness: the app's mode changed during the case, 'drive' to 'dry-run'"
+
+        def run_agent(self, case, provider, live):
+            ev = [{"type": "run_done", "t": 1.0, "status": "done", "summary": "done"}]
+            return [(None, "".join(json.dumps(e) + "\n" for e in ev))]
+
+    case = next(c for c in CASES if c["id"] == "safari-001-open")
+    rec = runner.run_tart_case(case, Box(), Namespace(provider="", live=False))
+    assert not rec["passed"] and rec["error"].startswith("harness:")
+    events = rec.pop("_events")
+    assert outcome.classify(rec, case, events)["cause"] == "harness"
+
+
+class _FakeMac(FakeRunner):
+    """A test Mac: screencapture writes a JPEG, sips reports 1280x800, and
+    System Events names a front app."""
+
+    def __init__(self, front="Safari"):
+        super().__init__({"pgrep": tart.Completed(1, "", "")})
+        self.front = front
+
+    def __call__(self, argv, timeout):
+        cmd = " ".join(argv)
+        if "screencapture" in cmd:
+            path = Path(shlex.split(argv[-1].split("&&")[0])[-1])
+            path.write_bytes(b"\xff\xd8x")
+            return tart.Completed(0, f"{path}\n  pixelWidth: 1280\n  pixelHeight: 800\n", "")
+        if "background only is false" in cmd:  # the reset's running-apps check: a clean Mac
+            return tart.Completed(0, "Finder\n", "")
+        if "System Events" in cmd:
+            return tart.Completed(0, self.front + "\n", "")
+        return super().__call__(argv, timeout)
+
+
+def _oracle_run(tmp_path, front):
+    from e2e import local
+
+    case = {**BY_ID["safari-003-click-link"], "_run": 0}
+    vm = local.LocalMac(marker=_marker(tmp_path), home=tmp_path, run=_FakeMac(front))
+    (tmp_path / "E2E" / "frames").mkdir(parents=True, exist_ok=True)
+    seen = []
+
+    def check_leaf(node):  # fails at the start, holds after the oracle
+        seen.append(node)
+        return len(seen) > 1
+
+    vm.check_leaf = check_leaf
+    rec = runner.run_oracle_local(case, vm)
+    return vm, rec
+
+
+def test_local_oracle_runs_the_oracle_here_and_saves_scripted_frames(tmp_path):
+    vm, rec = _oracle_run(tmp_path, "Safari")
+    assert rec["passed"] is True and rec["start_state_passes"] is False and not rec.get("error")
+    flat = [" ".join(a) for a in vm.commands]
+    assert any(vocab.guest_step(BY_ID["safari-003-click-link"]["oracle"][0]) in c for c in flat)
+    assert not any("agent_service" in c or "serve --runs-dir" in c for c in flat)  # no agent, no brain
+    (session,) = (tmp_path / "E2E" / "frames").iterdir()
+    sides = {p.stem: json.loads(p.read_text()) for p in session.glob("*.json")}
+    assert sides["1"]["event"] == "task_start" and sides["2"]["event"] == "run_done"
+    assert all(s["agent"] == "oracle" and s["width"] == 1280 and s["frontmost_app"] == "Safari" for s in sides.values())
+    assert sides["2"]["t"] >= sides["1"]["t"]
+
+
+def test_frameset_marks_oracle_frames_scripted_and_needs_the_app_in_front(tmp_path):
+    frameset = pytest.importorskip("e2e.frameset", reason="dev only: the export leaves scripts/e2e/frameset.py out")
+
+    labels = {}
+    for front in ("Safari", "Finder"):
+        home = tmp_path / front
+        home.mkdir()
+        _, rec = _oracle_run(home, front)
+        results = home / "results.json"
+        results.write_text(json.dumps({"cases": [rec]}))
+        out = home / "set"
+        assert frameset.main(["build", "--run", str(results), str(home / "E2E" / "frames"), "--out", str(out)]) == 0
+        items = [json.loads(line) for line in (out / "manifest.jsonl").read_text().splitlines()]
+        assert items and all(i["origin"] == "scripted" for i in items)
+        labels[front] = sorted(i["label"] for i in items if i["question"] == "task_done")
+    assert labels["Safari"] == ["done", "not done"]  # the start frame and the end frame
+    assert labels["Finder"] == ["not done"]  # Safari's page behind Finder: no done label
+
+
+def test_frameset_scores_per_origin_and_the_done_rule(tmp_path, capsys):
+    frameset = pytest.importorskip("e2e.frameset", reason="dev only: the export leaves scripts/e2e/frameset.py out")
+
+    def item(i, label, origin):
+        return {"id": f"task_done-{i}", "question": "task_done", "label": label, "origin": origin}
+
+    items = [item(1, "done", "scripted"), item(2, "not done", "scripted"), item(3, "done", "model"),
+             item(4, "not done", "model")]  # fmt: skip
+    jev = {1: "done", 2: "done", 3: "not done", 4: "done"}
+    luna = {1: "done", 2: "not done", 3: "done", 4: "done"}
+
+    def scores(name, got, ms):
+        rows = [{**it, "got": got[k + 1], "ok": got[k + 1] == it["label"], "ms": ms, "error": None}
+                for k, it in enumerate(items)]  # fmt: skip
+        p = tmp_path / f"{name}.json"
+        p.write_text(json.dumps({"items": rows}))
+        return p
+
+    out = tmp_path / "rule.json"
+    args = ["rule", "--filter", str(scores("jev", jev, 10.0)), "--confirm", str(scores("luna", luna, 100.0))]
+    assert frameset.main([*args, "--out", str(out)]) == 0
+    q = json.loads(out.read_text())["questions"]["task_done"]
+    # 1 done/done, 2 jev done, luna no: not done (right), 3 jev no: missed, 4 both done: a false done
+    assert q["all"] == {"n": 4, "accuracy": 0.5, "errors": 0, "p50_ms": 110, "p95_ms": 110, "done": 2,
+                        "not_done": 2, "false_done": 1, "missed_done": 1}  # fmt: skip
+    assert q["scripted"]["false_done"] == 0 and q["scripted"]["accuracy"] == 1.0
+    assert q["model"]["false_done"] == 1 and q["model"]["missed_done"] == 1
+    assert "false done" in capsys.readouterr().out
+
+
+def test_local_oracle_writes_the_agent_record_as_the_sim_does(tmp_path):
+    from e2e import local
+
+    def run(case_id, fake=None):
+        vm = local.LocalMac(marker=_marker(tmp_path), home=tmp_path, run=fake or _FakeMac())
+        return vm, runner.run_oracle_local({**BY_ID[case_id], "_run": 0}, vm)
+
+    _, rec = run("finder-012-count-downloads")  # agent_answer, check answer_has
+    assert rec["passed"] and rec["agent"]["answer"] and not rec.get("error")
+    _, rec = run("finder-006-delete")  # agent_ask, check gate_asked and the file still there
+    assert rec["passed"] and rec["agent"]["asked"] and rec["agent"]["gate_asked"]
+    vm, rec = run("notes-013-list-stops-after-failure")  # agent_fail stops the list
+    create = vocab.guest_step(BY_ID["notes-013-list-stops-after-failure"]["oracle"][1])
+    assert not any(create in " ".join(a) for a in vm.commands) and "should not exist" in rec["agent"]["answer"]
+    failing = _FakeMac()
+    failing.answers['open "$HOME"/Projects'] = tart.Completed(1, "", "no such folder")
+    _, rec = run("finder-010-open-projects", failing)  # a guest step that fails names itself
+    assert not rec["passed"] and rec["error"].startswith("oracle step 1 (open_file) exited 1: no such folder")
+
+
 def _oracle_mac(tmp_path, answers=None):
     from e2e import local
 
@@ -1615,11 +2748,12 @@ def test_reset_and_trash_hold_on_macos_26():
     quit_all = reset[reset.index("quit_all() {") :]
     assert "calaccessd_stop" in quit_all[: quit_all.index("\n}\n")]
     assert 'launchctl bootout "$calaccessd_job"' in reset and 'launchctl bootstrap "gui/$(id -u)"' in reset
+    assert reset.count("alarm 15; exec @ARGV' launchctl") == 2
     restore = reset[reset.index("  restore)") :]
     assert restore.index("calaccessd_start") > restore.index('rsync -a --delete "$base/files/$d/"')
     # Calculator's last input and history are cleared: every case starts at 0.
     assert restore.index("calculator_fresh") < restore.index("calaccessd_start")
-    assert "defaults delete com.apple.calculator RestoreInputValue" in reset
+    assert "for key in RestoreInputValue RestoreResultValue LastResultValue $(calculator_keys); do" in reset
     # A key the base does not have is deleted before the import (Dark mode left set by a case),
     # and VS Code reopens no window from its last session.
     assert "EXTRA_KEYS_PY" in reset and 'defaults delete "$dom" "$key"' in reset
@@ -1627,3 +2761,47 @@ def test_reset_and_trash_hold_on_macos_26():
     # Calendar's dates are read into a value first (macOS 26 gives a reference: -1700).
     event = vocab.guest_check({"event_exists": {"title": "Gym", "day_offset": 1, "start": "18:00"}})
     assert "set sd to (get start date of e)" in event and "of (start date of e)" not in event
+
+
+@needs_bash
+def test_the_reset_clears_every_key_calculator_restores_its_display_from(tmp_path):
+    # calculator_fresh runs on its own (local_reset.sh refuses to run off the
+    # test VM) with a fake defaults: FAKE/keys/KEY is a key Calculator keeps,
+    # FAKE/stuck makes a delete leave it. On a test Mac (macOS 26.6.2) the old
+    # reset deleted RestoreInputValue and LastResultValue and left
+    # RestoreResultValue "6×3": Calculator reopened on 6×3 = 18.
+    reset = (ROOT / "tests" / "e2e_macos" / "helpers" / "local_reset.sh").read_text()
+    body = reset[reset.index("calculator_keys() {") :]
+    body = body[: body.index("\n}\n", body.index("calculator_fresh() {")) + 3]
+    assert "calculator_fresh || exit 1" in reset[reset.index("  restore)") :]
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "defaults").write_text(
+        "#!/bin/bash\n"
+        "case $1 in\n"
+        '  delete) [ -f "$FAKE/stuck" ] || rm -f "$FAKE/keys/$3" ;;\n'
+        "  read)\n"
+        '    if [ $# -eq 3 ]; then [ -f "$FAKE/keys/$3" ]; exit; fi\n'
+        '    echo "{"; echo \'    "NSWindow Frame main" = "270 81 230 408 0 0 1440 870 ";\'\n'
+        '    for f in "$FAKE"/keys/*; do [ -e "$f" ] && echo "    $(basename "$f") = \\"$(cat "$f")\\";"; done\n'
+        '    echo "    TrigonometricModeKey = 1;"; echo "}" ;;\n'
+        "esac\n"
+    )
+    (fake / "defaults").chmod(0o755)
+    keys = tmp_path / "state" / "keys"
+    keys.mkdir(parents=True)
+
+    def run():
+        for k, v in {"RestoreInputValue": "18E+0", "RestoreResultValue": "6\\U00d73", "LastResultValue": "18E+0",
+                     "RestoreTapeValue": "x"}.items():  # fmt: skip
+            (keys / k).write_text(v)
+        env = {"FAKE": str(keys.parent), "HOME": str(tmp_path), "PATH": f"{fake}:/usr/bin:/bin"}
+        return subprocess.run(["bash", "-c", body + "calculator_fresh"], env=env, capture_output=True, text=True)
+
+    res = run()
+    assert res.returncode == 0, res.stderr
+    assert not list(keys.iterdir())  # the three known keys and a Restore* key it had never seen
+    (keys.parent / "stuck").write_text("")
+    res = run()
+    assert res.returncode == 1
+    assert "Calculator still keeps" in res.stderr and "RestoreResultValue" in res.stderr

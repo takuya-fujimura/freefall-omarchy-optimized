@@ -13,10 +13,12 @@ public enum PasswordManagers {
         "com.lastpass.LastPass", "me.proton.pass.electron", "ch.protonmail.pass",
         // System: Keychain Access, the Passwords app, password and Touch ID prompts.
         "com.apple.keychainaccess", "com.apple.Passwords", "com.apple.SecurityAgent",
+        "com.markmcguill.strongbox.mac", "com.markmcguill.strongbox", "com.hicknhacksoftware.MacPass",
+        "com.keepassium.mac", "com.keepassium.ios",
     ]
     /// App names (squashed: lowercase letters and digits only), as prefixes.
     public static let names = ["1password", "bitwarden", "keepassxc", "keepass", "dashlane", "lastpass", "protonpass",
-                               "keychainaccess"]
+                               "keychainaccess", "strongbox", "macpass"]
     /// System Settings shows passwords in a pane titled Passwords.
     public static let settingsBundle = "com.apple.systempreferences"
 

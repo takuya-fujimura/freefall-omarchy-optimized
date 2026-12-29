@@ -56,6 +56,17 @@ public struct FocusGuard<Container: Equatable> {
         candidates(since: since).allSatisfy { $0.container == fresh || (opener != nil && $0.container == opener) }
     }
 
+    /// For a line the gate judged on an on-demand focus read taken at `t`
+    /// (`expect_focus`): the read itself and every read after it must be in
+    /// `fresh`. Reads before it are not what the gate decided on (real-237:
+    /// a read from before Calendar's Quick Event popover opened refused the
+    /// Return the gate had judged in the popover). No read at or after `t`:
+    /// refused.
+    public func allows(_ fresh: Container?, readsFrom t: Double, opener: Container? = nil) -> Bool {
+        let used = reads.filter { $0.t >= t }
+        return !used.isEmpty && used.allSatisfy { $0.container == fresh || (opener != nil && $0.container == opener) }
+    }
+
     /// Lines this check covers, as the gate's `presses_focus`: `press` of a
     /// chord with Return (Enter) or Space in it, or Control+M or Control+J
     /// (Return in a terminal), `hold` of Return or Space, and typed text
@@ -104,6 +115,19 @@ public struct FocusGuard<Container: Equatable> {
         default:
             return .blocked
         }
+    }
+
+    /// The field sits in a window behind the app's focused window. Mail took
+    /// AX focus on the body of a draft behind another draft, and then named
+    /// that body its focused element (so `fieldFocus` said inField), while
+    /// keys went to the draft in front (case mail-005). True only when both
+    /// windows are read, both are standard windows, and they differ: a
+    /// sheet, dialog, panel or anything unread is not judged here.
+    public static func inWindowBehind<N>(fieldWindow: N?, focusedWindow: N?, role: (N) -> String, subrole: (N) -> String,
+                                         same: (N, N) -> Bool) -> Bool {
+        guard let fw = fieldWindow, let kw = focusedWindow else { return false }
+        guard [fw, kw].allSatisfy({ role($0) == "AXWindow" && subrole($0) == "AXStandardWindow" }) else { return false }
+        return !same(fw, kw)
     }
 
     /// The container around a focused element: the element itself or its

@@ -69,7 +69,18 @@ import Testing
     @Test func theLastProblemIsScrubbedToo() {
         let problem = "Task failed: key \(key) refused for \"write to Dana\""
         let text = DiagnosticReport.text(facts(problem: problem), logs: [], secrets: [], home: home)
-        #expect(text.contains("Last problem: Task failed: key [redacted] refused for \"…\""))
+        #expect(text.contains("Last problem shown (may be historical): Task failed: key [redacted] refused for \"…\""))
+    }
+
+    /// Public #2980: the current capture problem is its own line, scrubbed the
+    /// same way, and a last problem that is the same text is not repeated.
+    @Test func theCurrentCaptureProblemIsItsOwnLineAndScrubbed() {
+        var f = facts(problem: "Capture paused: key \(key) for \"write to Dana\"")
+        f.captureProblem = f.lastProblem
+        let text = DiagnosticReport.text(f, logs: [], secrets: [], home: home)
+        #expect(text.contains("Current capture problem: Capture paused: key [redacted] for \"…\""))
+        #expect(!text.contains("Last problem shown"))
+        #expect(!text.contains("Dana"))
     }
 
     @Test func onlyTheNewestLinesUpToTheLimitAreKept() {

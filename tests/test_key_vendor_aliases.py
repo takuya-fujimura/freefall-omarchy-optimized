@@ -26,9 +26,28 @@ CONFIGURED_ONLY = {"groq"}
 @pytest.mark.parametrize("vendor", sorted(set(VENDORS) | set(DECIDERS) | set(LIVE_VENDORS) | STT_VENDORS))
 def test_every_spec_name_reads_a_known_key(vendor):
     # structured:<provider spec> reads the key of the provider it wraps.
-    model = "openai-responses:gpt-5.4-mini" if vendor == "structured" else "some-model"
+    # split:<done spec>|<other spec> reads the keys of both halves.
+    model = {
+        "structured": "openai-responses:gpt-5.4-mini",
+        "split": "liquid:d1.3-ultra|structured:openrouter:openai/gpt-6-luna",
+    }.get(vendor, "some-model")
     key = _key_vendor(f"{vendor}:{model}")
     assert key is None or key in DEFAULT_KEY_ENVS or vendor in CONFIGURED_ONLY, (vendor, key)
+
+
+def test_a_split_decider_has_its_key_only_when_both_halves_do(monkeypatch):
+    # Without both keys the brain falls back to the offline local checker
+    # (serve_notes, freefall run) instead of running half a split.
+    _clear_keys(monkeypatch)
+    monkeypatch.delenv("LIQUID_API_KEY", raising=False)
+    spec = "split:liquid:d1.3-ultra|structured:openrouter:openai/gpt-6-luna"
+    assert _key_vendor(spec) == "liquid"
+    assert not _vendor_has_key(Config(), spec)
+    monkeypatch.setenv("LIQUID_API_KEY", "x")
+    assert not _vendor_has_key(Config(), spec)  # the luna half has no key yet
+    monkeypatch.setenv("OPENROUTER_API_KEY", "x")
+    assert _vendor_has_key(Config(), spec)
+    assert _vendor_has_key(Config(), "split:local|local")
 
 
 def test_openai_responses_reads_the_openai_key(monkeypatch):

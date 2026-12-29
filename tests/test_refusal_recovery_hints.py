@@ -28,6 +28,7 @@ from freefall.safety.gate import SafetyGate
 from freefall.server.dispatch import (
     DRIVE_HINTS,
     DRIVE_RECOVERABLE,
+    DRIVE_RETRYABLE,
     RECOVERY_HINTS,
     not_installed,
     recoverable,
@@ -174,8 +175,13 @@ def test_drive_recovers_only_from_open_not_found():
     assert DRIVE_RECOVERABLE == {"open_not_found"}
     assert recoverable("open_not_found", "drive") == DRIVE_HINTS["open_not_found"]
     assert recoverable("open_not_found: no such app", "drive") == DRIVE_HINTS["open_not_found"]
-    for code in set(RECOVERY_HINTS) - DRIVE_RECOVERABLE:
+    for code in set(RECOVERY_HINTS) - DRIVE_RECOVERABLE - DRIVE_RETRYABLE:
         assert recoverable(code, "drive") is None, code
+    # Nothing was typed (public #1368): the planner gets the field hint again.
+    # Nothing was clicked (text inside a control): it presses the control.
+    assert DRIVE_RETRYABLE == {"input_not_focused", "read_only_field", "inside_control", "not_selected"}
+    assert recoverable("input_not_focused: x", "drive") == RECOVERY_HINTS["input_not_focused"]
+    assert recoverable('inside_control: link "Buy now"', "drive") == RECOVERY_HINTS["inside_control"]
     for error in ("open_failed", "stale_target", "deny", "", None):
         assert recoverable(error, "drive") is None
     assert recoverable("open_not_found", "guide") is None
@@ -183,6 +189,40 @@ def test_drive_recovers_only_from_open_not_found():
     assert recoverable("open_not_found", "background") == RECOVERY_HINTS["open_not_found"]
     assert recoverable("open_not_found", "background") == recoverable("open_not_found", "dry-run")
     assert "example.com" not in RECOVERY_HINTS["open_not_found"]
+
+
+def test_a_read_only_text_area_gets_another_turn_in_drive():
+    # Case mail-005: `type #20` aimed at a new message's body went to Mail's
+    # viewer header (message.header.content), a text area that cannot be
+    # edited. The client refuses before any focus or key, so the planner gets
+    # another turn with the same steps as the Mail prompt line (Subject, tab, type).
+    hint = recoverable("read_only_field", "drive")
+    assert hint == RECOVERY_HINTS["read_only_field"]
+    assert "nothing was typed" in hint and "focus Subject, press tab, then type" in hint
+    assert "never click a point" in hint
+    assert recoverable("read_only_field: x", "drive") == hint
+
+
+def test_a_file_name_press_that_selected_nothing_gets_another_turn_in_drive():
+    # A press on a file's name in a list view that selected nothing fails with
+    # not_selected (at most one click at the approved name's centre went out):
+    # the planner gets another turn with a hint to click the icon and check it.
+    hint = recoverable("not_selected", "drive")
+    assert hint == RECOVERY_HINTS["not_selected"]
+    assert "the file is not selected" in hint and "highlighted" in hint
+    assert recoverable("not_selected", "background") == hint
+
+
+def test_a_permission_prompt_in_front_stops_drive_and_never_asks_the_planner_to_answer_it():
+    # A web page: the Local Network prompt came over Chrome before an
+    # element line. Drive stops with that reason (the user answers privacy
+    # prompts); Background's hint tells the planner to ask the user, never to
+    # press Allow or Don't Allow itself.
+    assert recoverable("system_prompt_in_front", "drive") is None
+    hint = recoverable("system_prompt_in_front", "background")
+    assert hint == RECOVERY_HINTS["system_prompt_in_front"]
+    assert "Never answer it yourself" in hint and "say" in hint
+    assert "Allow" not in hint
 
 
 @pytest.mark.usefixtures("unnamed_points_run")
@@ -211,6 +251,45 @@ def test_background_web_click_gets_a_recovery_turn(monkeypatch):
     assert "click 10 10 did not run (background_web_click)" in seen[1][1]
     assert RECOVERY_HINTS["background_web_click"] in seen[1][1]
     assert recoverable("background_web_click", "drive") is None  # Drive never gets it: fail closed
+
+
+@pytest.mark.usefixtures("unnamed_points_run")
+@pytest.mark.parametrize(
+    "error, said",
+    [
+        ('inside_control: link "Buy now"', 'The text is inside: link "Buy now".'),
+        (
+            "inside_control: could not read what the text sits in",
+            "The app could not read what the text sits in, so it was not clicked.",
+        ),
+    ],
+)
+def test_text_inside_a_control_tells_the_planner_to_press_that_control(monkeypatch, error, said):
+    # The Mac app refuses a click on page text that sits inside a link or
+    # button ("$9.99" in "Buy now") before anything is posted, naming the
+    # control. Drive too: the planner is told to press that control, so the
+    # gate judges it by its own name.
+    as_brain_host(monkeypatch, "macos")
+    seen = []
+    planner(monkeypatch, [["click 10 10"], ['done "ok"']], seen)
+
+    async def run():
+        async with client("drive", platform="macos", drive_consent=True) as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            await send(ws, "input.text.append", text="see the price")
+            first = (await until(ws, "computer.commands"))["cmds"][0]
+            await refuse(ws, first, error)
+            last = (await until(ws, "computer.commands"))["cmds"][0]
+            assert last["line"] == 'done "ok"'
+            await ack(ws, last)
+            await until(ws, "task.updated", state="done")
+
+    asyncio.run(run())
+    assert len(seen) == 2
+    told = seen[1][1]
+    assert "click 10 10 did not run (inside_control)" in told
+    assert RECOVERY_HINTS["inside_control"] in told
+    assert said in told
 
 
 def test_drive_open_of_a_bare_domain_then_done_finishes(monkeypatch):

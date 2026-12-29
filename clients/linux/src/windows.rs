@@ -459,7 +459,7 @@ mod tests {
 
     #[test]
     fn no_frame_is_sent_after_a_resize_right_after_tracking() {
-        use freefall_client_core::fakes::{self, FakeCapture};
+        use freefall_client_core::fakes;
         use freefall_client_core::privacy::CaptureScope;
         use freefall_client_core::transport::{Transport, mem_pair};
         use freefall_client_core::{Client, ClientConfig};
@@ -477,12 +477,8 @@ mod tests {
         paint.on_damage(frame, [0, 0, 400, 300]);
         paint.on_configure(frame, 500, 300);
 
-        let (mut backends, _) = fakes::backends(Some(target));
-        let mut capture = FakeCapture::new();
-        capture.owner = Some(target);
-        capture.windows = private_infos(&owned, Some(target), |f| paint.painted(f));
-        let grabs = capture.grabs.clone();
-        backends.capture = Box::new(capture);
+        let (backends, handles) = fakes::backends(Some(target));
+        *handles.windows.borrow_mut() = private_infos(&owned, Some(target), |f| paint.painted(f));
         let (client_end, mut brain) = mem_pair();
         let created = r#"{"type":"session.created","id":"e","session":"s_1","ts":1.0,"data":{"session":"s_1","brain":"freefall/0.2"}}"#;
         brain.send_text(created.into()).unwrap();
@@ -498,7 +494,7 @@ mod tests {
             !c.capture_once().unwrap(),
             "the resized window is not painted: no frame"
         );
-        assert_eq!(*grabs.borrow(), 0, "nothing was grabbed or sent");
+        assert_eq!(*handles.grabs.borrow(), 0, "nothing was grabbed or sent");
 
         // Once the app has drawn the new pixmap, the window shows again.
         paint.on_damage(frame, [0, 0, 500, 300]);

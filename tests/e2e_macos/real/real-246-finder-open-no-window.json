@@ -1,0 +1,64 @@
+{
+  "id": "real-246-finder-open-no-window",
+  "goal": "Open Finder",
+  "app": "Finder",
+  "tags": [
+    "finder",
+    "real",
+    "open-app"
+  ],
+  "platform": "macos",
+  "needs": [],
+  "source": "the last window closed: Finder in front with only desktop icons listed, then an open of Finder",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "open_app": {
+          "app": "Notes"
+        }
+      },
+      {
+        "quit_app": {
+          "app": "Notes"
+        }
+      },
+      {
+        "settle": {
+          "seconds": 2
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "front_app": {
+          "app": "Finder"
+        }
+      },
+      {
+        "window_open": {
+          "app": "Finder"
+        }
+      }
+    ]
+  },
+  "check_note": "The last window closed: quitting Notes puts Finder in front with no Finder window, so the element table lists only desktop icons. Finder in front is already true at the start; only a Finder window passes. An open of the app in front is never taken as done for Finder, so open \"Finder\" must run and open its window.",
+  "oracle": [
+    {
+      "open_app": {
+        "app": "Finder"
+      }
+    }
+  ],
+  "wrong": [
+    {
+      "settle": {
+        "seconds": 1
+      }
+    }
+  ],
+  "timeout_s": 60,
+  "confirm": null
+}

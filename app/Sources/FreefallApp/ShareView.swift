@@ -15,6 +15,10 @@ struct ShareConsent: View {
                 .font(T.body).foregroundStyle(P.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
+                .padding(.bottom, 6)
+            Text(state.disclosureModelLine)
+                .font(T.callout.weight(.medium)).foregroundStyle(P.ink)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, state.disclosureNewLine == nil ? 10 : 4)
             if let new = state.disclosureNewLine {
                 Text(new).font(T.callout.weight(.semibold)).foregroundStyle(P.ink).padding(.bottom, 10)
@@ -68,7 +72,7 @@ struct DisclosureView: View {
             Spacer(minLength: 0)
         }
         .padding(28)
-        .frame(width: 480, height: 250, alignment: .topLeading)
+        .frame(width: 480, height: 285, alignment: .topLeading)
         .background(P.surface)
     }
 }

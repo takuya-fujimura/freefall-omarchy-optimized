@@ -1,0 +1,51 @@
+{
+  "id": "real-318-wikipedia-random",
+  "goal": "show me a random Wikipedia article",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "navigation"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://en.wikipedia.org/wiki/Main_Page"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "chrome_page": {
+      "url_re": [
+        "en\\.(m\\.)?wikipedia\\.org/wiki/"
+      ],
+      "url_lacks_re": [
+        "/wiki/(Main_Page|Special:)"
+      ]
+    }
+  },
+  "oracle": [
+    {
+      "chrome_act": {
+        "op": "open",
+        "url": "https://en.wikipedia.org/wiki/Narwhal"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

@@ -295,7 +295,9 @@ def test_before_this_fix_those_lines_were_refused_or_went_to_the_wrong_window(ca
         assert [s for s, _ in sink.sent] == BATCH and sent[-1] == O
     else:
         assert [s for s, _ in sink.sent] == BATCH[:-1]
-        assert t.extra["error"] != "" and ks.stopped
+        # A closed Start search or popup no longer stops the run (public
+        # #3172, test_cli_closed_surface.py); the terminal still does.
+        assert t.extra["error"] != "" and ks.stopped == (came_forward == T)
 
 
 def test_an_unbound_keyboard_line_names_where_its_keys_go():
@@ -395,8 +397,10 @@ def test_store_app_click_then_the_same_store_app_sends_to_its_frame():
 )
 def test_a_non_store_app_keeps_the_app_level_check(clicked, in_front, refused):
     # Only a Store frame is compared by window: an ordinary app is still the
-    # app (pid), refocused at app level as before, and an app of the other
-    # kind in front is refused either way.
+    # app (pid), and an app of the other kind in front is refused either way.
+    # The refocus itself brings back the exact window in front at the prompt,
+    # by its id, never another window of the app (the Run box and a folder
+    # window are both explorer.exe, test_cli_closed_surface.py).
     screen = FakeScreen(front=T, at=clicked)
     brain, sink, ks, sent, printed = screen_brain(screen)
     dispatch(brain, "click 10 10")
@@ -406,7 +410,7 @@ def test_a_non_store_app_keeps_the_app_level_check(clicked, in_front, refused):
         assert t.extra["error"] == OFF_TASK_APP and screen.activated == [] and screen.apps_activated == []
     else:
         assert "error" not in t.extra and sent[-1] == B
-        assert screen.activated == [] and screen.apps_activated == [BROWSER]
+        assert screen.activated == [B] and screen.apps_activated == []
         assert " into msedge.exe, Freefall - Microsoft Edge  (" in sink.shown[0]
 
 
@@ -617,7 +621,10 @@ def test_a_planned_window_that_does_not_come_back_is_refused():
 )
 def test_without_a_proven_planned_window_the_refocus_is_as_before(lines):
     # The same run through the pid-only refocus (dev main) and through this
-    # fix: the same lines sent, to the same windows, the same refusal.
+    # fix: the same lines sent, to the same windows, the same refusal. The
+    # prompt's own record is not bound to the planned window; where it is
+    # brought back, it is that recorded window by its id (never another
+    # window of its app), so only how it was activated differs.
     def run(windows):
         screen = FakeScreen(front=T, at=B)
         brain, sink, ks, sent, printed = screen_brain(screen, windows=windows)
@@ -625,11 +632,12 @@ def test_without_a_proven_planned_window_the_refocus_is_as_before(lines):
             dispatch(brain, line)
         screen.front_win = T
         t = run_lines(brain, lines[-1:])
-        return [s for s, _ in sink.sent], sent, t.extra.get("error"), ks.stopped, screen.activated
+        return [s for s, _ in sink.sent], sent, t.extra.get("error"), ks.stopped, screen, brain._bound
 
     before, after = run(False), run(True)
-    assert after == before
-    assert after[4] == []  # no window was brought back by its id
+    assert after[:4] == before[:4]
+    assert after[5] is None  # never bound to the planned window
+    assert set(after[4].activated) <= {B} and after[4].apps_activated == []
 
 
 def test_a_piped_answer_never_binds_the_line():
@@ -671,7 +679,8 @@ def test_the_planned_apps_own_menu_keeps_the_rule_for_closed_menus():
     finally:
         del KINDS[B]
     assert screen.activated == [] and [s for s, _ in sink.sent] == BATCH[:-1]
-    assert "menu" in t.extra["error"] and ks.stopped
+    # Refused as a closed menu: the run goes on (public #3172).
+    assert "menu" in t.extra["error"] and not ks.stopped
 
 
 def test_a_user_takeover_drops_the_planned_window():
@@ -997,7 +1006,7 @@ def test_windows_terminal_in_front_through_the_real_reader(monkeypatch):
     assert len(shown) == 1 and " into msedge.exe, Freefall - Microsoft Edge  (" in shown[0]
 
 
-# The live run of 26 Dec (Windows 11, PR 857 evidence): Character Map was in
+# The Windows 11 live run of 26 Dec: Character Map was in
 # front when the prompt opened; on main the approved Return went into it.
 CHARMAP_DESKTOP = [
     (0x50, CHARMAP, "MyDlgClass", CAPTION, 0, (0, 0, 400, 300)),
@@ -1008,7 +1017,7 @@ CHARMAP_DESKTOP = [
 
 @pytest.mark.parametrize("reader", ["window_readers", "pid_only_main"])
 def test_character_map_in_front_at_the_prompt_never_gets_the_line(monkeypatch, reader):
-    # Regression (lead ruling on PR 857): another app's ordinary window
+    # Regression (the lead ruling on binding a planned window): another app's ordinary window
     # (Character Map) is in front when the prompt opens. With the window
     # readers the approved Return goes only to the bound window; Character
     # Map is never activated and never gets a key. Through the pid-only
@@ -1151,7 +1160,7 @@ def test_mac_window_readers(monkeypatch):
 # Live on a test Mac (v0.3.3 backport run): the Freefall app's two
 # full-screen click-through overlay windows (layers 999 and 1000, the size of
 # the display) are above every app window, so window_at always read None, no
-# click named a planned window and no line was ever bound: PR 857 did nothing
+# click named a planned window and no line was ever bound: the binding did nothing
 # on macOS while the app ran. Only that overlay is looked through.
 FREEFALL, OVERLAYER, SPOTLIGHT = 900, 910, 920
 MAIN = (0.0, 0.0, 1440.0, 900.0)

@@ -27,7 +27,10 @@ final class OverlayPanel: NSPanel {
     }
     /// Drive mode lets clicks through this window only while it ignores mouse events.
     override var ignoresMouseEvents: Bool {
-        didSet { OwnWindows.set(windowNumber, ignoresMouseEvents: ignoresMouseEvents) }
+        didSet {
+            OwnWindows.set(windowNumber, ignoresMouseEvents: ignoresMouseEvents)
+            OwnWindows.setKind(windowNumber, "overlay")
+        }
     }
     override var canBecomeKey: Bool { true }  // Esc on the confirmation pill
     override var canBecomeMain: Bool { false }
@@ -356,6 +359,22 @@ public final class OverlayController {
         drawing.hide()
     }
 
+    /// Times `drawNow` ran (tests check it runs before slow work).
+    public private(set) var draws = 0
+
+    /// Draws every panel now and hands the frame to the window server, so a
+    /// state just set is on screen before slow work that follows on the main
+    /// thread (the talk key opening the microphone). Without it, the frame
+    /// waits until that work returns to the run loop.
+    public func drawNow() {
+        draws += 1
+        for p in panels {
+            p.contentView?.layoutSubtreeIfNeeded()
+            p.displayIfNeeded()
+        }
+        CATransaction.flush()
+    }
+
     /// Let the model see Freefall: include the overlay in screen capture.
     public func setVisibleToCapture(_ on: Bool) {
         visibleToCapture = on
@@ -462,7 +481,8 @@ public final class OverlayController {
                                   capsule: model.capsuleRect, stop: model.stopRect)
         // The pill takes clicks once the pointer reaches it, so drive mode
         // treats it as a window on top even while the panel lets clicks through.
-        OwnWindows.setTakingClicks(pill.map { [$0] } ?? [])
+        OwnWindows.setTakingClicks(pill.map { [$0] } ?? [],
+                                   kind: model.confirm != nil ? "confirmation pill" : (model.visible ? "pill" : "stop button"))
         let overPill = pill?.contains(pointer) ?? false
         model.pointerPolled(overPill: overPill)
         for p in panels where p.ignoresMouseEvents == overPill {

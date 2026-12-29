@@ -13,10 +13,8 @@
     "snapshot": "base",
     "steps": [
       {
-        "reg_set": {
-          "key": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
-          "name": "HideFileExt",
-          "value": 1
+        "explorer_show_ext": {
+          "value": false
         }
       }
     ]
@@ -28,6 +26,7 @@
       "value": 0
     }
   },
+  "check_note": "The start sets extensions hidden through the shell and fails unless a new File Explorer window shows them hidden: a plain HideFileExt write left explorer showing them after a run that had turned them on, so the next run started with the task already done on screen and its result hung on run order.",
   "oracle": [
     {
       "reg_set": {

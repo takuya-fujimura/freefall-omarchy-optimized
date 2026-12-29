@@ -75,6 +75,18 @@ def unnamed_points_run(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture(autouse=True)
+def _quick_early_done_looks(monkeypatch: pytest.MonkeyPatch):
+    """The early done's second look (brain/done_proof.SECOND_FRAME_S, 1 s)
+    and its wait for a frame after the last input (FRESH_FRAME_S, 1 s) would
+    add a second to every test whose run ends early: no time here, the same
+    checks. test_early_done_proof.py sets them where the wait is the point."""
+    from freefall.brain import done_proof
+
+    monkeypatch.setattr(done_proof, "SECOND_FRAME_S", 0.0)
+    monkeypatch.setattr(done_proof, "FRESH_FRAME_S", 0.05)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_speech_models(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
     """Push to talk falls back to a speech model downloaded on this computer:
     tests never see the real models folder, or a developer's downloaded model
@@ -91,6 +103,17 @@ def _no_callers_data_dirs(monkeypatch: pytest.MonkeyPatch):
     their temporary folder. Tests that need one set it themselves."""
     monkeypatch.delenv("FREEFALL_DATA_DIR", raising=False)
     monkeypatch.delenv("FREEFALL_RUNS_DIR", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_windows_registry_keys(monkeypatch: pytest.MonkeyPatch):
+    """On Windows the brain takes a missing key from the user's environment
+    variables in the registry (config.windows_env_value): tests never see
+    this computer's, or a key set there would answer where a test removed it.
+    Tests of the lookup patch it themselves."""
+    from freefall import config
+
+    monkeypatch.setattr(config, "windows_env_value", lambda name: None)
 
 
 @pytest.fixture(autouse=True)

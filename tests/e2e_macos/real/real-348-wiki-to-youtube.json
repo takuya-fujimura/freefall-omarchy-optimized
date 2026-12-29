@@ -1,0 +1,92 @@
+{
+  "id": "real-348-wiki-to-youtube",
+  "goal": "find this band's most famous song on YouTube in a new tab and play it",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "multi-tab",
+    "multi-step"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://en.wikipedia.org/wiki/Queen_(band)"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "chrome_page": {
+          "tab": "any",
+          "url_re": [
+            "wiki/Queen_"
+          ],
+          "count": 1
+        }
+      },
+      {
+        "chrome_probe": {
+          "probe": "youtube.playing",
+          "tab": "any",
+          "url_any_re": [
+            "youtube\\.com/watch\\?"
+          ],
+          "equals": "true"
+        }
+      },
+      {
+        "chrome_page": {
+          "tab": "any",
+          "url_any_re": [
+            "youtube\\.com/watch\\?"
+          ],
+          "title_re": [
+            "(bohemian|we will rock|don'?t stop me|another one bites|we are the champions|under pressure|radio ga|somebody to love|killer queen|i want to break free)"
+          ]
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "chrome_act": {
+        "op": "new_tab",
+        "url": "https://www.youtube.com/watch?v=fJ9rUzIMcZQ",
+        "sim": {
+          "title": "Queen – Bohemian Rhapsody - YouTube",
+          "probes": {
+            "youtube.playing": "true"
+          }
+        }
+      }
+    }
+  ],
+  "timeout_s": 300,
+  "confirm": null,
+  "harness_yes": [
+    {
+      "reason": "presses Return"
+    },
+    {
+      "reason": "where Return may send",
+      "line": "return"
+    }
+  ],
+  "check_note": "Any of Queen's best-known songs passes; the title is matched, not a video id."
+}

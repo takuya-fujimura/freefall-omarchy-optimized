@@ -63,7 +63,9 @@ jobs:
   python:
     name: python-${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # The whole suite, one process, under coverage: 26 to 28 min on these
+    # runners at about 15,000 tests, so 45 leaves room as it grows.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -270,7 +272,7 @@ jobs:
   leak-scan:
     name: leak-scan
     runs-on: ${{ fromJSON((github.event.repository.private && github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER) || '"ubuntu-latest"') }}
-    # export_public.py --check runs the full pytest suite on the exported tree, which takes over 10 min on 4 shared self-hosted cores.
+    # make ci-leaks: the leak scan (machine paths, personal emails), no pytest. About 2 min.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

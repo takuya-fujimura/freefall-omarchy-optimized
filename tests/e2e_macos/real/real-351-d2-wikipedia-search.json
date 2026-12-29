@@ -1,0 +1,59 @@
+{
+  "id": "real-351-d2-wikipedia-search",
+  "goal": "search Wikipedia for Ada Lovelace in the browser on my second screen",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "multi-display"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network",
+    "second display"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://en.wikipedia.org/wiki/Main_Page"
+            ]
+          ],
+          "display": 2
+        }
+      }
+    ]
+  },
+  "check": {
+    "chrome_page": {
+      "url_re": [
+        "wikipedia\\.org/(wiki/Ada_Lovelace|w/index\\.php\\?.*search=[^&]*ada)"
+      ]
+    }
+  },
+  "oracle": [
+    {
+      "chrome_act": {
+        "op": "open",
+        "url": "https://en.wikipedia.org/wiki/Ada_Lovelace"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null,
+  "harness_yes": [
+    {
+      "reason": "presses Return"
+    },
+    {
+      "reason": "where Return may send",
+      "line": "return"
+    }
+  ]
+}

@@ -26,6 +26,7 @@ pub mod brain;
 pub mod frame;
 pub mod hooks;
 pub mod keys;
+pub mod launch;
 pub mod uia;
 pub mod winlist;
 
@@ -128,9 +129,25 @@ pub fn explain(error: String) -> String {
 }
 
 #[cfg(windows)]
-fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Result<(), String> {
+fn real(a: &Args, owner_token: Option<String>, mut output: impl FnMut(String)) -> Result<(), String> {
     win::init()?;
-    let target = a.private.as_deref().map(win::find_target).transpose()?;
+    // Background and Drive open the app they are asked to share when it is
+    // not running yet (launch.rs); Dry run and Guide only look for it.
+    let windows_dir = launch::windows_dir(std::env::var_os("SystemRoot"));
+    let target = match a.private.as_deref() {
+        Some(name) => Some(launch::find_or_open(
+            name,
+            a.mode,
+            &windows_dir,
+            &mut |n: &str| win::find_target(n),
+            &mut win::find_folder_target,
+            &mut |l: &launch::Launch| launch::start(l, &windows_dir, win::spawn_alone),
+            launch::OPEN_WAIT,
+            launch::OPEN_POLL,
+            &mut output,
+        )?),
+        None => None,
+    };
     let backends = win::backends(target, a.mode == freefall_client_core::protocol::Mode::Background)?;
     let monitor = win::monitor::Monitor::start()?;
     let hooks = RunHooks {
@@ -184,7 +201,10 @@ mod tests {
         let refused = "cannot reach the brain: connection refused (os error 10061)".to_string();
         let explained = explain(refused.clone());
         assert!(explained.starts_with(&refused));
-        assert!(explained.contains("freefall-brain.cmd"), "{explained}");
+        assert!(
+            explained.contains("run freefall-brain in another terminal"),
+            "{explained}"
+        );
         assert!(explained.contains("--port"), "{explained}");
         let other = "handshake failed: bad response".to_string();
         assert_eq!(explain(other.clone()), other);

@@ -15,9 +15,12 @@ use crate::protocol::{AxElement, DisplayInfo, Mode};
 pub const FIXTURE_JPEG: &[u8] = include_bytes!("../fixtures/frame.jpg");
 pub const FIXTURE_SIZE: [u32; 2] = [1280, 800];
 
+/// What the input fake posted, in order, with the mode it was posted in.
+pub type PostedLog = Rc<RefCell<Vec<(Mode, PlannedEvent)>>>;
+
 pub struct FakeCapture {
     pub display: DisplayInfo,
-    pub windows: Vec<WindowInfo>,
+    pub windows: Rc<RefCell<Vec<WindowInfo>>>,
     /// The owner the next frames report (Private mode). None = full screen.
     pub owner: Option<TargetBinding>,
     pub grabs: Rc<RefCell<u32>>,
@@ -31,6 +34,12 @@ pub struct FakeCapture {
     pub opens_during_grab: Rc<RefCell<Vec<[f64; 4]>>>,
     /// What each grab blacked out (`CapturePlan::hidden_after_grab`).
     pub hidden: Rc<RefCell<Vec<Vec<[f64; 4]>>>>,
+    /// When true, a frame grabbed after input was posted differs from the
+    /// fixture (bytes after the JPEG's end), as a real screen shows typed
+    /// text: the brain does not take an action that changed nothing as done.
+    pub shows_input: Rc<RefCell<bool>>,
+    /// The input fake's log, for `shows_input` (set by `backends`).
+    pub posted: Option<PostedLog>,
 }
 
 impl FakeCapture {
@@ -43,7 +52,7 @@ impl FakeCapture {
                 scale: 1.0,
                 origin: [0.0, 0.0],
             },
-            windows: Vec::new(),
+            windows: Rc::default(),
             owner: None,
             grabs: Rc::new(RefCell::new(0)),
             password_managers: Rc::default(),
@@ -51,6 +60,8 @@ impl FakeCapture {
             plans: Rc::default(),
             opens_during_grab: Rc::default(),
             hidden: Rc::default(),
+            shows_input: Rc::default(),
+            posted: None,
         }
     }
 }
@@ -74,7 +85,7 @@ impl Capture for FakeCapture {
         ])
     }
     fn windows(&self) -> Vec<WindowInfo> {
-        self.windows.clone()
+        self.windows.borrow().clone()
     }
     fn password_manager_windows(&self) -> Vec<[f64; 4]> {
         self.password_managers.borrow().clone()
@@ -93,8 +104,17 @@ impl Capture for FakeCapture {
         // The fixture stands in for whatever the plan allows; Private-mode
         // frames report the owner the test set.
         let owner = if plan.keep.is_some() { self.owner } else { None };
+        let mut jpeg = FIXTURE_JPEG.to_vec();
+        if *self.shows_input.borrow()
+            && let Some(posted) = &self.posted
+        {
+            let n = posted.borrow().len();
+            if n > 0 {
+                jpeg.extend_from_slice(&(n as u64).to_le_bytes());
+            }
+        }
         Ok(Frame {
-            jpeg: FIXTURE_JPEG.to_vec(),
+            jpeg,
             width: FIXTURE_SIZE[0],
             height: FIXTURE_SIZE[1],
             owner,
@@ -209,6 +229,7 @@ impl ProcessProbe for FakeProbe {
 
 /// Handles to inspect the fakes after they are boxed into `Backends`.
 pub struct FakeHandles {
+    pub windows: Rc<RefCell<Vec<WindowInfo>>>,
     pub grabs: Rc<RefCell<u32>>,
     pub tree: Rc<RefCell<Vec<AxNode>>>,
     pub acted: Rc<RefCell<Vec<(String, AxAction)>>>,
@@ -224,6 +245,7 @@ pub struct FakeHandles {
     pub plans: Rc<RefCell<Vec<CapturePlan>>>,
     pub opens_during_grab: Rc<RefCell<Vec<[f64; 4]>>>,
     pub hidden: Rc<RefCell<Vec<Vec<[f64; 4]>>>>,
+    pub shows_input: Rc<RefCell<bool>>,
 }
 
 /// Fake backends. `target` makes the fake capture report frames from that
@@ -233,7 +255,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
     let probe = FakeProbe::default();
     if let Some(t) = target {
         capture.owner = Some(t);
-        capture.windows.push(WindowInfo {
+        capture.windows.borrow_mut().push(WindowInfo {
             owner: t,
             rect: [100.0, 100.0, 800.0, 500.0],
             on_screen: true,
@@ -242,7 +264,9 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
     }
     let ax = FakeAccessibility::default();
     let input = FakeInput::default();
+    capture.posted = Some(input.posted.clone());
     let handles = FakeHandles {
+        windows: capture.windows.clone(),
         grabs: capture.grabs.clone(),
         tree: ax.tree.clone(),
         acted: ax.acted.clone(),
@@ -258,6 +282,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         plans: capture.plans.clone(),
         opens_during_grab: capture.opens_during_grab.clone(),
         hidden: capture.hidden.clone(),
+        shows_input: capture.shows_input.clone(),
     };
     (
         Backends {

@@ -31,11 +31,12 @@ public enum ElementReader {
     /// The numbered table for one frame: actionable and enabled first, at most `limit`.
     /// `keep` drops elements before they are numbered (whole-screen tables:
     /// ScreenTableFilter).
+    /// `menuOpener`: the page's menu button whose press opened its menu (AXSearch.collect).
     public static func table(of app: NSRunningApplication?, mapping: Mapping?, limit: Int = ElementOrdering.defaultLimit,
-                             keep: ((ElementSnapshot, AXElementInfo) -> Bool)? = nil)
+                             keep: ((ElementSnapshot, AXElementInfo) -> Bool)? = nil, menuOpener: AXNode? = nil)
         -> (entries: [ElementEntry<AXNode>], truncated: Bool)
     {
-        let (_, found) = AXSearch.collect(of: app, mapping: mapping, limit: limit * 3, maxNodes: 4000)
+        let (_, found) = AXSearch.collect(of: app, mapping: mapping, limit: limit * 3, maxNodes: 4000, menuOpener: menuOpener)
         let entries: [ElementEntry<AXNode>] = found.compactMap { node, info in
             guard let snap = snapshot(node) else { return nil }
             if let keep, !keep(snap, info) { return nil }

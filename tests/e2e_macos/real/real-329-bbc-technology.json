@@ -1,0 +1,49 @@
+{
+  "id": "real-329-bbc-technology",
+  "goal": "open the technology section of BBC News",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "navigation"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://www.bbc.com/news"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "chrome_page": {
+      "url_any_re": [
+        "bbc\\.(com|co\\.uk)/(news/)?technology",
+        "bbc\\.(com|co\\.uk)/innovation(/technology)?/?(\\?|$)"
+      ]
+    }
+  },
+  "oracle": [
+    {
+      "chrome_act": {
+        "op": "open",
+        "url": "https://www.bbc.com/technology"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

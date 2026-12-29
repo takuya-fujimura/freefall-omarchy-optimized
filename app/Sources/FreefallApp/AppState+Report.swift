@@ -32,7 +32,7 @@ extension AppState {
             macModel: Self.macModel(), mode: mode.rawValue, captureMode: captureMode.rawValue,
             provider: provider, model: model, modelKey: key, brain: "\(brainState) at \(brainURL)",
             permissions: currentPermissions(now: now), lastTask: last,
-            lastProblem: answerIsProblem ? answer : nil)
+            lastProblem: answerIsProblem ? answer : nil, captureProblem: session?.captureProblem)
     }
 
     /// The report text. Saved keys are read only to remove them from it:

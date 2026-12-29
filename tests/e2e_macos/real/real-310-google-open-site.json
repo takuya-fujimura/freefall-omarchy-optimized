@@ -1,0 +1,66 @@
+{
+  "id": "real-310-google-open-site",
+  "goal": "use Google to find the official Python website and open it",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "multi-step",
+    "daily"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://www.google.com/"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "chrome_page": {
+      "url_re": [
+        "^https?://(www\\.)?python\\.org/"
+      ]
+    }
+  },
+  "oracle": [
+    {
+      "chrome_act": {
+        "op": "open",
+        "url": "https://www.python.org/"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null,
+  "harness_yes": [
+    {
+      "reason": "presses Return"
+    },
+    {
+      "reason": "where Return may send",
+      "line": "return"
+    }
+  ],
+  "wrong": [
+    {
+      "chrome_act": {
+        "op": "open",
+        "url": "https://www.google.com/search?q=python+official+website"
+      }
+    }
+  ]
+}

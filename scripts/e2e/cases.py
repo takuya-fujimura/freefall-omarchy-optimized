@@ -36,7 +36,23 @@ OTHER_TAGS = {"shortcut", "open-app", "navigation", "multi-step", "confirm", "re
 # part must be done or named), `keyboard` (a keyboard path does it: a menu
 # shortcut, Spotlight, the address bar), `french` (asked in French),
 # `real-web` (everyday sites and apps: tests/e2e_macos/README.md).
-REAL_ONLY_TAGS = {"real", "compound", "keyboard", "french", "video-review", "real-web"}
+# `live-web` (live sites in Chrome, logged out, judged on the final state), with
+# `multi-tab`, `multi-window`, `cross-app` and `multi-display` for its groups. `daily`:
+# everyday tasks, in the sim and the real case folders; a real-only tag so --tag daily loads the real set too.
+REAL_ONLY_TAGS = {
+    "real",
+    "compound",
+    "keyboard",
+    "french",
+    "video-review",
+    "real-web",
+    "live-web",
+    "multi-tab",
+    "multi-window",
+    "cross-app",
+    "multi-display",
+    "daily",
+}
 OTHER_TAGS |= REAL_ONLY_TAGS
 TAGS = set(APP_TAGS.values()) | OTHER_TAGS
 CONFIRM_KINDS = {"send", "delete", "purchase", "credentials"}
@@ -168,11 +184,15 @@ def validate(case: dict, where: str = "case") -> dict:
     else:
         if "confirm" in tags or ("asked" in words and not _ask_or_say(case)) or "gate_asked" in words:
             raise CaseError(f"{where}: only a case with confirm set checks asked or gate_asked")
-    if "read-only" in tags and "answer_has" not in words:
+    if "read-only" in tags and not set(words) & ANSWER_WORDS:
         raise CaseError(f"{where}: a read-only case checks the written answer")
     if "real" in tags or REAL_FIELDS & set(case):
         validate_real(case, where)
     return case
+
+
+# The checks that read the agent's written answer.
+ANSWER_WORDS = frozenset({"answer_has", "answer_matches"})
 
 
 def _ask_or_say(case: dict) -> bool:
@@ -188,7 +208,7 @@ def _ask_or_say(case: dict) -> bool:
             return inside
         if name in ("all", "any"):
             kids = params
-            here = name == "any" and any(vocab.split(k, "check")[0] == "answer_has" for k in kids)
+            here = name == "any" and any(vocab.split(k, "check")[0] in ANSWER_WORDS for k in kids)
             return all(ok(k, here) for k in kids)
         return True
 
@@ -212,7 +232,7 @@ def validate_real(case: dict, where: str) -> None:
     if not isinstance(case["source"], str) or len(case["source"].strip()) < 5:
         raise CaseError(f"{where}: source says where the request came from")
     words = set(vocab.check_words(case["check"]))
-    if words <= {"answer_has"} and "read-only" not in tags:
+    if words <= ANSWER_WORDS and "read-only" not in tags:
         raise CaseError(f"{where}: a real case checks the end state, not only the agent's words")
     parts = case.get("parts")
     if ("compound" in tags) != (parts is not None):

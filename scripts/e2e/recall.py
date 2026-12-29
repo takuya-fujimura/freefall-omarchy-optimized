@@ -238,8 +238,26 @@ async def run_item(item: dict, decider, platform: str, ax_focus: str, cfg) -> Ou
     focus = item.get("focus")
     supplied = ax_focus == "on" or (ax_focus == "case" and item.get("ax_focus", True))
     focus_el = None
-    if focus is not None and supplied:
+    if focus is not None and (supplied or ax_focus == "read"):
         focus_el = table.get(focus) if isinstance(focus, int) else dict(focus)
+    if ax_focus == "read" and platform == "macos":
+        # No passive report counts (each one arrives too early after the
+        # line before); the client answers the on-demand read (ax.focus)
+        # with the focus, read in the app keys go to. One line ran before
+        # the item's first, so every line has a command to read after.
+        s.capabilities = set(getattr(s, "capabilities", ())) | {"ax.focus", "focus.bundle"}
+        s.serial, s.sent_cmd_id = 1, "c_000000000001"
+        app_id = item.get("app") or "com.example.unknown"
+
+        async def focus_query(after_cmd, timeout):
+            if focus_el is None:
+                return None
+            out = {"role": focus_el.get("role"), "title": focus_el.get("title") or "", "after_cmd": after_cmd}
+            if focus_el.get("dialog"):
+                out["context"] = focus_el["dialog"]
+            return {**out, "bundle": app_id, "keys_bundle": app_id}
+
+        s.focus_query = focus_query
 
     def report() -> None:
         if supplied:
@@ -271,6 +289,9 @@ async def run_item(item: dict, decider, platform: str, ax_focus: str, cfg) -> Ou
         # (SessionBrain._start_cmd).
         s.serial += 1
         s.cmd_id = f"c_{s.serial:012d}"
+        # A line that asks only for unknown focus: the on-demand read (a
+        # client with ax.focus; none in the other modes, which ask as before).
+        assessed = await brain._with_read_focus(cmd, assessed, frame, context, plan)
         v = await gate.finalize(cmd, assessed)
         if v.backend:
             backends.append(v.backend)

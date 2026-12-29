@@ -1,0 +1,49 @@
+{
+  "id": "real-343-copy-url-to-textedit",
+  "goal": "put this page's web address into a new TextEdit document",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "cross-app"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://docs.python.org/3/library/os.html"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "doc_text": {
+      "app": "TextEdit",
+      "re": [
+        "docs\\.python\\.org/3(\\.\\d+)?/library/os\\.html"
+      ]
+    }
+  },
+  "oracle": [
+    {
+      "doc_set": {
+        "app": "TextEdit",
+        "text": "https://docs.python.org/3/library/os.html"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null
+}

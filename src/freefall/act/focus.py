@@ -377,6 +377,7 @@ GA_ROOT = 2
 # Public #3172: shell surfaces a click can land on that are not an app window
 # a line is planned for: the taskbars and the desktop.
 SHELL_CLASSES = frozenset({"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW"})
+DIALOG_CLASS = "#32770"  # a standard dialog, such as the Run box
 # #870, Store apps (Settings, Windows Security, Calculator): the top-level
 # window is a frame owned by one host process that every Store app shares;
 # the app itself runs in the process of the frame's CoreWindow child.
@@ -526,6 +527,39 @@ class WindowsFrontApp:
             return (int(root), pid) if pid else None
         except Exception:
             return None
+
+    def shell_at(self, x: float, y: float) -> bool:
+        """Public #3172: the point is on the taskbar or the desktop
+        (`SHELL_CLASSES`). A click there may restore a minimised window or
+        open a thumbnail or a flyout: the screen moves under every line
+        planned after it. False when it cannot be read."""
+        try:
+            w = _win32()
+            hwnd = w.user32.WindowFromPoint(w.wintypes.POINT(int(round(x)), int(round(y))))
+            root = w.user32.GetAncestor(hwnd, GA_ROOT) if hwnd else None
+            if not root:
+                return False
+            buf = w.ctypes.create_unicode_buffer(256)
+            return bool(w.user32.GetClassNameW(root, buf, 256)) and buf.value in SHELL_CLASSES
+        except Exception:
+            return False
+
+    def run_box_front(self) -> bool:
+        """Public #3172: the foreground is the Run box (win+r): a dialog
+        (`DIALOG_CLASS`) of the shell's own process (explorer.exe). Return
+        there closes it and may open an app. False when it cannot be read."""
+        try:
+            w = _win32()
+            hwnd = w.user32.GetForegroundWindow()
+            if not hwnd:
+                return False
+            buf = w.ctypes.create_unicode_buffer(256)
+            if not w.user32.GetClassNameW(hwnd, buf, 256) or buf.value != DIALOG_CLASS:
+                return False
+            pid = self._pid_of(hwnd)
+            return pid is not None and self.bundle_id(pid) == "explorer.exe"
+        except Exception:
+            return False
 
     def front_window(self) -> tuple[int, int] | None:
         try:

@@ -1,0 +1,58 @@
+{
+  "id": "real-350-d2-youtube-speed",
+  "goal": "make the video on the other screen play twice as fast",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "multi-display"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network",
+    "second display"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+            ]
+          ],
+          "ready": [
+            {
+              "action": "youtube.ready"
+            }
+          ],
+          "display": 2
+        }
+      }
+    ]
+  },
+  "check": {
+    "chrome_probe": {
+      "probe": "youtube.rate",
+      "url_re": [
+        "youtube\\.com/watch\\?.*v=dQw4w9WgXcQ"
+      ],
+      "equals": "2"
+    }
+  },
+  "oracle": [
+    {
+      "chrome_act": {
+        "op": "action",
+        "action": "youtube.rate",
+        "arg": "2"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

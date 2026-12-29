@@ -85,10 +85,17 @@ def test_other_shortcuts_do_not_ask_by_rule(monkeypatch, platform, combo):
     "platform, combo", [("macos", "cmd+option+w"), ("macos", "cmd+w"), ("windows", "alt+f4"), ("linux", "ctrl+w")]
 )
 def test_a_model_line_that_quits_asks_and_a_no_posts_nothing(monkeypatch, platform, combo):
-    """Over the real wire, in Background mode, at a low risk score: the
-    client gets a confirmation, never the key press."""
-    ran, asked = run(monkeypatch, [FIELD], f'press {combo}\ndone "closed"\n', platform=platform)
+    """Over the real wire, at a low risk score: the client gets a
+    confirmation, never the key press. Background mode, but Drive on Windows,
+    where Background never sends a modifier at all (the test below)."""
+    mode = "drive" if platform == "windows" else "background"
+    ran, asked = run(monkeypatch, [FIELD], f'press {combo}\ndone "closed"\n', platform=platform, mode=mode)
     assert len(asked) == 1 and not any(line.startswith("press") for line in ran), (ran, asked)
+
+
+def test_windows_background_refuses_alt_f4_before_the_gate(monkeypatch):
+    ran, asked = run(monkeypatch, [FIELD], 'press alt+f4\ndone "closed"\n', platform="windows")
+    assert asked == [] and not any(line.startswith("press") for line in ran), (ran, asked)
 
 
 # The Windows and Linux clients report held keys as ctrl, alt and win (they

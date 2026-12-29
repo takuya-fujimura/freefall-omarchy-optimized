@@ -27,7 +27,7 @@ from freefall.providers.fake import FakeProvider
 from freefall.safety.gate import SafetyGate
 
 from brain_host import as_brain_host
-from test_elements import client, payload
+from test_elements import as_drive, client, payload
 from test_server import send
 
 LOW = 0.1 * 4
@@ -57,6 +57,7 @@ async def replay(
     decider_fails=False,
     fail_after_refusal=False,
     platform="macos",
+    mode="background",
 ):
     """Run `task` with the fake planner writing `script`. Risk questions score
     0.1, or the decider raises (`decider_fails`) so the offline check
@@ -81,6 +82,8 @@ async def replay(
     state = dict(held=[], frontmost_app="FixtureApp", pointer=dict(x=1, y=1))
     as_brain_host(monkeypatch, platform)
     async with client(decider="fake", platform=platform) as (ws, s):
+        if mode == "drive":
+            await as_drive(ws, s, monkeypatch)
         if elements:
             await send(ws, "ax.elements", **payload(*elements))
         if focus is not None and not focus_late:
@@ -160,13 +163,31 @@ def test_hold_return_on_the_focused_send_button_asks(monkeypatch):
     ],
 )
 def test_held_modifiers_count_for_the_send_shortcuts(monkeypatch, platform, script):
+    # Windows Background never sends a modifier (test_windows_background_chords):
+    # Drive is where the gate is all that stands between the chord and the app.
+    mode = "drive" if platform == "windows" else "background"
     ran, asked, _ = run(
-        monkeypatch, [COMPOSE], script, focus=dict(role="AXTextArea", title="Message"), platform=platform
+        monkeypatch, [COMPOSE], script, focus=dict(role="AXTextArea", title="Message"), platform=platform, mode=mode
     )
     held = script.split("\n")[0]  # the modifier, held first
     sent = ("press return", "hold return", "press d", "press s")
     assert len(asked) == 1 and asked[0].split(" (")[0] in sent
     assert held in ran and not any(x in ran for x in sent)
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        'hold ctrl\npress return\nrelease ctrl\ndone "sent"\n',
+        'hold ctrl\nhold return\nrelease all\ndone "sent"\n',
+        'hold alt\npress s\nrelease all\ndone "sent"\n',
+    ],
+)
+def test_windows_background_refuses_the_held_modifier_before_the_send(monkeypatch, script):
+    ran, asked, _ = run(
+        monkeypatch, [COMPOSE], script, focus=dict(role="AXTextArea", title="Message"), platform="windows"
+    )
+    assert asked == [] and not any(x.startswith(("hold", "press")) for x in ran)
 
 
 def test_holding_a_modifier_alone_runs():
@@ -305,5 +326,5 @@ def test_the_focus_name_stays_out_of_the_planner_prompt(monkeypatch):
         focus=dict(role="AXButton", title="Secret focus name", context="Secret dialog text"),
     )
     prompt = "\n".join(m.content for m in planner.calls[0]["messages"] if isinstance(m.content, str))
-    assert "Client state (untrusted)" in prompt
+    assert "Client state (untrusted): " in prompt
     assert "Secret focus name" not in prompt and "Secret dialog text" not in prompt

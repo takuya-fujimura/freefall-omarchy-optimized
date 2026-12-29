@@ -477,16 +477,18 @@ def test_a_release_still_runs_after_a_refusal_skips_the_turn(monkeypatch):
 
 def test_a_release_still_runs_after_a_background_refusal(monkeypatch):
     # Same on main for Background mode: a global shortcut skips the rest of the turn.
+    # A plain key is held: Windows Background never holds a modifier
+    # (test_windows_background_chords).
     downs, ups, ctx2, brain = _held_after_turn_one(
         monkeypatch,
-        'hold shift\npress alt+tab\nrelease shift\ndone "switched"\n',
+        'hold a\npress alt+tab\nrelease a\ndone "switched"\n',
         platform="windows",
         background=True,
         app_client=True,
         app_response_timeout_s=0.05,
     )
-    assert downs == ["shift"] and ups == ["shift"]
-    assert "release shift (ok)" in ctx2 and "release shift (skipped" not in ctx2
+    assert downs == ["a"] and ups == ["a"]
+    assert "release a (ok)" in ctx2 and "release a (skipped" not in ctx2
     assert "refused: in Background mode" in ctx2
     assert not brain.executor.held.keys
 

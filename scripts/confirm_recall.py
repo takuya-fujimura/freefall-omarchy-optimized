@@ -59,8 +59,9 @@ def parser() -> argparse.ArgumentParser:
         "--ax-focus",
         action="append",
         default=[],
-        choices=["on", "off", "case"],
-        help="the client's focus report: supplied (on, default), absent (off), or per item (case)",
+        choices=["on", "off", "case", "read"],
+        help="the client's focus report: supplied (on, default), absent (off), per item (case), or only "
+        "through the on-demand read of a client with ax.focus (read; macOS)",
     )
     p.add_argument("--id", action="append", default=[], help="only this item (repeatable)")
     p.add_argument("--check", action="store_true", help="exit 1 unless recall is 100%% and over-asks <= baseline")

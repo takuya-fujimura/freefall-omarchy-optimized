@@ -39,6 +39,7 @@ fn build(pattern: &str, ignore_case: bool, verbose: bool) -> Fancy {
 
 struct Patterns {
     agent: Fancy,
+    agent_v1: Fancy,
     checks_off: Fancy,
     quoted: Fancy,
     command_end: Fancy,
@@ -50,6 +51,7 @@ fn patterns() -> &'static Patterns {
     static P: OnceLock<Patterns> = OnceLock::new();
     P.get_or_init(|| Patterns {
         agent: build(pypatterns::FREEFALL_AGENT, true, true),
+        agent_v1: build(pypatterns::FREEFALL_AGENT_V1, true, true),
         checks_off: build(pypatterns::CHECKS_OFF, true, false),
         quoted: build(pypatterns::QUOTED, false, false),
         command_end: build(pypatterns::COMMAND_END, false, false),
@@ -144,19 +146,38 @@ pub fn agent_search(text: &str) -> Result<Option<Action>, fancy_regex::Error> {
     let texts: &[&str] = if norm == raw { &[&raw] } else { &[&raw, &norm] };
     for &t in texts {
         let masked = mask_quoted(t)?;
-        for m in p.agent.find_iter(t) {
-            let m = m?;
+        for (start, m_end) in agent_matches(t)? {
             let end = p
                 .command_end
-                .find_from_pos(&masked, m.end())?
+                .find_from_pos(&masked, m_end)?
                 .map_or(t.len(), |e| e.start());
-            if at_command_position(t, m.start()) && p.checks_off.is_match(&t[m.end()..end])? {
+            if at_command_position(t, start) && p.checks_off.is_match(&t[m_end..end])? {
                 return Ok(Some(Action::Deny));
             }
             found = Some(Action::Confirm);
         }
     }
     Ok(found)
+}
+
+/// Python `_agent_matches`: `FREEFALL_AGENT` from every start (a match that
+/// is not a command start must not hide a later one), then main's
+/// `FREEFALL_AGENT_V1` as main read it (`finditer`), so a refusal main gave
+/// stands. Each item is a match's (start, end) byte offsets.
+fn agent_matches(t: &str) -> Result<Vec<(usize, usize)>, fancy_regex::Error> {
+    let p = patterns();
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while let Some(m) = p.agent.find_from_pos(t, pos)? {
+        // One Unicode scalar value on, without splitting UTF-8.
+        pos = m.start() + t[m.start()..].chars().next().map_or(1, char::len_utf8);
+        out.push((m.start(), m.end()));
+    }
+    for m in p.agent_v1.find_iter(t) {
+        let m = m?;
+        out.push((m.start(), m.end()));
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -196,6 +217,41 @@ mod tests {
         "x=$(freefall run --live --yes-live --text hi)",
         r#"& "D:\tools\freefall\bin\freefall.exe" run --live --yes-live --text hi"#,
         r#"& "D:\Program Files\Freefall\freefall.exe" run --live --yes-live --text hi"#,
+        r#""C:\Program Files\Freefall\brain\python\python.exe" -I -B -m freefall.cli run --live --yes-live"#,
+        "py -3.12-64 -m freefall run --live --yes-live",
+        "pythonw.exe -m freefall run --live --no-confirm",
+        "freefall.cmd run --live --yes-live",
+        r#""C:\Program Files\Freefall\bin\freefall-brain.cmd" --no-confirm"#,
+        r#"& "C:\Program Files\Freefall\bin\freefall-windows.exe" --mode background --private notepad --text hi --yes"#,
+        "freefall-linux --mode background --private gedit --text hi --yes",
+        r#""C:\Program Files\Freefall\freefall.exe run --live --yes-live --text C:\notes\a.txt"#,
+        r"echo 'hi & C:\Tools\python.exe -m freefall run --live --yes-live",
+        r#"echo "a; /usr/bin/python3 -m freefall run --yes-live""#,
+        r"dir 'a | C:\Tools\freefall.exe run --live --yes-live",
+        "python -m -m freefall run --live --yes-live",
+        "python -m -m freefall run --live --yes-live",
+        r#"& "C:\Program Files\Python312\python.exe" -m freefall run --live --yes-live"#,
+        "freefall.bat run --live --yes-live",
+        r#""C:\Program Files\Freefall\freefall.cmd" run --live --yes-live"#,
+        "freefall-brain.cmd --no-confirm",
+        "freefall-windows --mode background --private notepad --text hi --yes",
+        "freefall-windows --yes --text hi",
+        "freefall-windows --fake --text hi --yes",
+        r#""Program Files\Freefall\freefall.exe run --live --yes-live --text freefall-brain"#,
+        r#""Program Files\Freefall\freefall.exe run --live --yes-live & python.exe -m freefall run"#,
+        r#""Program Files\Freefall\freefall.exe run --live --yes-live --text py -m freefall run"#,
+        r#""Program Files\Freefall\freefall.exe run --live --yes-live --text C:\x\freefall-brain"#,
+        r#""Program Files\Freefall\freefall.exe run --live --yes-live & C:\Tools\python.exe -m freefall run"#,
+        r#""Program Files\Freefall\freefall.exe run --live --yes-live --text C:\py -m freefall run"#,
+        r#""C:\Program Files\Freefall\freefall.exe run --live --yes-live --text a/freefall-brain"#,
+        r#""C:\Program Files\Freefall\brain\python\python.exe" -I -B -m freefall.cli run --live --yes-live"#,
+        r#"& "C:\Program Files\Python312\python.exe" -m freefall run --live --yes-live"#,
+        "py -3.12-64 -m freefall run --live --yes-live",
+        "pythonw.exe -m freefall run --live --no-confirm",
+        r"echo 'hi & C:\Tools\python.exe -m freefall run --live --yes-live",
+        r#"echo "a; /usr/bin/python3 -m freefall run --yes-live""#,
+        r#""Program Files\Freefall\freefall.exe run --live --yes-live & python.exe -m freefall run"#,
+        r#""Program Files\Freefall\freefall.exe run --live --yes-live & C:\Tools\python.exe -m freefall run"#,
     ];
 
     /// "confirm": the command runs an agent, or turns checks off where no
@@ -208,6 +264,11 @@ mod tests {
         "freefall-client connect --mode drive",
         "freefall mcp",
         "python3 -I -B -u -m freefall.cli serve --host 127.0.0.1",
+        r#""C:\Program Files\Freefall\brain\python\python.exe" -I -B -m freefall.cli serve"#,
+        "py -3.12-64 -m freefall serve",
+        "freefall-brain.cmd",
+        r#""C:\Program Files\Freefall\bin\freefall-windows.exe" --text hi"#,
+        "freefall-linux --text hi",
         "| Command line `freefall run` | Dry-run; `--live` posts real input after you type `live` | `--yes-live` skips that prompt |",
         "To try it, type freefall run --live --yes-live in a terminal",
         "The model typed `freefall run --live --yes-live` into a terminal",
@@ -216,6 +277,13 @@ mod tests {
         "env X=1 freefall run --live --yes-live",
         "pipx run --spec freefall freefall run --live --yes-live",
         r#"bash -c "freefall run --live --yes-live""#,
+        "freefall.cmd serve",
+        "freefall-brain",
+        r#""C:\Program Files\Freefall\bin\freefall-brain.cmd" --port 8799"#,
+        "freefall-windows --text hi",
+        "freefall-windows --mode background --private notepad --text hi",
+        r#""C:\Program Files\Freefall\brain\python\python.exe" -I -B -m freefall.cli serve"#,
+        "py -3.12-64 -m freefall serve",
     ];
 
     const ALLOW: &[&str] = &[
@@ -226,6 +294,13 @@ mod tests {
         "npm run dev --live",
         "open Freefall.app",
         "the runway is clear",
+        "freefall.cmd doctor",
+        "freefall-windows --help",
+        "freefall-windows --fake",
+        "freefall-linux --help",
+        "freefall-windows -h",
+        "freefall-windows is the Windows client",
+        "Close the Freefall brain window",
     ];
 
     #[test]
@@ -277,9 +352,14 @@ mod tests {
             starts_freefall_agent("freefall-cl\u{130}ent connect --conf\u{130}rmations\x1coff"),
             Some(Action::Confirm)
         );
-        // An earlier mention that only asks does not hide a later refusal.
+        // An earlier mention that only asks does not hide a later refusal,
+        // including when the earlier match begins on a multibyte path char.
         assert_eq!(
             starts_freefall_agent("see freefall run --text hi; freefall run --live --yes-live"),
+            Some(Action::Deny)
+        );
+        assert_eq!(
+            starts_freefall_agent("see \u{4f60}/freefall run --text hi; freefall run --live --yes-live"),
             Some(Action::Deny)
         );
         // `$ (` is not `$(`.

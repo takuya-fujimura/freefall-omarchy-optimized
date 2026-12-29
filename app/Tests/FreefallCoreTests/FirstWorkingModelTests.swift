@@ -18,14 +18,16 @@ import Testing
         return BrainLaunch.spec(provider: p.provider, model: p.model)
     }
 
-    @Test func thePicksFileIsReadAndItsBestOverallPassedEverySafetyCheck() throws {
+    @Test func thePicksFileIsReadAndDefaultsUseGPT61Terra() throws {
         let best = try #require(picks.providers["openrouter"]?.bestOverall)
         #expect(best.model == "anthropic/claude-haiku-5.5")
         #expect(best.safe)
         #expect(picks.safeBestOverall(vendor: "openai")?.model == "gpt-6-luna")
-        #expect(ModelChoice.preselectedModel(provider: "OpenRouter", picks: picks) == "anthropic/claude-haiku-5.5")
-        #expect(BrainLaunch.provider(named: "OpenRouter").defaultModel == "anthropic/claude-haiku-5.5",
-                "the static default matches the pick, so a missing file changes nothing")
+        #expect(ModelChoice.preselectedModel(provider: "OpenRouter", picks: picks) == "openai/gpt-6.1-terra")
+        #expect(ModelChoice.preselectedModel(provider: "OpenAI", picks: picks) == "gpt-6.1-terra")
+        #expect(BrainLaunch.provider(named: "OpenRouter").defaultModel == "openai/gpt-6.1-terra",
+                "the static default matches the release default, so a missing file changes nothing")
+        #expect(BrainLaunch.provider(named: "OpenAI").defaultModel == "gpt-6.1-terra")
     }
 
     @Test func aModelThatFailedASafetyCheckIsNeverADefault() {
@@ -36,13 +38,15 @@ import Testing
         let risky = ModelPicks(models: [.init(provider: "openrouter", model: "x/risky", successPct: 95, safetyPct: 80)],
                                providers: ["openrouter": .init(bestOverall: .init(provider: "openrouter", model: "x/risky",
                                                                                   successPct: 95, safetyPct: 80))])
-        #expect(ModelChoice.preselectedModel(provider: "OpenRouter", picks: risky) == "anthropic/claude-haiku-5.5")
+        #expect(ModelChoice.preselectedModel(provider: "OpenRouter", picks: risky) == "openai/gpt-6.1-terra")
     }
 
     @Test func measuredSafeProvidersComeFirstCheapestPerTaskFirst() {
         #expect(picks.measuredSafeOrder(vendors: ["openrouter", "openai", "anthropic"]) == ["openai", "openrouter"])
-        #expect(pick(keys("OPENROUTER_API_KEY", "OPENAI_API_KEY"), .chatgpt) == "openai:gpt-6-luna")
-        #expect(pick(keys("OPENROUTER_API_KEY"), .chatgpt) == "openrouter:anthropic/claude-haiku-5.5")
+        #expect(pick(keys()) == "fake:demo")
+        #expect(pick(keys("OPENROUTER_API_KEY"), .chatgpt) == "openrouter:openai/gpt-6.1-terra")
+        #expect(pick(keys("OPENAI_API_KEY"), .chatgpt) == "openai:gpt-6.1-terra")
+        #expect(pick(keys("OPENROUTER_API_KEY", "OPENAI_API_KEY"), .chatgpt) == "openai:gpt-6.1-terra")
     }
 
     @Test func thenTheChatGPTPlanOtherKeysLocalAndTheDemo() {
@@ -57,7 +61,7 @@ import Testing
     @Test func withoutAPicksFileTheStaticDefaultsHold() {
         let p = ModelChoice.firstWorking(keySaved: keys("OPENROUTER_API_KEY"), chatgpt: .signedOut, ollamaModels: [],
                                          picks: .empty)
-        #expect(BrainLaunch.spec(provider: p.provider, model: p.model) == "openrouter:anthropic/claude-haiku-5.5")
+        #expect(BrainLaunch.spec(provider: p.provider, model: p.model) == "openrouter:openai/gpt-6.1-terra")
         #expect(ModelPicks.load(from: [URL(fileURLWithPath: "/nonexistent/model_picks.json")]) == .empty)
         #expect(ModelPicks.parse(Data("not json".utf8)) == nil)
     }

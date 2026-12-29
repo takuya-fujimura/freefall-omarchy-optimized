@@ -41,6 +41,7 @@ from .utterance import SILENCE_DBFS
 from .vad import rms_dbfs
 
 MODES = ("auto", "on", "off")
+DIGITAL_SILENCE_DB = -100.0  # zeros from a mic starting up: not the room
 WINDOW_MS = 30
 
 
@@ -97,6 +98,50 @@ class EarlyTranscriber:
     _valid: bool = False  # only quiet audio arrived after the snapshot
     _task: asyncio.Task | None = None
     _rest: bytes = b""  # an incomplete window carried to the next chunk
+    # Room learning, off by default (room_lead_ms = 0: push to talk and run
+    # --voice, whose VAD passes its own noise level, keep the floor above).
+    # A fan already on when recording starts is louder than min_db in every
+    # window, so the floor never learns it from quiet windows. With
+    # room_lead_ms > 0 the room is what the microphone hears first: when the
+    # first room_lead_ms are steady (within room_steady_db) and something at
+    # least room_below_db louder comes after them (speech over the fan),
+    # their lowest level becomes the floor. Measured, not used: on recorded
+    # speech with a fan its transcript was used in 6 of 16 clips (0 with
+    # it off), with no early trigger; it can take steady soft speech for the
+    # room, so it stays off (README: Voice that stays on your Mac).
+    room_lead_ms: int = 0
+    room_steady_db: float = 6.0
+    room_below_db: float = 10.0
+    room_pause_factor: float = 2.0
+    room_max_db: float = -30.0  # louder than this and steady: a voice, not a room
+    _lead: list = field(default_factory=list)  # levels of the first windows
+    _lead_db: float | None = None  # a steady lead's lowest level, until confirmed
+    _room_db: float | None = None
+
+    @property
+    def floor_db(self) -> float:
+        return self.noise_db if self._room_db is None else max(self.noise_db, self._room_db)
+
+    def _pause_needed_ms(self) -> float:
+        """Over a learned room (a fan), a soft end of a word can sit under the
+        noise and pass for quiet: the pause must last room_pause_factor longer."""
+        return self.pause_ms * (self.room_pause_factor if self._room_db is not None else 1)
+
+    def _learn_room(self, db: float) -> None:
+        if self.room_lead_ms <= 0 or self._room_db is not None or db <= DIGITAL_SILENCE_DB:
+            return  # learned, or zeros from a microphone starting up
+        if self._lead_db is None:
+            if len(self._lead) * WINDOW_MS >= self.room_lead_ms:
+                return  # the lead was not steady: nothing to learn
+            self._lead.append(db)
+            steady = max(self._lead) - min(self._lead) <= self.room_steady_db
+            # Only a room louder than min_db: a quieter one the floor already learns.
+            loud_room = self.min_db < min(self._lead) <= self.room_max_db
+            if len(self._lead) * WINDOW_MS >= self.room_lead_ms and steady and loud_room:
+                self._lead_db = min(self._lead)
+            return
+        if db >= self._lead_db + self.room_below_db:
+            self._room_db = self._lead_db
 
     @property
     def _window_bytes(self) -> int:
@@ -105,9 +150,11 @@ class EarlyTranscriber:
     def _level(self, window: bytes) -> str:
         """ "voice", "sound" (under the voice threshold, above the room) or "quiet"."""
         db = rms_dbfs(window)
-        if db > max(self.min_db, self.noise_db + self.margin_db):
+        self._learn_room(db)
+        floor = self.floor_db
+        if db > max(self.min_db, floor + self.margin_db):
             return "voice"
-        sound = db > max(self.after_min_db, self.noise_db + self.after_margin_db)
+        sound = db > max(self.after_min_db, floor + self.after_margin_db)
         # Before any voice the floor follows the room freely (a fan that was
         # already on). After it, only quiet moves it.
         if not self._heard or not sound:
@@ -141,7 +188,7 @@ class EarlyTranscriber:
                 self.stats.discarded += 1
         if (
             self._heard
-            and self._silent * 1000 >= self.pause_ms * self.rate
+            and self._silent * 1000 >= self._pause_needed_ms() * self.rate
             and not self._valid
             and (self._task is None or self._task.done())
         ):
@@ -152,7 +199,7 @@ class EarlyTranscriber:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return  # no event loop: the caller transcribes at the end as before
-        self._snap_noise_db = self.noise_db
+        self._snap_noise_db = self.floor_db
         self._valid = True
         self.stats.started += 1
         self._task = loop.create_task(self.stt.transcribe(pcm, self.rate))

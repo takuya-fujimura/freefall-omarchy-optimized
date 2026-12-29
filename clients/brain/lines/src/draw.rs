@@ -355,6 +355,21 @@ pub fn parse(
     }
     let mut toks = match tokens(rest) {
         Ok(t) => t,
+        Err(e) if verb == "answer" && !prose_ok => {
+            let body = strip(rest.trim_start_matches(':'));
+            if body.is_empty() || body.starts_with(['"', '\'', '#']) || body.as_bytes()[0].is_ascii_digit() {
+                return bad(e.into());
+            }
+            let first = body
+                .trim_start_matches(|c| is_space(c) || c == ',')
+                .split(|c| is_space(c) || matches!(c, ',' | '"' | '\''))
+                .next()
+                .unwrap_or_default();
+            if number(first).is_some() {
+                return bad(e.into());
+            }
+            vec![body.to_string()]
+        }
         Err(e) => return bad(e.into()),
     };
     if verb == "answer" && toks.first().is_some_and(|t| t.starts_with(':')) {

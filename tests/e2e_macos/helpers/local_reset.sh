@@ -91,29 +91,223 @@ if cur.get("window.restoreWindows") != "none":
     json.dump(cur, open(path, "w"), indent=2)
 '
 
+# VS Code: a failed editor case leaves the typed request unsaved in the file it
+# had open, so its quit stops at the "Do you want to save" sheet (a test Mac,
+# 27 Dec), and a kill by process name can miss it (its executable is not
+# always named Code). It is killed by its bundle path, which saves nothing,
+# as the sheet's Don't Save would; its hot-exit backups go in the restore.
+code_exe='/Visual Studio Code[.]app/Contents/MacOS/'  # [.]: never matches this shell
+
+code_gone() {
+  for _ in $(seq 1 20); do
+    pgrep -f "$code_exe" >/dev/null || return 0
+    sleep 0.25
+  done
+  echo "local_reset.sh: VS Code is still running after the quit" >&2
+  return 1
+}
+
 quit_all() {
   for app in "${apps[@]}"; do
     /usr/bin/perl -e 'alarm 8; exec @ARGV' /usr/bin/osascript -e "if application \"$app\" is running then tell application \"$app\" to quit saving no" >/dev/null 2>&1
   done
   sleep 1
   for app in "${apps[@]}" Code; do pkill -9 -x "$app" 2>/dev/null; done
+  others_quit
+  pkill -9 -f "$code_exe" 2>/dev/null
   for name in background_writer.sh slow_dialog.sh busy_note.sh; do pkill -f "E2E/helpers/$name" 2>/dev/null; done
   for a in "${agents[@]}"; do pkill -9 -x "$a" 2>/dev/null; done
   calaccessd_stop
   /usr/bin/osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1
+  finder_no_sheet
+  banners_close
   true
 }
 
-# Calculator (macOS 26) keeps its last input and result in its preferences
-# (RestoreInputValue, LastResultValue) and its history in its store, and shows
-# them at the next launch: real-002, 003 and 072 started on the last run's
-# "...+2,262+4" and never showed the number alone. Every case starts at 0
-# with no history, as on a fresh install. The base never saved this container,
-# so it is cleared here rather than copied back.
+# Notification banners left on screen (an alert banner stays until closed):
+# 26 Dec, a test Mac had "Mail Password Required" and a Chrome alert up through
+# every case. They are closed here (helpers/banners.py --close); scripts/e2e/
+# local.py checks after the reset that none is left. Do Not Disturb, on for the
+# run (helpers/focus.py), keeps new ones from showing.
+banners_close() {
+  local py="$HOME/freefall/.venv/bin/python"
+  [ -x "$py" ] || return 0
+  /usr/bin/perl -e 'alarm 20; exec @ARGV' "$py" "$(dirname "$0")/banners.py" --close >/dev/null 2>&1
+  true
+}
+
+# Only the base apps run at a case start: Finder, and Freefall, which the
+# restore opens again (an agent app, not listed as foreground anyway). Every
+# other foreground app a case can open quits too, by its process name:
+# Google Chrome (real-031), Photos, Stickies, Calculator, Reminders and the
+# rest. On 26 Dec, a Chrome window real-031 opened was still in front at the
+# next cases' start on the Chrome Mac, and Reminders and Safari ran on an idle
+# box. Python is never quit, so that the suite itself is safe if it shows as a
+# foreground process. Problem Reporter is listed too: it is background only,
+# but its "Notes quit unexpectedly" dialog stayed on screen on a test Mac from
+# 13:08Z on 26 Dec into every later case. scripts/e2e/local.py checks after
+# the reset that no other such app runs, and fails the case as harness if one does.
+foreground_apps() {
+  /usr/bin/perl -e 'alarm 10; exec @ARGV' /usr/bin/osascript -e 'set text item delimiters to linefeed' \
+    -e 'tell application "System Events" to set n to name of every process whose background only is false or name is "Problem Reporter"' \
+    -e 'return n as text' 2>/dev/null
+}
+
+is_base_app() {
+  case "$1" in "" | Finder | Freefall | Python | python* | Python*) return 0 ;; esac
+  return 1
+}
+
+others_quit() {
+  local n
+  foreground_apps | while IFS= read -r n; do
+    is_base_app "$n" && continue
+    /usr/bin/perl -e 'alarm 8; exec @ARGV' /usr/bin/osascript -e "tell application \"$n\" to quit saving no" >/dev/null 2>&1
+  done
+  sleep 1
+  foreground_apps | while IFS= read -r n; do
+    is_base_app "$n" || pkill -9 -x "$n" 2>/dev/null
+  done
+  true
+}
+
+# The screenshot UI: settings-005 (Shift-Cmd-5) can leave the Screenshot
+# toolbar or the floating thumbnail of a new screenshot on screen, and the
+# next case's typed request went into it, not into Freefall's ask field
+# (27 Dec: real-001 never started right after settings-005, in every block of
+# a test run). The thumbnail is turned off for the run (after the defaults
+# import, which puts the base's screencapture keys back) and screencaptureui,
+# which draws the toolbar and the thumbnail, is quit.
+screenshot_ui_gone() {
+  defaults write com.apple.screencapture show-thumbnail -bool false
+  pkill -x screencaptureui 2>/dev/null
+  for _ in $(seq 1 20); do
+    pgrep -x screencaptureui >/dev/null || return 0
+    sleep 0.25
+  done
+  pkill -9 -x screencaptureui 2>/dev/null
+  true
+}
+
+# Finder's Go to Folder sheet (cmd+shift+G) is modal to its window: "close every
+# window" leaves that window and its sheet open, and the next case starts with
+# the sheet's text field focused (26 Dec: finder-003 left it open, and
+# finder-004, safari-005, safari-008 and real-014 all started typing into it).
+# A Finder window still open after the close is one held by a sheet: Finder
+# is quit (that closes the sheet) and opened again with no window.
+# scripts/e2e/local.py checks after the reset that no sheet is left
+# (helpers/finder_sheet.py), and fails the case as harness if one is.
+finder_no_sheet() {
+  local n
+  n=$(/usr/bin/perl -e 'alarm 8; exec @ARGV' /usr/bin/osascript -e 'tell application "Finder" to count Finder windows' 2>/dev/null)
+  [ "${n:-0}" = 0 ] && return 0
+  /usr/bin/perl -e 'alarm 8; exec @ARGV' /usr/bin/osascript -e 'tell application "Finder" to quit' >/dev/null 2>&1
+  for _ in $(seq 1 20); do pgrep -x Finder >/dev/null || break; sleep 0.25; done
+  pgrep -x Finder >/dev/null && pkill -9 -x Finder
+  open -g -a Finder
+  for _ in $(seq 1 20); do pgrep -x Finder >/dev/null && break; sleep 0.25; done
+  sleep 1
+  # Opened again, Finder can show a new window by itself (Recents, its default).
+  /usr/bin/perl -e 'alarm 8; exec @ARGV' /usr/bin/osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1
+  echo "local_reset.sh: Finder had $n window(s) left after closing every window (a sheet held them): quit and opened again" >&2
+  true
+}
+
+# No Finder window at a case start: 26 Dec, a test Mac had "Downloads" and
+# "Recents" open after a reset (Finder opened again shows Recents by itself).
+# Run last, after Freefall is open again: close every window, a few times
+# since a window can appear late, and quit Finder if one still holds.
+# scripts/e2e/local.py fails the case as harness if any Finder window is open.
+# A Finder text field still focused once its windows are closed: Finder is quit
+# and opened again, which drops the field. 26 Dec, a bisect leg: after
+# real-045-hidden-files pressed cmd+shift+period six times, every later reset
+# left a focused Finder AXTextField, and the 78 cases after it failed as
+# harness at the start (scripts/e2e/local.py check_finder_after_reset).
+finder_unfocused() {
+  local py="$HOME/freefall/.venv/bin/python" state
+  [ -x "$py" ] || return 0
+  state=$(/usr/bin/perl -e 'alarm 15; exec @ARGV' "$py" "$(dirname "$0")/finder_sheet.py" 2>/dev/null | tail -n 1)
+  case "$state" in *'"focus": "AXTextField"'* | *'"focus": "AXTextArea"'*) ;; *) return 0 ;; esac
+  /usr/bin/perl -e 'alarm 8; exec @ARGV' /usr/bin/osascript -e 'tell application "Finder" to quit' >/dev/null 2>&1
+  for _ in $(seq 1 20); do pgrep -x Finder >/dev/null || break; sleep 0.25; done
+  pgrep -x Finder >/dev/null && pkill -9 -x Finder
+  open -g -a Finder
+  for _ in $(seq 1 20); do pgrep -x Finder >/dev/null && break; sleep 0.25; done
+  sleep 1
+  /usr/bin/perl -e 'alarm 8; exec @ARGV' /usr/bin/osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1
+  echo "local_reset.sh: a Finder text field was focused after the reset: quit Finder and opened it again" >&2
+  true
+}
+
+finder_closed() {
+  local n
+  for _ in 1 2 3; do
+    /usr/bin/perl -e 'alarm 8; exec @ARGV' /usr/bin/osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1
+    sleep 0.5
+    n=$(/usr/bin/perl -e 'alarm 8; exec @ARGV' /usr/bin/osascript -e 'tell application "Finder" to count Finder windows' 2>/dev/null)
+    [ "${n:-0}" = 0 ] && return 0
+  done
+  finder_no_sheet
+  true
+}
+
+# Freefall's own data at a case start, as on a fresh install: no Recent list
+# (Application Support/Freefall/history.json) and no memory (~/.freefall/
+# memory.json, sent to the model with each request). 26 Dec, a test Mac held a
+# 233 KB history and a memory of earlier cases' tasks. Freefall is quit by
+# now (quit_all) and reads both at its launch. Its settings, brain.json and
+# keys stay. The pointer goes to a fixed spot (helpers/case_start.py --park):
+# it places the pill and picks the screen the command box opens on.
+# scripts/e2e/local.py checks all three after the reset.
+freefall_fresh() {
+  rm -f "$HOME/Library/Application Support/Freefall/history.json" "$HOME/.freefall/memory.json"
+  pointer_park
+}
+
+pointer_park() {
+  local py="$HOME/freefall/.venv/bin/python"
+  [ -x "$py" ] || return 0
+  /usr/bin/perl -e 'alarm 10; exec @ARGV' "$py" "$(dirname "$0")/case_start.py" --park >/dev/null 2>&1
+  true
+}
+
+# Calculator (macOS 26) keeps its last input, result and expression in its
+# preferences (RestoreInputValue, LastResultValue, and on macOS 26.6.2
+# RestoreResultValue) and its history in its store, and shows them at the
+# next launch: real-002, 003 and 072 started on the last run's "...+2,262+4"
+# and never showed the number alone. Every case starts at 0 with no history,
+# as on a fresh install. The base never saved this container, so it is
+# cleared here rather than copied back. Deleting the first two left
+# RestoreResultValue "6×3", and Calculator reopened on 6×3 = 18 (real-002 in
+# the gate comparison runs; reproduced on a test Mac, 27 Dec): every Restore* and
+# LastResult* key goes, and none may be left after (quit_all has killed
+# Calculator, so nothing writes them again before the next launch).
+calculator_keys() {
+  defaults read com.apple.calculator 2>/dev/null | sed -nE 's/^ *((Restore|LastResult)[A-Za-z]*) = .*/\1/p'
+}
+
 calculator_fresh() {
-  defaults delete com.apple.calculator RestoreInputValue >/dev/null 2>&1
-  defaults delete com.apple.calculator LastResultValue >/dev/null 2>&1
+  local key left
+  for key in RestoreInputValue RestoreResultValue LastResultValue $(calculator_keys); do
+    defaults delete com.apple.calculator "$key" >/dev/null 2>&1
+  done
   rm -f "$HOME/Library/Containers/com.apple.calculator/Data/Library/Application Support/default.store"*
+  left=$(calculator_keys | tr '\n' ' ')
+  if [ -n "$left" ]; then
+    echo "local_reset.sh: Calculator still keeps ${left% } after the reset" >&2
+    return 1
+  fi
+  true
+}
+
+# Safari's "Allow JavaScript from Apple Events" (Develop settings) is on at
+# every case start, on every box: the web_probe checks read the page with
+# do JavaScript, which fails with it off. 26 Dec it was off on one test Mac and on
+# on another, so the same case could pass on one box and not the other.
+# Safari is quit by now (quit_all); it reads the setting at its launch.
+# scripts/e2e/local.py checks it before each web case (helpers/web_probe.py).
+safari_js_on() {
+  defaults write com.apple.Safari AllowJavaScriptFromAppleEvents -bool true >/dev/null 2>&1
   true
 }
 
@@ -147,6 +341,7 @@ server_drafts_clear() {
 case "${1:-}" in
   save)
     quit_all
+    safari_js_on
     mkdir -p "$base/files" "$base/defaults"
     : > "$base/absent"
     for d in "${dirs[@]}"; do
@@ -167,6 +362,7 @@ case "${1:-}" in
   restore)
     [ -f "$base/saved_at" ] || { echo "local_reset.sh: no base state: run local_reset.sh save once after seeding" >&2; exit 1; }
     quit_all
+    code_gone || exit 1
     server_drafts_clear || exit 1
     # The last case's project files as it left them (the editor cases'
     # end state), kept with its run logs below.
@@ -191,12 +387,26 @@ case "${1:-}" in
       done
       defaults import "$dom" "$base/defaults/$dom.plist"
     done
+    screenshot_ui_gone
+    # The Dock, Finder, the menu bar clock and the appearance keep what they
+    # read at launch: the screen showed the last case's goal (Dock on the
+    # left, dark mode) while the files said the base. Restart them, set the
+    # appearance, read it all back; a mismatch fails the reset.
+    bash "$HOME/E2E/helpers/live_defaults.sh" all || exit 1
     code_user="$HOME/Library/Application Support/Code/User"
     [ -d "$code_user" ] && /usr/bin/python3 -c "$CODE_NO_RESTORE_PY" "$code_user/settings.json"
     # Unsaved files an earlier case left: VS Code restores them into its empty
     # window whatever restoreWindows says (main.py was open at editor-002's start).
     rm -rf "${HOME:?}/Library/Application Support/Code/Backups"
-    calculator_fresh
+    # The editor cases' file as the seed wrote it: a failed case's typed text
+    # was never saved, and nothing may write it back.
+    cfg="Projects/hello/config.json"
+    if [ -f "$base/files/$cfg" ] && ! cmp -s "$base/files/$cfg" "$HOME/$cfg"; then
+      echo "local_reset.sh: ~/$cfg differs from the base after the restore" >&2
+      exit 1
+    fi
+    calculator_fresh || exit 1
+    safari_js_on
     calaccessd_start
     # The last case's run logs stay readable after the run, in E2E/archive.
     if [ -n "$(ls -A "$HOME/E2E/runs" "$HOME/E2E/app-runs" 2>/dev/null)" ]; then
@@ -207,6 +417,7 @@ case "${1:-}" in
     rm -rf "${HOME:?}/E2E/runs" "${HOME:?}/E2E/app-runs" "${HOME:?}/E2E/spool"
     mkdir -p "$HOME/E2E/runs" "$HOME/E2E/app-runs" "$HOME/E2E/spool"
     printf '' | pbcopy
+    freefall_fresh
     # The app is running and idle at the start of every case, as after a login:
     # ready once its session with the brain is open (the brain's session log
     # appears in E2E/app-runs), or after 30 s.
@@ -218,6 +429,9 @@ case "${1:-}" in
       done
     fi
     sleep 2
+    finder_closed
+    finder_unfocused
+    pointer_park
     true
     ;;
   *)

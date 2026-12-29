@@ -358,6 +358,10 @@ pub struct AxElements {
     /// (`privacy::gate_table`), never a target. Sent with `elements`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offscreen: Option<Vec<AxElement>>,
+    /// When the read behind `elements` finished (session clock, as a
+    /// frame's `captured`). Sent with `elements`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_t: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -365,6 +369,9 @@ pub struct AxResult {
     pub query_id: String,
     pub app: Option<String>,
     pub elements: Vec<AxElement>,
+    /// Private capture mask, one `[x, y, width, height]` per target window in frame pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub windows: Option<Vec<[u32; 4]>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame: Option<[u32; 2]>,
 }
@@ -387,11 +394,22 @@ pub struct SessionCreated {
     /// Speech-to-text runs on this computer. Absent from older brains.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_local: Option<bool>,
+    /// Outside Live, no frame or app text leaves the brain's computer: its
+    /// planner, safety check and pointer run there. Absent from older brains;
+    /// anything but `true` counts as "may leave" (a garbled value too).
+    #[serde(default, deserialize_with = "lenient_bool", skip_serializing_if = "Option::is_none")]
+    pub screen_local: Option<bool>,
     /// The brain's answer to the owner proof: HMAC-SHA256(token,
     /// "freefall owner brain\n" + nonce). Absent when no proof was asked or
     /// the brain holds no token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_proof: Option<String>,
+}
+
+/// A boolean that never fails the message: `true` and `false` as sent, any
+/// other value (a string, a number, null) as absent.
+fn lenient_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    Ok(Value::deserialize(d)?.as_bool())
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -482,6 +500,10 @@ pub struct TaskUpdated {
     pub task_id: Value,
     pub state: String,
     pub title: String,
+    /// "user" for a task the user started, "model" for one the model added.
+    /// Missing from older brains.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 /// A decoded brain event. Events this skeleton does not act on stay `Other`.
@@ -604,6 +626,24 @@ mod tests {
                 assert!(!serde_json::to_string(&c.cmds[1]).unwrap().contains("activate"));
             }
             other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn screen_local_is_true_only_when_the_brain_says_true() {
+        let created = |extra: &str| -> SessionCreated {
+            let text = format!(r#"{{"type":"session.created","data":{{"session":"s","brain":"b"{extra}}}}}"#);
+            match BrainEvent::parse(&text).unwrap() {
+                BrainEvent::SessionCreated(c) => c,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(created(r#","screen_local":true"#).screen_local, Some(true));
+        assert_eq!(created(r#","screen_local":false"#).screen_local, Some(false));
+        assert_eq!(created("").screen_local, None, "an older brain");
+        for garbled in [r#""true""#, "1", "null", "{}"] {
+            let c = created(&format!(r#","screen_local":{garbled}"#));
+            assert_eq!(c.screen_local, None, "{garbled}");
         }
     }
 }

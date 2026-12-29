@@ -1,0 +1,52 @@
+{
+  "id": "real-344-merge-windows",
+  "goal": "move the Berlin tab into the same window as the Paris tab",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "multi-window"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://en.wikipedia.org/wiki/Paris"
+            ],
+            [
+              "https://en.wikipedia.org/wiki/Berlin"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "chrome_windows": {
+      "windows_max": 1,
+      "together": [
+        "wiki/Paris",
+        "wiki/Berlin"
+      ]
+    }
+  },
+  "oracle": [
+    {
+      "chrome_act": {
+        "op": "merge"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null
+}

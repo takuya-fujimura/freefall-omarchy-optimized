@@ -63,8 +63,12 @@ public enum ElementContext {
 
     /// An unnamed control is listed when it has a tooltip or a named
     /// ancestor, so a pixel click on it can still be named for the gate.
-    public static func listsUnnamed(pressable: Bool, help: String, ancestor: String) -> Bool {
-        pressable && !(help.isEmpty && ancestor.isEmpty)
+    /// A text input is always listed, named or not: the body of a new, empty
+    /// note has no title, label, value or placeholder, and with no row for
+    /// it the planner pressed the disabled New Note button for ten turns
+    /// (case notes-002) while keyboard focus sat in that body.
+    public static func listsUnnamed(pressable: Bool, help: String, ancestor: String, textInput: Bool = false) -> Bool {
+        textInput || (pressable && !(help.isEmpty && ancestor.isEmpty))
     }
 
     /// A password field: never read, and nothing under it either.

@@ -14,6 +14,31 @@ from typing import AsyncIterator
 CHUNK_MS = 30
 
 
+def _mix_wav(data: bytes, channels: int, rate: int) -> bytes:
+    """Keep the normal average unless the channels cancel into near silence."""
+    from .utterance import heard_speech
+
+    samples = memoryview(data).cast("h")
+    frames = range(0, len(samples), channels)
+    mixed = array.array("h", (sum(samples[i : i + channels]) // channels for i in frames)).tobytes()
+    if not mixed or heard_speech(mixed, rate):
+        return mixed
+
+    # Choose once for the recording by total energy, keeping the first
+    # channel on a tie. A peak or a level change must not switch polarity.
+    energy = [sum(x * x for x in samples[c::channels]) for c in range(channels)]
+    loudest = max(range(channels), key=energy.__getitem__)
+    if not energy[loudest]:
+        return mixed
+    # Compare the sum before averaging so quiet or unused channels cannot
+    # trigger a fallback by dilution alone. Require at least 20 dB of loss.
+    residual = sum(sum(samples[i : i + channels]) ** 2 for i in frames)
+    if residual * 100 > energy[loudest]:
+        return mixed
+    selected = samples[loudest::channels].tobytes()
+    return selected if heard_speech(selected, rate) else mixed
+
+
 def read_wav(path: str | Path) -> tuple[bytes, int]:
     """Return (mono PCM16LE bytes, sample_rate). Reject incomplete frames before transcription."""
     with wave.open(str(path), "rb") as w:
@@ -30,12 +55,7 @@ def read_wav(path: str | Path) -> tuple[bytes, int]:
         # getnframes() rounds down. A further read stays inside the WAV data chunk.
         if w.readframes(1):
             raise ValueError("truncated PCM WAV: incomplete final frame")
-    if ch == 1:
-        return data, rate
-    samples = array.array("h")
-    samples.frombytes(data)
-    mono = array.array("h", (sum(samples[i : i + ch]) // ch for i in range(0, len(samples), ch)))
-    return mono.tobytes(), rate
+    return (data if ch == 1 else _mix_wav(data, ch, rate)), rate
 
 
 def write_wav(path: str | Path, pcm: bytes, rate: int) -> None:

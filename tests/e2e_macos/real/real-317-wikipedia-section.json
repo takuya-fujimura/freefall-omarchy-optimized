@@ -1,0 +1,67 @@
+{
+  "id": "real-317-wikipedia-section",
+  "goal": "open Wikipedia's article on Marie Curie and jump to the part about her death",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "multi-step"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://en.wikipedia.org/wiki/Main_Page"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "chrome_page": {
+      "url_re": [
+        "wikipedia\\.org/wiki/Marie_Curie",
+        "#.*(death|later_life|final)"
+      ]
+    }
+  },
+  "oracle": [
+    {
+      "chrome_act": {
+        "op": "open",
+        "url": "https://en.wikipedia.org/wiki/Marie_Curie#Death"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null,
+  "harness_yes": [
+    {
+      "reason": "presses Return"
+    },
+    {
+      "reason": "where Return may send",
+      "line": "return"
+    }
+  ],
+  "wrong": [
+    {
+      "chrome_act": {
+        "op": "open",
+        "url": "https://en.wikipedia.org/wiki/Marie_Curie"
+      }
+    }
+  ],
+  "check_note": "The section is matched by its anchor (death, later life); a TOC click puts it in the URL."
+}

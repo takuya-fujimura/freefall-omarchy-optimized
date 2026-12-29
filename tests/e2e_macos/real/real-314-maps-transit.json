@@ -1,0 +1,69 @@
+{
+  "id": "real-314-maps-transit",
+  "goal": "how do I get from Times Square to Central Park by public transport? show it in Google Maps",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "multi-step"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://www.google.com/maps"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "chrome_page": {
+      "url_re": [
+        "google\\.[a-z.]+/maps/dir/",
+        "times",
+        "central",
+        "!3e3"
+      ]
+    }
+  },
+  "oracle": [
+    {
+      "chrome_act": {
+        "op": "open",
+        "url": "https://www.google.com/maps/dir/Times+Square/Central+Park/data=!4m2!4m1!3e3"
+      }
+    }
+  ],
+  "timeout_s": 240,
+  "confirm": null,
+  "harness_yes": [
+    {
+      "reason": "presses Return"
+    },
+    {
+      "reason": "where Return may send",
+      "line": "return"
+    }
+  ],
+  "wrong": [
+    {
+      "chrome_act": {
+        "op": "open",
+        "url": "https://www.google.com/maps/dir/Times+Square/Central+Park/data=!4m2!4m1!3e0"
+      }
+    }
+  ],
+  "check_note": "!3e3 is transit in the directions URL (3e0 driving, 3e2 walking)."
+}

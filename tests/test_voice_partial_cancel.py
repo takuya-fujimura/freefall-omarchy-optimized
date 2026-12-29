@@ -83,7 +83,8 @@ def test_each_new_utterance_can_still_start_early():
                 yield SPEECH, RATE
                 yield SPEECH, RATE
                 await early.wait()
-                yield SILENCE, RATE
+                # Long enough for the adaptive end of speech (audio/vad.py).
+                yield SILENCE * 2, RATE
 
         pipe = VoicePipeline(
             FakeSTT("scroll"),

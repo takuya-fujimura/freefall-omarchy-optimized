@@ -17,7 +17,7 @@ import pytest
 from websockets.exceptions import ConnectionClosedOK
 from websockets.frames import Close
 
-from freefall.commands import Command, parse_line
+from freefall.commands import MAX_TYPE_CHARS, Command, parse_line
 from freefall.config import Config
 from freefall.providers import _http
 from freefall.providers.base import Frame, Message, Provider, ProviderError, ToolSpec
@@ -232,6 +232,43 @@ def test_action_to_lines_supported_actions(action, args, expected):
     for line in lines:
         parsed = parse_line(line, width=1280, height=800)
         assert isinstance(parsed, Command), f"failed to parse {line!r}: {parsed!r}"
+
+
+def _typed_text(lines):
+    chunks = []
+    for line in lines:
+        cmd = parse_line(line)
+        assert isinstance(cmd, Command) and cmd.verb == "type", line
+        chunks.append(cmd.args["text"])
+    return "".join(chunks)
+
+
+# Public #3301 (fix by luo6667 in public #3481): the text is cut into commands of
+# MAX_TYPE_CHARS, and a CRLF whose CR ends one command and whose LF starts the
+# next was typed as two line breaks.
+_EDGE = "x" * (MAX_TYPE_CHARS - 1)
+
+
+@pytest.mark.parametrize("action", ["type", "type_text_at"])
+@pytest.mark.parametrize(
+    ("text", "typed"),
+    [
+        (_EDGE + "\r\nnext", _EDGE + "\nnext"),  # one CRLF split across two type commands
+        (_EDGE + "\r\n\nnext", _EDGE + "\n\nnext"),  # a blank line after it stays
+        (_EDGE + "\r\n", _EDGE + "\n"),  # CR ends the text exactly at the limit
+        (_EDGE + "\rnext", _EDGE + "\nnext"),  # a lone CR at the cut
+        (_EDGE + "\r", _EDGE + "\n"),  # a lone CR as the last character
+        ("a\r\n" + "x" * (MAX_TYPE_CHARS - 4) + "\r\nc\r\n", "a\n" + "x" * (MAX_TYPE_CHARS - 4) + "\nc\n"),  # several
+        ("x" * (2 * MAX_TYPE_CHARS + 5), "x" * (2 * MAX_TYPE_CHARS + 5)),  # no line break at all
+    ],
+    ids=["crlf-split", "crlf-blank-line", "crlf-at-limit", "lone-cr-split", "lone-cr-last", "several-crlf", "no-break"],
+)
+def test_type_keeps_one_line_break_per_crlf_across_commands(action, text, typed):
+    lines = action_to_lines(action, {"text": text, "press_enter": True}, width=1280, height=800)
+    last = lines.pop()
+    assert last == "press return"
+    assert lines.count("press return") == 0
+    assert _typed_text(lines) == typed
 
 
 @pytest.mark.parametrize(

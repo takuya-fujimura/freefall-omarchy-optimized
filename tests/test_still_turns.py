@@ -65,7 +65,10 @@ def test_two_clicks_in_turn_on_a_still_screen_end_as_stuck(monkeypatch):
     assert result.status == "stuck"
     assert f"{STILL_TURNS_LIMIT} {STILL_STUCK}" in result.error
     assert len(seen) == STILL_TURNS_LIMIT
-    assert lines == ["click 10 10", "click 20 20", "click 10 10"]
+    # After two turns that changed nothing, recover.py tells the planner why
+    # and the third copy of `click 10 10` is skipped, not sent.
+    assert lines == ["click 10 10", "click 20 20"]
+    assert "No progress: your last turns ran click 10 10; click 20 20" in seen[-1][1]
     assert "changed nothing on screen" in result.stuck_reason
     # The turn before the last is told what happens next.
     assert "One more turn that changes nothing ends the task as stuck" in seen[-1][1]
@@ -147,7 +150,10 @@ def test_a_spoken_correction_starts_the_count_over(monkeypatch):
         if turn == 3:
             brain.add_utterance("no, the other one")
 
-    result, _, seen = run_turns(monkeypatch, [["click 10 10"], ["click 20 20"]] * 5, max_turns=10, on_turn=correct)
+    # Clicks at a new place every turn: recover.py would skip a copy of a
+    # click that changed nothing, and a skipped line never reaches on_turn.
+    turns = [[f"click {10 + 5 * i} 10"] for i in range(10)]
+    result, _, seen = run_turns(monkeypatch, turns, max_turns=10, on_turn=correct)
     assert result.status == "stuck" and len(seen) == 2 + STILL_TURNS_LIMIT
 
 
@@ -157,19 +163,21 @@ def test_a_takeover_starts_the_count_over(monkeypatch):
         if turn == 3:
             brain.interrupt("user input")
 
-    result, _, seen = run_turns(monkeypatch, [["click 10 10"], ["click 20 20"]] * 5, max_turns=10, on_turn=take_over)
+    turns = [[f"click {10 + 5 * i} 10"] for i in range(10)]  # as above: no copy for recover.py to skip
+    result, _, seen = run_turns(monkeypatch, turns, max_turns=10, on_turn=take_over)
     assert result.status == "stuck" and len(seen) == 3 + STILL_TURNS_LIMIT
 
 
-def test_a_refused_done_keeps_its_claim_marked_unverified(monkeypatch):
-    # The same say and done every turn, and step_done says not done: stuck,
-    # with the claim kept as unverified (as an unverified run's note is).
+def test_a_refused_done_keeps_its_claim_in_the_run_log_only(monkeypatch):
+    # The same say and done every turn, and step_done says not done: stuck.
+    # The claim stays out of what the user reads (it read as done, real-237).
     monkeypatch.setenv("FREEFALL_FAKE_ANSWERS", '{"risk": 0, "step_done": 0.1}')
     turn = ['say "Clearing it."', 'done "Cleared the inbox"']
     result, _, seen = run_turns(monkeypatch, [turn])
     assert result.status == "stuck" and len(seen) == STILL_TURNS_LIMIT + 1
-    assert result.summary == "Cleared the inbox"
-    assert result.stuck_reason.endswith("Not verified: Cleared the inbox")
+    assert result.claim == "Cleared the inbox" and "Cleared the inbox" not in result.summary
+    assert result.stuck_reason.endswith("The done it wrote was not accepted.")
+    assert "Cleared the inbox" not in result.stuck_reason
 
 
 @pytest.mark.usefixtures("unnamed_points_run")

@@ -14,9 +14,11 @@ string after the first colon (for "structured:openrouter:x/y" it is
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Literal, Protocol, Sequence, runtime_checkable
 
+from ..typed_text import scrub_secrets
 from ..types import Frame
 
 __all__ = [
@@ -27,6 +29,8 @@ __all__ = [
     "addressed_to_agent",
     "target",
     "step_done",
+    "lines_that_ran",
+    "lines_that_ran_text",
     "risk",
     "needs_replan",
     "MalformedDecision",
@@ -157,6 +161,37 @@ def step_done() -> Question:
         kind="predicate",
         instructions=("Looking at the latest screenshot, has the expected effect described in the text happened?"),
     )
+
+
+# The lines that ran, added to every done check's text (Brain._verify_done,
+# _early_done) so each decider judges the claim knowing what was done: a JSON
+# list of the run's last confirmed lines with their status, oldest first, as
+# the risk check's "Recent:" context already reads them.
+LINES_THAT_RAN = "\nLines that ran (oldest first): "
+LINES_THAT_RAN_LAST = 12
+
+
+def lines_that_ran_text(confirmed: Sequence[str]) -> str:
+    """The done check's "Lines that ran" part ("" when nothing ran). The done
+    line itself is left out: its claim is the text's "Expected effect". A
+    typed password, credential, payment value or card number shows as its
+    placeholder (typed_text.scrub_secrets): the text goes to the decider,
+    which may be an outside service."""
+    lines = [c for c in confirmed if not (c == "done" or c.startswith(("done ", "done(")))][-LINES_THAT_RAN_LAST:]
+    lines = [scrub_secrets(c) for c in lines]
+    return LINES_THAT_RAN + json.dumps(lines, ensure_ascii=False) if lines else ""
+
+
+def lines_that_ran(text: str) -> list[str]:
+    """The lines a done check's text carries (lines_that_ran_text), or []."""
+    at = text.find(LINES_THAT_RAN)
+    if at < 0:
+        return []
+    try:
+        lines, _ = json.JSONDecoder().raw_decode(text, at + len(LINES_THAT_RAN))
+    except ValueError:
+        return []
+    return [str(x) for x in lines] if isinstance(lines, list) else []
 
 
 def risk(levels: int = 5) -> Question:

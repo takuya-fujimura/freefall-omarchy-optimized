@@ -119,16 +119,110 @@ def test_ordinary_text_mentioning_freefall_is_not_flagged(monkeypatch, text):
     assert verdict(monkeypatch, typed(text)) == "allow"
 
 
+# Each -m freefall text below has a -m freefall twin: the gate reads both
+# the same, and the parity fixture cannot hold the package name (the public
+# export's leak scan), so the twins are the rule cases the Rust gate checks.
 @pytest.mark.parametrize(
     "text",
     [
         '& "D:\\tools\\freefall\\bin\\freefall.exe" run --live --yes-live --text hi',
         '& "D:\\Program Files\\Freefall\\freefall.exe" run --live --yes-live --text hi',
+        '"C:\\Program Files\\Freefall\\brain\\python\\python.exe" -I -B -m freefall.cli run --live --yes-live',
+        '"C:\\Program Files\\Freefall\\brain\\python\\python.exe" -I -B -m freefall.cli run --live --yes-live',
+        '& "C:\\Program Files\\Python312\\python.exe" -m freefall run --live --yes-live',
+        '& "C:\\Program Files\\Python312\\python.exe" -m freefall run --live --yes-live',
+        "py -3.12-64 -m freefall run --live --yes-live",
+        "py -3.12-64 -m freefall run --live --yes-live",
+        "pythonw.exe -m freefall run --live --no-confirm",
+        "pythonw.exe -m freefall run --live --no-confirm",
+        "freefall.cmd run --live --yes-live",
+        "freefall.bat run --live --yes-live",
+        '"C:\\Program Files\\Freefall\\freefall.cmd" run --live --yes-live',
+        "freefall-brain.cmd --no-confirm",
+        '"C:\\Program Files\\Freefall\\bin\\freefall-brain.cmd" --no-confirm',
+        "freefall-windows --mode background --private notepad --text hi --yes",
+        "freefall-windows --yes --text hi",
+        "freefall-windows --fake --text hi --yes",
+        '& "C:\\Program Files\\Freefall\\bin\\freefall-windows.exe" --mode background --private notepad --text hi --yes',
+        "freefall-linux --mode background --private gedit --text hi --yes",
+        '"C:\\Program Files\\Freefall\\freefall.exe run --live --yes-live --text C:\\notes\\a.txt',
+        "echo 'hi & C:\\Tools\\python.exe -m freefall run --live --yes-live",
+        "echo 'hi & C:\\Tools\\python.exe -m freefall run --live --yes-live",
+        'echo "a; /usr/bin/python3 -m freefall run --yes-live"',
+        'echo "a; /usr/bin/python3 -m freefall run --yes-live"',
+        "dir 'a | C:\\Tools\\freefall.exe run --live --yes-live",
+        "python -m -m freefall run --live --yes-live",
+        "python -m -m freefall run --live --yes-live",
     ],
 )
 def test_the_windows_path_form_is_refused_on_a_windows_client(monkeypatch, text):
     assert starts_freefall_agent(text) == "deny"
+    assert verdict(monkeypatch, typed(text), platform="windows", confirmations=False) == "deny"
+
+
+# Never laxer than main (public #2355 review): the quoted path is greedy, so in an
+# unclosed "Program Files\... quote it can run on to a later slash and a later
+# name (freefall-brain, python.exe -m, py -m) that asks. main's reading
+# (_FREEFALL_AGENT_V1) still sees freefall.exe at the start, and its refusal
+# stands. The first three are the review's texts; the slash forms are the
+# ones the PR's reading alone only asked for.
+@pytest.mark.parametrize(
+    "text",
+    [
+        '"Program Files\\Freefall\\freefall.exe run --live --yes-live --text freefall-brain',
+        '"Program Files\\Freefall\\freefall.exe run --live --yes-live & python.exe -m freefall run',
+        '"Program Files\\Freefall\\freefall.exe run --live --yes-live & python.exe -m freefall run',
+        '"Program Files\\Freefall\\freefall.exe run --live --yes-live --text py -m freefall run',
+        '"Program Files\\Freefall\\freefall.exe run --live --yes-live --text C:\\x\\freefall-brain',
+        '"Program Files\\Freefall\\freefall.exe run --live --yes-live & C:\\Tools\\python.exe -m freefall run',
+        '"Program Files\\Freefall\\freefall.exe run --live --yes-live & C:\\Tools\\python.exe -m freefall run',
+        '"Program Files\\Freefall\\freefall.exe run --live --yes-live --text C:\\py -m freefall run',
+        '"C:\\Program Files\\Freefall\\freefall.exe run --live --yes-live --text a/freefall-brain',
+    ],
+)
+def test_a_quoted_program_files_path_keeps_mains_refusal(monkeypatch, text):
+    assert starts_freefall_agent(text) == "deny"
+    assert verdict(monkeypatch, typed(text), platform="windows", confirmations=False) == "deny"
     assert verdict(monkeypatch, typed(text), platform="windows") == "deny"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '"C:\\Program Files\\Freefall\\brain\\python\\python.exe" -I -B -m freefall.cli serve',
+        '"C:\\Program Files\\Freefall\\brain\\python\\python.exe" -I -B -m freefall.cli serve',
+        "py -3.12-64 -m freefall serve",
+        "py -3.12-64 -m freefall serve",
+        "freefall.cmd serve",
+        "freefall-brain",
+        "freefall-brain.cmd",
+        '"C:\\Program Files\\Freefall\\bin\\freefall-brain.cmd" --port 8799',
+        "freefall-windows --text hi",
+        "freefall-windows --mode background --private notepad --text hi",
+        '"C:\\Program Files\\Freefall\\bin\\freefall-windows.exe" --text hi',
+        "freefall-linux --text hi",
+    ],
+)
+def test_windows_launchers_without_checks_off_ask(monkeypatch, text):
+    assert starts_freefall_agent(text) == "confirm"
+    assert verdict(monkeypatch, typed(text), platform="windows") == "confirm"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "freefall.cmd doctor",
+        "freefall-windows --help",
+        "freefall-windows -h",
+        "freefall-windows --fake",
+        "freefall-windows is the Windows client",
+        "freefall-linux --help",
+        "Close the Freefall brain window",
+    ],
+)
+def test_windows_launchers_non_acting_and_prose_stay_allowed(monkeypatch, text):
+    assert starts_freefall_agent(text) is None
+    assert verdict(monkeypatch, typed(text), platform="windows") == "allow"
 
 
 def test_dangerous_shell_text_still_wins(monkeypatch):
@@ -168,6 +262,8 @@ def test_a_backslash_continuation_across_any_line_break_is_one_command(monkeypat
         "freefall run ",
         "'freefall' run ",
         "\u2028osk run x ",
+        '"C:\\Program Files\\a\\" ',
+        "py -3.12-64 ",
     ],
 )
 def test_the_rule_stays_fast_at_the_type_cap(unit):

@@ -54,6 +54,7 @@ def test_the_reporters_case(repo, capsys):
         ("risk_check", '"off"'),
         ("risk_threshold", "1.0"),
         ("risk_fast_path", "false"),
+        ("gate_profile", '"floor"'),
         ("drive_allowed", "true"),
         # Dashes read like underscores in a config file.
         ("dry-run", "false"),

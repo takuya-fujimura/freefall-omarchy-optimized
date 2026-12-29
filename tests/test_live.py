@@ -368,6 +368,184 @@ def test_openai_dispatches_only_completed_function_calls():
     asyncio.run(run())
 
 
+def _openai_captions(messages, speak=False):
+    async def run():
+        backend = OpenAIRealtimeBackend(api_key="fixture", speak=speak)
+        # A final sentinel ends the scripted stream even when an old completion is ignored.
+        wire = [*messages, dict(type="error", error=dict(code="end"))]
+        backend._ws = Mock(recv=AsyncMock(side_effect=map(json.dumps, wire)))
+        session = Session(Config(provider="fake:scripted", decider="local", grounder=""), ws=AsyncMock())
+        agent = LiveAgent(session, backend, None, None)
+        try:
+            async for event in backend.events():
+                if event.kind == "error":
+                    break
+                await agent._on_event(event)
+        finally:
+            await session.close()
+        events = [json.loads(c.args[0]) for c in session.ws.send.await_args_list]
+        return [(e["data"]["text"], e["data"]["final"]) for e in events if e["type"] == "live.transcript"]
+
+    return asyncio.run(run())
+
+
+def _reply(text, *, audio=False, item="reply"):
+    part = dict(type="output_audio", transcript=text) if audio else dict(type="output_text", text=text)
+    return dict(type="message", id=item, role="assistant", status="completed", content=[part])
+
+
+@pytest.mark.parametrize("audio", [False, True], ids=["text", "speech"])
+@pytest.mark.parametrize(
+    "partial", ["I did send it.", "", "I did not send it."], ids=["missing-word", "no-delta", "intact"]
+)
+def test_openai_final_caption_recovers_the_completed_reply(audio, partial):
+    full = "I did not send it."
+    events = [dict(type="response.created", response=dict(id="current"))]
+    if partial:
+        kind = "response.output_audio_transcript.delta" if audio else "response.output_text.delta"
+        events.append(
+            dict(type=kind, response_id="current", item_id="reply", output_index=0, content_index=0, delta=partial)
+        )
+    events.append(
+        dict(type="response.done", response=dict(id="current", status="completed", output=[_reply(full, audio=audio)]))
+    )
+    expected = [(partial, False)] if partial else []
+    assert _openai_captions(events, speak=audio) == [*expected, (full, True)]
+
+
+@pytest.mark.parametrize("status", ["cancelled", "failed", "incomplete"])
+def test_openai_part_done_is_not_proof_of_a_successful_response(status):
+    events = [
+        dict(type="response.created", response=dict(id="current")),
+        dict(type="response.output_text.done", response_id="current", text="wrong"),
+        dict(type="response.done", response=dict(id="current", status=status, output=[_reply("wrong")])),
+    ]
+    assert _openai_captions(events) == []
+
+
+def test_openai_completion_without_an_id_finishes_the_active_caption():
+    events = [
+        dict(type="response.created", response=dict(id="current")),
+        dict(type="response.done", response=dict(status="completed", output=[_reply("answer")])),
+    ]
+    assert _openai_captions(events) == [("answer", True)]
+
+
+@pytest.mark.parametrize("cancelled_id", [None, "old"])
+def test_openai_cancelled_caption_stays_partial_before_the_next_reply(cancelled_id):
+    cancelled = dict(status="cancelled", output=[_reply("discard")])
+    if cancelled_id:
+        cancelled["id"] = cancelled_id
+    events = [
+        dict(type="response.created", response=dict(id="old")),
+        dict(type="response.output_text.delta", response_id="old", delta="partial"),
+        dict(type="response.done", response=cancelled),
+        dict(type="response.created", response=dict(id="new")),
+        dict(type="response.done", response=dict(id="new", status="completed", output=[_reply("fresh")])),
+    ]
+    assert _openai_captions(events) == [("partial", False), ("fresh", True)]
+
+
+def test_openai_late_completion_cannot_finish_the_active_caption():
+    events = [
+        dict(type="response.created", response=dict(id="current")),
+        dict(
+            type="response.output_text.delta",
+            response_id="current",
+            item_id="reply",
+            output_index=1,
+            content_index=0,
+            delta="a",
+        ),
+        dict(type="response.done", response=dict(id="old", status="completed", output=[_reply("old")])),
+        dict(
+            type="response.done",
+            response=dict(id="current", status="completed", output=[_reply("other", item="other"), _reply("answer")]),
+        ),
+    ]
+    assert _openai_captions(events) == [("a", False), ("answer", True)]
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        [_reply("one"), _reply("two", item="other")],
+        [dict(_reply("user"), role="user")],
+        [dict(_reply("partial"), status="incomplete")],
+        [dict(_reply("invalid"), content=[None])],
+    ],
+)
+def test_openai_does_not_guess_an_unmatched_caption(output):
+    events = [
+        dict(type="response.created", response=dict(id="current")),
+        dict(type="response.done", response=dict(id="current", status="completed", output=output)),
+    ]
+    assert _openai_captions(events) == []
+
+
+def test_openai_new_response_drops_superseded_words_and_ignores_old_cancellation():
+    events = [
+        dict(type="response.created", response=dict(id="old")),
+        dict(type="response.output_text.delta", response_id="old", delta="stale"),
+        dict(type="response.created", response=dict(id="new")),
+        dict(type="response.output_text.delta", response_id="new", delta="keep"),
+        dict(type="response.output_text.delta", response_id="old", delta="wrong"),
+        dict(type="response.done", response=dict(id="old", status="cancelled")),
+        dict(type="response.done", response=dict(id="new", status="completed", output=[])),
+    ]
+    assert _openai_captions(events) == [("stale", False), ("keep", False), ("keep", True)]
+
+
+@pytest.mark.parametrize("mismatch", [dict(item_id="other"), dict(output_index=1), dict(content_index=1)])
+def test_openai_preserves_deltas_when_the_completed_part_does_not_match(mismatch):
+    ref = dict(response_id="current", item_id="reply", output_index=0, content_index=0)
+    events = [
+        dict(type="response.created", response=dict(id="current")),
+        dict(type="response.output_text.delta", delta="keep", **(ref | mismatch)),
+        dict(type="response.done", response=dict(id="current", status="completed", output=[_reply("wrong")])),
+    ]
+    assert _openai_captions(events) == [("keep", False), ("keep", True)]
+
+
+def test_openai_stopped_reply_keeps_its_partial_caption_and_ends_the_turn():
+    # A stop or barge-in cancels the reply: its completed-looking output must not
+    # replace what was shown, and the next reply starts a fresh caption.
+    events = [
+        dict(type="response.created", response=dict(id="current")),
+        dict(
+            type="response.output_text.delta",
+            response_id="current",
+            item_id="reply",
+            output_index=0,
+            content_index=0,
+            delta="I did",
+        ),
+        dict(
+            type="response.done", response=dict(id="current", status="cancelled", output=[_reply("I did not send it.")])
+        ),
+        dict(type="response.created", response=dict(id="next")),
+        dict(
+            type="response.output_text.delta",
+            response_id="next",
+            item_id="r2",
+            output_index=0,
+            content_index=0,
+            delta="Okay",
+        ),
+        dict(type="response.done", response=dict(id="next", status="completed", output=[_reply("Okay.", item="r2")])),
+    ]
+    assert _openai_captions(events) == [("I did", False), ("Okay", False), ("Okay.", True)]
+
+
+def test_openai_done_without_an_id_still_ends_the_turn():
+    events = [
+        dict(type="response.created", response=dict(id="current")),
+        dict(type="response.output_text.delta", response_id="current", delta="hi"),
+        dict(type="response.done", response=dict(status="completed")),
+    ]
+    assert _openai_captions(events) == [("hi", False), ("hi", True)]
+
+
 def test_qwen_dispatches_on_arguments_done():
     b = QwenOmniBackend(api_key="k")
     call = dict(type="response.function_call_arguments.done", call_id="c1", name="say", arguments='{"text":"hi"}')
@@ -1653,3 +1831,30 @@ def test_live_start_error_hides_proxy_passwords_with_slash_or_at(monkeypatch, ca
     for text in (shown, log):
         assert "InvalidProxy" in text and "127.0.0.1:9" in text
         assert "Pr0xy" not in text and "S3cret" not in text, text
+
+
+def test_a_target_lookup_error_keeps_the_lines_that_ran_in_done():
+    # Public #3551: a line typed, then the next lookup raised. Without the
+    # typed line in done, a retry of the rest would type it a second time.
+    async def run():
+        s, _ = local_session()
+        s.ax_query = AsyncMock(side_effect=[TimeoutError("target lookup timed out"), FIXTURE])
+        s.live_act = AsyncMock(wraps=s.live_act)
+        await s.live_start()
+        try:
+            lines = ['type "Ada"', 'click @"Search button"']
+            async with asyncio.timeout(5):
+                await s.live._tool(LiveEvent("tool_call", call_id="a", name="act", args={"lines": lines}))
+                (_, first) = s.live.backend.results[-1]
+                assert first["ok"] is False and first["done"] == ['type "Ada" (ok, simulated)'], first
+                assert "timed out" in first["error"]
+                retry = lines[len(first.get("done", [])) :]
+                await s.live._tool(LiveEvent("tool_call", call_id="b", name="act", args={"lines": retry}))
+                (_, second) = s.live.backend.results[-1]
+                assert second["ok"] is True, second
+            sent = [c.args[0][0] for c in s.live_act.await_args_list]
+            assert sent == ['type "Ada"', "click 1200 568"]
+        finally:
+            await s.close()
+
+    asyncio.run(run())

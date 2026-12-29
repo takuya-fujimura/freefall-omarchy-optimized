@@ -1,0 +1,50 @@
+{
+  "id": "real-342-copy-to-notes",
+  "goal": "make a note with this docs page's title",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "cross-app",
+    "multi-step"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://docs.python.org/3/library/json.html"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "doc_text": {
+      "app": "Notes",
+      "re": [
+        "JSON encoder and decoder"
+      ]
+    }
+  },
+  "oracle": [
+    {
+      "doc_set": {
+        "app": "Notes",
+        "text": "json — JSON encoder and decoder"
+      }
+    }
+  ],
+  "timeout_s": 240,
+  "confirm": null
+}

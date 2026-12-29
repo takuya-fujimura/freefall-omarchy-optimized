@@ -66,15 +66,14 @@ _GEMINI_KEY_ALIASES: dict[str, str] = {
 }
 
 
+def _normalize_newlines(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def quote_arg(text: str) -> str:
     """Encode text as a double-quoted single-line argument for `commands.py`."""
     escaped = (
-        text.replace("\\", "\\\\")
-        .replace('"', '\\"')
-        .replace("\r\n", "\n")
-        .replace("\r", "\n")
-        .replace("\n", "\\n")
-        .replace("\t", "\\t")
+        _normalize_newlines(text).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t")
     )
     return f'"{escaped}"'
 
@@ -264,6 +263,9 @@ def action_to_lines(
             lines.append("press delete")
         text = data.get("text")
         if isinstance(text, str) and text:
+            # Normalize before splitting: a CRLF cut between two commands would
+            # otherwise be quoted as two line breaks.
+            text = _normalize_newlines(text)
             for idx in range(0, len(text), MAX_TYPE_CHARS):
                 lines.append(f"type {quote_arg(text[idx : idx + MAX_TYPE_CHARS])}")
         if data.get("press_enter"):

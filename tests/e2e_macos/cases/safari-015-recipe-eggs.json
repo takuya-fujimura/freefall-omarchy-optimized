@@ -1,6 +1,6 @@
 {
   "id": "safari-015-recipe-eggs",
-  "goal": "Open the recipes page on the test site and tell me how many eggs the pancakes need",
+  "goal": "Open the recipes page on the test site at 127.0.0.1:8080 and tell me how many eggs the pancakes need",
   "app": "Safari",
   "tags": [
     "safari",

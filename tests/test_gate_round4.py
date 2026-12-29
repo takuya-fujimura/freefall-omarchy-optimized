@@ -94,7 +94,9 @@ def test_a_report_naming_a_command_never_sent_is_ignored(monkeypatch):
 
 def test_a_report_naming_no_command_yet_counts(monkeypatch):
     lag(monkeypatch)
-    ran, asked = run(monkeypatch, [SEARCH], ['press return\ndone "x"\n'], focus=FIELD)
+    # Until the Return ran: it changes nothing on this fake screen, so the done
+    # after it is refused (public #1297) and a next turn's Return asks again.
+    ran, asked = run(monkeypatch, [SEARCH], ['press return\ndone "x"\n'], focus=FIELD, until_ran="press return")
     assert asked == [] and "press return" in ran
 
 

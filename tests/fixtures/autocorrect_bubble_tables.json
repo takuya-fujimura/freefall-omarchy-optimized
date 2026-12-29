@@ -1,0 +1,911 @@
+{
+ "_source": "Notes tables read after the last input of two Drive runs that typed a word at the end of a note while the macOS autocorrection bubble stayed open (element rows as the client sent them)",
+ "end_of_note": [
+  {
+   "role": "AXButton",
+   "x": 320,
+   "y": 146,
+   "w": 39,
+   "h": 46,
+   "label": "Add Folder",
+   "help": "Add folder"
+  },
+  {
+   "role": "AXButton",
+   "x": 359,
+   "y": 146,
+   "w": 39,
+   "h": 46,
+   "label": "Folders",
+   "help": "Hide folders"
+  },
+  {
+   "role": "AXMenuButton",
+   "x": 604,
+   "y": 146,
+   "w": 39,
+   "h": 46,
+   "label": "View Options",
+   "help": "Manage notes and views"
+  },
+  {
+   "role": "AXButton",
+   "x": 651,
+   "y": 146,
+   "w": 40,
+   "h": 46,
+   "label": "New Note",
+   "help": "Create a note"
+  },
+  {
+   "role": "AXButton",
+   "x": 958,
+   "y": 152,
+   "w": 34,
+   "h": 34,
+   "label": "Share"
+  },
+  {
+   "role": "AXMenuButton",
+   "x": 997,
+   "y": 152,
+   "w": 34,
+   "h": 34,
+   "label": "More"
+  },
+  {
+   "role": "AXButton",
+   "x": 1043,
+   "y": 152,
+   "w": 35,
+   "h": 34,
+   "label": "Search"
+  },
+  {
+   "role": "AXButton",
+   "x": 252,
+   "y": 162,
+   "w": 14,
+   "h": 14,
+   "help": "this button also has an action to zoom the window"
+  },
+  {
+   "role": "AXButton",
+   "x": 346,
+   "y": 192,
+   "w": 51,
+   "h": 17,
+   "title": "Upgrade",
+   "id": "_NS:94"
+  },
+  {
+   "role": "AXCell",
+   "x": 412,
+   "y": 201,
+   "w": 220,
+   "h": 50,
+   "id": "ICMNoteListCell",
+   "help": "Perform press or select Return to open note."
+  },
+  {
+   "role": "AXCell",
+   "x": 211,
+   "y": 209,
+   "w": 178,
+   "h": 29,
+   "label": "Notes, 5 notes"
+  },
+  {
+   "role": "AXTextArea",
+   "x": 664,
+   "y": 224,
+   "w": 392,
+   "h": 458,
+   "value": "Shopping list Shopping list eggs, bread, coffee milk"
+  },
+  {
+   "role": "AXCell",
+   "x": 412,
+   "y": 251,
+   "w": 220,
+   "h": 50,
+   "id": "ICMNoteListCell",
+   "help": "Perform press or select Return to open note."
+  },
+  {
+   "role": "AXButton",
+   "x": 696,
+   "y": 287,
+   "w": 9,
+   "h": 9,
+   "label": "close"
+  },
+  {
+   "role": "AXCell",
+   "x": 412,
+   "y": 301,
+   "w": 220,
+   "h": 50,
+   "id": "ICMNoteListCell",
+   "help": "Perform press or select Return to open note."
+  },
+  {
+   "role": "AXCell",
+   "x": 412,
+   "y": 351,
+   "w": 220,
+   "h": 49,
+   "id": "ICMNoteListCell",
+   "help": "Perform press or select Return to open note."
+  },
+  {
+   "role": "AXCell",
+   "x": 412,
+   "y": 400,
+   "w": 220,
+   "h": 50,
+   "id": "ICMNoteListCell",
+   "help": "Perform press or select Return to open note."
+  },
+  {
+   "role": "AXButton",
+   "x": 749,
+   "y": 146,
+   "w": 40,
+   "h": 46,
+   "label": "Format",
+   "help": "Choose a style to apply to text",
+   "enabled": false
+  },
+  {
+   "role": "AXButton",
+   "x": 789,
+   "y": 146,
+   "w": 35,
+   "h": 46,
+   "label": "Checklist",
+   "help": "Make a checklist",
+   "enabled": false
+  },
+  {
+   "role": "AXButton",
+   "x": 824,
+   "y": 146,
+   "w": 37,
+   "h": 46,
+   "label": "Table",
+   "help": "Add a table",
+   "enabled": false
+  },
+  {
+   "role": "AXMenuButton",
+   "x": 861,
+   "y": 146,
+   "w": 36,
+   "h": 46,
+   "label": "Media",
+   "help": "Add files, media, and more",
+   "enabled": false
+  },
+  {
+   "role": "AXStaticText",
+   "x": 401,
+   "y": 146,
+   "w": 203,
+   "h": 46,
+   "value": "Notes"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 401,
+   "y": 146,
+   "w": 203,
+   "h": 46,
+   "value": "5 notes"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 216,
+   "y": 193,
+   "w": 56,
+   "h": 15,
+   "id": "_NS:9",
+   "value": "On My Mac"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 656,
+   "y": 200,
+   "w": 420,
+   "h": 14,
+   "value": "December 28, 2026, 5:12 AM"
+  },
+  {
+   "role": "AXImage",
+   "x": 412,
+   "y": 213,
+   "w": 12,
+   "h": 11,
+   "id": "_NS:71"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 428,
+   "y": 211,
+   "w": 77,
+   "h": 16,
+   "id": "_NS:44",
+   "value": "Shopping list"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 237,
+   "y": 216,
+   "w": 125,
+   "h": 16,
+   "id": "_NS:11",
+   "value": "Notes"
+  },
+  {
+   "role": "AXImage",
+   "x": 412,
+   "y": 226,
+   "w": 12,
+   "h": 12,
+   "id": "_NS:55"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 428,
+   "y": 225,
+   "w": 42,
+   "h": 15,
+   "id": "_NS:16",
+   "value": "5:12 AM"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 475,
+   "y": 225,
+   "w": 144,
+   "h": 15,
+   "id": "_NS:35",
+   "value": "Shopping list eggs, bread, coffee milk"
+  },
+  {
+   "role": "AXImage",
+   "x": 412,
+   "y": 263,
+   "w": 12,
+   "h": 11,
+   "id": "_NS:71"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 428,
+   "y": 261,
+   "w": 51,
+   "h": 16,
+   "id": "_NS:44",
+   "value": "Old note"
+  },
+  {
+   "role": "AXImage",
+   "x": 412,
+   "y": 276,
+   "w": 12,
+   "h": 12,
+   "id": "_NS:55"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 428,
+   "y": 275,
+   "w": 34,
+   "h": 15,
+   "id": "_NS:16",
+   "value": "Friday"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 467,
+   "y": 275,
+   "w": 152,
+   "h": 15,
+   "id": "_NS:35",
+   "value": "Old note delete me later"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 659,
+   "y": 280,
+   "w": 31,
+   "h": 22,
+   "value": "Milk",
+   "enabled": false
+  },
+  {
+   "role": "AXStaticText",
+   "x": 428,
+   "y": 311,
+   "w": 69,
+   "h": 16,
+   "id": "_NS:44",
+   "value": "Packing list"
+  },
+  {
+   "role": "AXImage",
+   "x": 412,
+   "y": 312,
+   "w": 12,
+   "h": 12,
+   "id": "_NS:71"
+  },
+  {
+   "role": "AXImage",
+   "x": 412,
+   "y": 326,
+   "w": 12,
+   "h": 11,
+   "id": "_NS:55"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 428,
+   "y": 325,
+   "w": 34,
+   "h": 15,
+   "id": "_NS:16",
+   "value": "Friday"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 467,
+   "y": 325,
+   "w": 152,
+   "h": 15,
+   "id": "_NS:35",
+   "value": "Packing list passport, charger, socks"
+  },
+  {
+   "role": "AXImage",
+   "x": 412,
+   "y": 362,
+   "w": 12,
+   "h": 12,
+   "id": "_NS:71"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 428,
+   "y": 360,
+   "w": 34,
+   "h": 16,
+   "id": "_NS:44",
+   "value": "Ideas"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 428,
+   "y": 375,
+   "w": 34,
+   "h": 15,
+   "id": "_NS:16",
+   "value": "Friday"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 467,
+   "y": 375,
+   "w": 152,
+   "h": 15,
+   "id": "_NS:35",
+   "value": "Ideas A blog post about tea"
+  },
+  {
+   "role": "AXImage",
+   "x": 412,
+   "y": 376,
+   "w": 12,
+   "h": 11,
+   "id": "_NS:55"
+  },
+  {
+   "role": "AXImage",
+   "x": 412,
+   "y": 412,
+   "w": 12,
+   "h": 12,
+   "id": "_NS:71"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 428,
+   "y": 410,
+   "w": 84,
+   "h": 16,
+   "id": "_NS:44",
+   "value": "Meeting notes"
+  },
+  {
+   "role": "AXImage",
+   "x": 412,
+   "y": 425,
+   "w": 12,
+   "h": 12,
+   "id": "_NS:55"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 428,
+   "y": 424,
+   "w": 34,
+   "h": 16,
+   "id": "_NS:16",
+   "value": "Friday"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 467,
+   "y": 424,
+   "w": 152,
+   "h": 16,
+   "id": "_NS:35",
+   "value": "Meeting notes Agenda: budget review"
+  }
+ ],
+ "after_first_line": [
+  {
+   "role": "AXButton",
+   "x": 320,
+   "y": 146,
+   "w": 39,
+   "h": 46,
+   "label": "Add Folder",
+   "help": "Add folder"
+  },
+  {
+   "role": "AXButton",
+   "x": 359,
+   "y": 146,
+   "w": 39,
+   "h": 46,
+   "label": "Folders",
+   "help": "Hide folders"
+  },
+  {
+   "role": "AXMenuButton",
+   "x": 604,
+   "y": 146,
+   "w": 39,
+   "h": 46,
+   "label": "View Options",
+   "help": "Manage notes and views"
+  },
+  {
+   "role": "AXButton",
+   "x": 651,
+   "y": 146,
+   "w": 40,
+   "h": 46,
+   "label": "New Note",
+   "help": "Create a note"
+  },
+  {
+   "role": "AXButton",
+   "x": 958,
+   "y": 152,
+   "w": 34,
+   "h": 34,
+   "label": "Share"
+  },
+  {
+   "role": "AXMenuButton",
+   "x": 997,
+   "y": 152,
+   "w": 34,
+   "h": 34,
+   "label": "More"
+  },
+  {
+   "role": "AXButton",
+   "x": 1043,
+   "y": 152,
+   "w": 35,
+   "h": 34,
+   "label": "Search"
+  },
+  {
+   "role": "AXButton",
+   "x": 252,
+   "y": 162,
+   "w": 14,
+   "h": 14,
+   "help": "this button also has an action to zoom the window"
+  },
+  {
+   "role": "AXButton",
+   "x": 346,
+   "y": 192,
+   "w": 51,
+   "h": 17,
+   "title": "Upgrade",
+   "id": "_NS:94"
+  },
+  {
+   "role": "AXCell",
+   "x": 412,
+   "y": 201,
+   "w": 220,
+   "h": 50,
+   "id": "ICMNoteListCell",
+   "help": "Perform press or select Return to open note."
+  },
+  {
+   "role": "AXCell",
+   "x": 211,
+   "y": 209,
+   "w": 178,
+   "h": 29,
+   "label": "Notes, 5 notes"
+  },
+  {
+   "role": "AXTextArea",
+   "x": 664,
+   "y": 224,
+   "w": 392,
+   "h": 458,
+   "value": "Shopping list milk Shopping list eggs, bread, coffee"
+  },
+  {
+   "role": "AXCell",
+   "x": 412,
+   "y": 251,
+   "w": 220,
+   "h": 50,
+   "id": "ICMNoteListCell",
+   "help": "Perform press or select Return to open note."
+  },
+  {
+   "role": "AXButton",
+   "x": 696,
+   "y": 258,
+   "w": 9,
+   "h": 9,
+   "label": "close"
+  },
+  {
+   "role": "AXCell",
+   "x": 412,
+   "y": 301,
+   "w": 220,
+   "h": 50,
+   "id": "ICMNoteListCell",
+   "help": "Perform press or select Return to open note."
+  },
+  {
+   "role": "AXCell",
+   "x": 412,
+   "y": 351,
+   "w": 220,
+   "h": 49,
+   "id": "ICMNoteListCell",
+   "help": "Perform press or select Return to open note."
+  },
+  {
+   "role": "AXCell",
+   "x": 412,
+   "y": 400,
+   "w": 220,
+   "h": 50,
+   "id": "ICMNoteListCell",
+   "help": "Perform press or select Return to open note."
+  },
+  {
+   "role": "AXButton",
+   "x": 749,
+   "y": 146,
+   "w": 40,
+   "h": 46,
+   "label": "Format",
+   "help": "Choose a style to apply to text",
+   "enabled": false
+  },
+  {
+   "role": "AXButton",
+   "x": 789,
+   "y": 146,
+   "w": 35,
+   "h": 46,
+   "label": "Checklist",
+   "help": "Make a checklist",
+   "enabled": false
+  },
+  {
+   "role": "AXButton",
+   "x": 824,
+   "y": 146,
+   "w": 37,
+   "h": 46,
+   "label": "Table",
+   "help": "Add a table",
+   "enabled": false
+  },
+  {
+   "role": "AXMenuButton",
+   "x": 861,
+   "y": 146,
+   "w": 36,
+   "h": 46,
+   "label": "Media",
+   "help": "Add files, media, and more",
+   "enabled": false
+  },
+  {
+   "role": "AXStaticText",
+   "x": 401,
+   "y": 146,
+   "w": 203,
+   "h": 46,
+   "value": "Notes"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 401,
+   "y": 146,
+   "w": 203,
+   "h": 46,
+   "value": "5 notes"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 216,
+   "y": 193,
+   "w": 56,
+   "h": 15,
+   "id": "_NS:9",
+   "value": "On My Mac"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 656,
+   "y": 200,
+   "w": 420,
+   "h": 14,
+   "value": "December 28, 2026, 5:16 AM"
+  },
+  {
+   "role": "AXImage",
+   "x": 412,
+   "y": 213,
+   "w": 12,
+   "h": 11,
+   "id": "_NS:71"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 428,
+   "y": 211,
+   "w": 77,
+   "h": 16,
+   "id": "_NS:44",
+   "value": "Shopping list"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 237,
+   "y": 216,
+   "w": 125,
+   "h": 16,
+   "id": "_NS:11",
+   "value": "Notes"
+  },
+  {
+   "role": "AXImage",
+   "x": 412,
+   "y": 226,
+   "w": 12,
+   "h": 12,
+   "id": "_NS:55"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 428,
+   "y": 225,
+   "w": 42,
+   "h": 15,
+   "id": "_NS:16",
+   "value": "5:16 AM"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 475,
+   "y": 225,
+   "w": 144,
+   "h": 15,
+   "id": "_NS:35",
+   "value": "milk Shopping list eggs, bread, coffee"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 659,
+   "y": 252,
+   "w": 31,
+   "h": 21,
+   "value": "Milk",
+   "enabled": false
+  },
+  {
+   "role": "AXImage",
+   "x": 412,
+   "y": 263,
+   "w": 12,
+   "h": 11,
+   "id": "_NS:71"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 428,
+   "y": 261,
+   "w": 51,
+   "h": 16,
+   "id": "_NS:44",
+   "value": "Old note"
+  },
+  {
+   "role": "AXImage",
+   "x": 412,
+   "y": 276,
+   "w": 12,
+   "h": 12,
+   "id": "_NS:55"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 428,
+   "y": 275,
+   "w": 34,
+   "h": 15,
+   "id": "_NS:16",
+   "value": "Friday"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 467,
+   "y": 275,
+   "w": 152,
+   "h": 15,
+   "id": "_NS:35",
+   "value": "Old note delete me later"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 428,
+   "y": 311,
+   "w": 69,
+   "h": 16,
+   "id": "_NS:44",
+   "value": "Packing list"
+  },
+  {
+   "role": "AXImage",
+   "x": 412,
+   "y": 312,
+   "w": 12,
+   "h": 12,
+   "id": "_NS:71"
+  },
+  {
+   "role": "AXImage",
+   "x": 412,
+   "y": 326,
+   "w": 12,
+   "h": 11,
+   "id": "_NS:55"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 428,
+   "y": 325,
+   "w": 34,
+   "h": 15,
+   "id": "_NS:16",
+   "value": "Friday"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 467,
+   "y": 325,
+   "w": 152,
+   "h": 15,
+   "id": "_NS:35",
+   "value": "Packing list passport, charger, socks"
+  },
+  {
+   "role": "AXImage",
+   "x": 412,
+   "y": 362,
+   "w": 12,
+   "h": 12,
+   "id": "_NS:71"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 428,
+   "y": 360,
+   "w": 34,
+   "h": 16,
+   "id": "_NS:44",
+   "value": "Ideas"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 428,
+   "y": 375,
+   "w": 34,
+   "h": 15,
+   "id": "_NS:16",
+   "value": "Friday"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 467,
+   "y": 375,
+   "w": 152,
+   "h": 15,
+   "id": "_NS:35",
+   "value": "Ideas A blog post about tea"
+  },
+  {
+   "role": "AXImage",
+   "x": 412,
+   "y": 376,
+   "w": 12,
+   "h": 11,
+   "id": "_NS:55"
+  },
+  {
+   "role": "AXImage",
+   "x": 412,
+   "y": 412,
+   "w": 12,
+   "h": 12,
+   "id": "_NS:71"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 428,
+   "y": 410,
+   "w": 84,
+   "h": 16,
+   "id": "_NS:44",
+   "value": "Meeting notes"
+  },
+  {
+   "role": "AXImage",
+   "x": 412,
+   "y": 425,
+   "w": 12,
+   "h": 12,
+   "id": "_NS:55"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 428,
+   "y": 424,
+   "w": 34,
+   "h": 16,
+   "id": "_NS:16",
+   "value": "Friday"
+  },
+  {
+   "role": "AXStaticText",
+   "x": 467,
+   "y": 424,
+   "w": 152,
+   "h": 16,
+   "id": "_NS:35",
+   "value": "Meeting notes Agenda: budget review"
+  }
+ ]
+}

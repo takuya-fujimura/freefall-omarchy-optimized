@@ -11,6 +11,7 @@ import Testing
 
     func executor(_ mode: InputMode, target: String? = nil, opens: Opens) -> Executor {
         let e = Executor(mode: mode, targetApp: target)
+        e.frontApp = { nil }  // never the test Mac's own front app
         e.resolveOpen = { name in
             switch name.lowercased() {
             case "safari": return .app(path: "/Applications/Safari.app")
@@ -24,6 +25,15 @@ import Testing
             return nil
         }
         return e
+    }
+
+    @Test func onlyAnOpenThatTimedOutMayHaveHappened() {
+        for (error, via) in [("open_timeout", "workspace"), ("open_failed", "none")] {
+            let e = executor(.drive, opens: Opens())
+            e.performOpen = { _, _ in error }
+            let out = e.execute(.open(target: "https://example.com"), mapping: nil)
+            #expect(!out.ok && out.error == error && out.via == via)
+        }
     }
 
     @Test func webAndDraftUseOnlyTheWorkspace() throws {
@@ -41,6 +51,28 @@ import Testing
             #expect(result.ok && opens.calls.count == count + 1 && drive.postedCount == 0)
             #expect(opens.calls.last?.0 == .link(url: url, browser: nil))
             #expect(opens.calls.last?.1 == true)
+        }
+    }
+
+    /// Drive: a link or a draft names the app it was handed to, so the brain
+    /// waits for a report naming that app before keys, never taking the app
+    /// still in front for it. Not running (yet): nothing is named.
+    @Test func driveLinksNameTheAppTheyWereHandedTo() {
+        for (address, handler, name) in [("https://example.com", "/Applications/Browser.app", "Browser"),
+                                         ("mailto:a@example.com", "/System/Applications/Mail.app", "Mail")] {
+            let e = executor(.drive, opens: Opens())
+            e.defaultHandler = { _ in URL(fileURLWithPath: handler) }
+            e.runningPID = { $0 == handler ? 5151 : nil }
+            e.appName = { $0 == 5151 ? name : nil }
+            let out = e.execute(.open(target: address), mapping: nil)
+            #expect(out.ok && out.observed["opened_app"] == name)
+            e.runningPID = { _ in nil }
+            #expect(e.execute(.open(target: address), mapping: nil).observed["opened_app"] == nil)
+            let background = executor(.background, opens: Opens())
+            background.defaultHandler = { _ in URL(fileURLWithPath: handler) }
+            background.runningPID = { $0 == handler ? 5151 : nil }
+            background.appName = { _ in name }
+            #expect(background.execute(.open(target: address), mapping: nil).observed["opened_app"] == nil)
         }
     }
 
@@ -65,6 +97,162 @@ import Testing
         #expect(opens.calls.isEmpty)
         #expect(e.execute(command, mapping: nil).ok)
         #expect(opens.calls.first?.0 == .link(url: url, browser: browser))
+    }
+
+    @Test func webLinksOpenInTheBrowserTheTaskOpened() throws {
+        let opens = Opens()
+        let e = executor(.drive, opens: opens)
+        let safari = URL(fileURLWithPath: "/Applications/Safari.app")
+        e.isBrowser = { app, _ in app.lastPathComponent == "Safari.app" }
+        let page = try #require(URL(string: "https://de.wikipedia.org/wiki/One_Piece"))
+        // No browser opened in this task: the default browser.
+        #expect(e.execute(.open(target: page.absoluteString), mapping: nil).ok)
+        #expect(opens.calls.last?.0 == .link(url: page, browser: nil))
+        // open "Safari", then the page: Safari.
+        #expect(e.execute(.open(target: "Safari"), mapping: nil).ok)
+        #expect(e.execute(.open(target: page.absoluteString), mapping: nil).ok)
+        #expect(opens.calls.last?.0 == .link(url: page, browser: safari))
+        // Mail links keep their handler.
+        let mail = try #require(URL(string: "mailto:a@example.com"))
+        #expect(e.execute(.open(target: mail.absoluteString), mapping: nil).ok)
+        #expect(opens.calls.last?.0 == .link(url: mail, browser: nil))
+        // An app that is no browser, or a new task, gives the default back.
+        #expect(e.execute(.open(target: "FixtureApp"), mapping: nil).ok)
+        #expect(e.execute(.open(target: page.absoluteString), mapping: nil).ok)
+        #expect(opens.calls.last?.0 == .link(url: page, browser: nil))
+        #expect(e.execute(.open(target: "Safari"), mapping: nil).ok)
+        e.openedApp = nil
+        #expect(e.execute(.open(target: page.absoluteString), mapping: nil).ok)
+        #expect(opens.calls.last?.0 == .link(url: page, browser: nil))
+    }
+
+    /// A live run with Chrome in front: `open` of a YouTube URL went to the
+    /// default browser, Safari, and the task went on there. A web link goes
+    /// to the browser the task opened, else the browser in front, else the
+    /// default browser.
+    @Test func webLinksOpenInTheBrowserInFront() throws {
+        let opens = Opens()
+        let page = try #require(URL(string: "https://www.youtube.com/results?search_query=sourdough"))
+        let chrome = URL(fileURLWithPath: "/Applications/Google Chrome.app")
+        let safari = URL(fileURLWithPath: "/Applications/Safari.app")
+        let finder = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
+        for mode in [InputMode.drive, .background] {
+            let e = executor(mode, opens: opens)
+            e.isBrowser = { app, _ in app == chrome || app == safari }
+            e.frontApp = { chrome }
+            #expect(e.execute(.open(target: page.absoluteString), mapping: nil).ok)
+            #expect(opens.calls.last?.0 == .link(url: page, browser: chrome), "the browser in front")
+            e.frontApp = { finder }
+            #expect(e.execute(.open(target: page.absoluteString), mapping: nil).ok)
+            #expect(opens.calls.last?.0 == .link(url: page, browser: nil), "no browser in front: the default")
+            e.frontApp = { nil }
+            #expect(e.execute(.open(target: page.absoluteString), mapping: nil).ok)
+            #expect(opens.calls.last?.0 == .link(url: page, browser: nil))
+            // The browser this task opened still comes first.
+            e.frontApp = { chrome }
+            #expect(e.execute(.open(target: "Safari"), mapping: nil).ok)
+            #expect(e.execute(.open(target: page.absoluteString), mapping: nil).ok)
+            #expect(opens.calls.last?.0 == .link(url: page, browser: safari))
+            // A mail link keeps its handler.
+            e.openedApp = nil
+            let mail = try #require(URL(string: "mailto:a@example.com"))
+            #expect(e.execute(.open(target: mail.absoluteString), mapping: nil).ok)
+            #expect(opens.calls.last?.0 == .link(url: mail, browser: nil))
+        }
+        // A shared browser (Private mode) is still the only one.
+        let shared = executor(.drive, target: "Test Browser", opens: opens)
+        let bound = URL(fileURLWithPath: "/Applications/Test Browser.app")
+        shared.targetBrowser = { bound }
+        shared.frontApp = { chrome }
+        shared.isBrowser = { _, _ in true }
+        #expect(shared.execute(.open(target: page.absoluteString), mapping: nil).ok)
+        #expect(opens.calls.last?.0 == .link(url: page, browser: bound))
+    }
+
+    @Test func theOpenedBrowserEndsWithItsTask() {
+        let owner = ClientSession.linkBrowserOwner
+        // A new task starts without a remembered browser.
+        #expect(owner(nil, "1", "active") == ("1", true))
+        #expect(owner("1", "1", "active") == ("1", false))
+        // Another task ending leaves task 1's browser alone.
+        #expect(owner("1", "2", "done") == ("1", false))
+        #expect(owner("1", "2", "stopped") == ("1", false))
+        // Task 1 ending forgets it, so a later direct link uses the default.
+        #expect(owner("1", "1", "done") == (nil, true))
+        #expect(owner("1", "1", "stopped") == (nil, true))
+        // stopped, then active again with the same id, starts empty.
+        #expect(owner(nil, "1", "active") == ("1", true))
+        // Queued updates change nothing.
+        #expect(owner("1", "2", "queued") == ("1", false))
+    }
+
+    /// Public #3366: `open "Safari"`, then `open "<page>"` opened the page in
+    /// the default browser. Only the executor's existing API and the real
+    /// browser check, so it runs (and fails) on a build without the rule.
+    @Test func openSafariThenAPageOpensThePageInSafari() throws {
+        let opens = Opens()
+        let e = executor(.drive, opens: opens)
+        let page = try #require(URL(string: "https://de.wikipedia.org/wiki/One_Piece"))
+        #expect(e.execute(.open(target: "Safari"), mapping: nil).ok)
+        #expect(e.execute(.open(target: page.absoluteString), mapping: nil).ok)
+        #expect(opens.calls.last?.0 == .link(url: page, browser: URL(fileURLWithPath: "/Applications/Safari.app")))
+    }
+
+    /// Only a browser opened last takes the link: `open "Notes"`, then a page,
+    /// goes to the default browser, also right after Safari.
+    @Test func anAppThatIsNoBrowserLeavesLinksWithTheDefault() throws {
+        let opens = Opens()
+        let e = executor(.drive, opens: opens)
+        let resolve = e.resolveOpen
+        let notes = URL(fileURLWithPath: "/System/Applications/Notes.app")
+        e.resolveOpen = { $0.lowercased() == "notes" ? .app(path: notes.path) : resolve($0) }
+        let page = try #require(URL(string: "https://example.com/a"))
+        // The real check: Notes opens no web links.
+        #expect(!e.isBrowser(notes, page))
+        #expect(e.execute(.open(target: "Notes"), mapping: nil).ok)
+        #expect(e.execute(.open(target: page.absoluteString), mapping: nil).ok)
+        #expect(opens.calls.last?.0 == .link(url: page, browser: nil))
+        for last in ["Notes", "Downloads"] {
+            #expect(e.execute(.open(target: "Safari"), mapping: nil).ok)
+            #expect(e.execute(.open(target: last), mapping: nil).ok)
+            #expect(e.execute(.open(target: page.absoluteString), mapping: nil).ok)
+            #expect(opens.calls.last?.0 == .link(url: page, browser: nil))
+        }
+    }
+
+    /// Through the session's task updates: the browser task 1 opened is
+    /// forgotten when task 2 starts, when its task ends, and stays for more
+    /// updates of the same running task.
+    @MainActor @Test func theNextTaskDoesNotInheritTheOpenedBrowser() {
+        var cfg = SessionConfig()
+        cfg.mode = .drive
+        cfg.driveConsent = true
+        cfg.captureEnabled = false
+        let s = ClientSession(config: cfg)
+        let safari = URL(fileURLWithPath: "/Applications/Safari.app")
+        func update(_ id: String, _ state: String) {
+            s.handle(Envelope(type: EventType.taskUpdated, ts: 0,
+                              data: ["task_id": .string(id), "state": .string(state), "title": "open Safari"]))
+        }
+        func opened() -> URL? { s.work.sync { s.executor.openedApp } }
+        func openSafari() { s.work.sync { s.executor.openedApp = safari } }
+
+        update("1", "active")
+        openSafari()
+        update("1", "active")
+        update("2", "queued")
+        #expect(opened() == safari)
+        update("2", "active")
+        #expect(opened() == nil)
+        openSafari()
+        update("2", "done")
+        #expect(opened() == nil)
+        update("3", "active")
+        openSafari()
+        update("3", "stopped")
+        #expect(opened() == nil)
+        update("3", "active")
+        #expect(opened() == nil)
     }
 
     @Test func invalidLinksNeverReachTheWorkspace() {
@@ -279,7 +467,7 @@ import Testing
         }
         // Dry-run plans the scroll as OS events without posting any.
         let e = Executor(mode: .dryRun)
-        let m = Mapping(shotW: 128, shotH: 96, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 64, heightPt: 48, scale: 2))
+        let m = Mapping(shotW: 128, shotH: 96, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 128, heightPt: 96, scale: 1))
         let t0 = Date()
         let out = e.execute(CommandParser.parse("scroll 64 48 0 360")!.command!, mapping: m)
         #expect(out.ok && out.planned.contains { $0.kind == .scroll && $0.dy == -9 })

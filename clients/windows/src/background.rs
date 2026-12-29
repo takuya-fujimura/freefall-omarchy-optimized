@@ -9,6 +9,7 @@
 //! path. Posted messages do not change the keyboard state, so shortcuts with
 //! modifiers (ctrl+s) are refused here: they need drive mode.
 
+use freefall_client_core::backend::TypedCheck;
 use freefall_client_core::lines::Button;
 use freefall_client_core::plan::PlannedEvent;
 
@@ -264,41 +265,97 @@ fn unchanged_is_plausible(before: &FieldSnapshot, expected: &str) -> bool {
     }
 }
 
-/// Poll the target control's text after background typing (public #1155).
-/// The line counts as delivered as soon as the text differs from what it was
-/// before: autocomplete, autocorrect, a length limit or a mask may change what
-/// arrived, and a false "not delivered" invites the model to type it again.
-/// A field whose unchanged text a delivery could also explain passes.
+/// `observed.unverified` codes: why a typed line that went out could not be
+/// shown to have arrived (public #3454). Short codes, never field or typed text.
+pub mod unverified {
+    /// The control could not be read after typing (it went away, UIA failed).
+    pub const READ_FAILED: &str = "read_failed";
+    /// The control's UI thread did not answer, so its text could not settle.
+    pub const UI_THREAD_BUSY: &str = "ui_thread_busy";
+    /// The field already showed the typed text, so its unchanged text proves nothing.
+    pub const UNCHANGED: &str = "unchanged";
+    /// The text changed, but does not show what was typed (autocorrect, a length limit).
+    pub const TEXT_DIFFERS: &str = "text_differs";
+    /// The key target is no text control UIA can read (Edit, editable combo box, document).
+    pub const NOT_A_TEXT_CONTROL: &str = "not_a_text_control";
+    /// No UI Automation in this client, so nothing can be read back.
+    pub const NO_UIA: &str = "no_uia";
+    /// UIA names another process (or a restarted one) for the key target.
+    pub const OTHER_PROCESS: &str = "other_process";
+}
+
+/// Why a read-back cannot start on a password field: it is never read, and
+/// its line keeps no check (`observed` stays as before).
+pub const PASSWORD: &str = "password";
+
+/// Why the key target cannot be read back (`None`: it can): a password
+/// field, or no text control UIA reads.
+pub fn readback_refusal(control_type: i32, is_protected_field: bool) -> Option<&'static str> {
+    if is_protected_field {
+        Some(PASSWORD)
+    } else if !reads_back_control(control_type) {
+        Some(unverified::NOT_A_TEXT_CONTROL)
+    } else {
+        None
+    }
+}
+
+/// The check of a typed line whose read-back could not start for `why`:
+/// none for a password field (as before), unverified for anything else.
+pub fn check_without_readback(why: &'static str) -> Option<TypedCheck> {
+    (why != PASSWORD).then_some(TypedCheck::Unverified(why))
+}
+
+/// Poll the target control's text after background typing (public #1155,
+/// #3454). The line is verified once a fresh read shows the text changed and
+/// holds what was typed. A change that does not hold it (autocomplete that
+/// rewrote it, autocorrect, a length limit or a mask) is no drop, and a false
+/// "not delivered" invites the model to type it again, so it is unverified.
+/// A field whose unchanged text a delivery could also explain is unverified
+/// at once.
 ///
 /// Text unchanged for `READBACK_WAIT_MS` is what a dropped line (keys sent to
 /// the outer frame) looks like, but also what a busy UI thread looks like, so
 /// before failing `settle` waits for the control's thread to answer (a
 /// message sent to it is handled once it pumps again, just ahead of the keys
 /// still queued); the text then gets `READBACK_SETTLE_MS` more. A thread that
-/// does not answer cannot be checked: `Ok(())`, as when `read_after` yields
-/// `None` (the control is a password field, disappeared, or UIA cannot
-/// inspect it). Compares whole strings only, so no text is ever sliced. Error
-/// messages never include field or typed text.
+/// does not answer, or a read that fails (`read_after` yields `None`: the
+/// control disappeared, or UIA cannot inspect it), cannot be checked: the
+/// line is unverified, never verified. Only a read that worked and still
+/// shows the old text is an error. Compares whole strings only, so no text is
+/// ever sliced. Error messages never include field or typed text.
 pub fn verify_typed(
     before: &FieldSnapshot,
     expected: &str,
     read_after: &mut dyn FnMut() -> Option<String>,
     settle: &mut dyn FnMut() -> bool,
     sleep: &mut dyn FnMut(u64),
-) -> Result<(), String> {
-    if expected.is_empty() || unchanged_is_plausible(before, expected) {
-        return Ok(());
+) -> Result<TypedCheck, String> {
+    if expected.is_empty() {
+        return Ok(TypedCheck::Verified); // nothing was typed
+    }
+    if unchanged_is_plausible(before, expected) {
+        return Ok(TypedCheck::Unverified(unverified::UNCHANGED));
     }
     let before_text = normalize_newlines(&before.text);
-    let mut changed_within = |limit: u64| -> Option<bool> {
+    let typed = normalize_newlines(expected);
+    let shows = |after: &str| {
+        if after.contains(typed.as_str()) {
+            TypedCheck::Verified
+        } else {
+            TypedCheck::Unverified(unverified::TEXT_DIFFERS)
+        }
+    };
+    // None: the read failed. Some(None): unchanged for `limit`. Some(Some(t)): changed to t.
+    let mut changed_within = |limit: u64| -> Option<Option<String>> {
         let mut waited = 0u64;
         loop {
-            let after = read_after()?;
-            if normalize_newlines(&after) != before_text {
-                return Some(true);
+            let after = normalize_newlines(&read_after()?);
+            if after != before_text {
+                return Some(Some(after));
             }
             if waited >= limit {
-                return Some(false);
+                return Some(None);
             }
             let step = READBACK_STEP_MS.min(limit - waited);
             sleep(step);
@@ -306,15 +363,17 @@ pub fn verify_typed(
         }
     };
     match changed_within(READBACK_WAIT_MS) {
-        None | Some(true) => return Ok(()),
-        Some(false) => {}
+        None => return Ok(TypedCheck::Unverified(unverified::READ_FAILED)),
+        Some(Some(after)) => return Ok(shows(&after)),
+        Some(None) => {}
     }
     if !settle() {
-        return Ok(());
+        return Ok(TypedCheck::Unverified(unverified::UI_THREAD_BUSY));
     }
     match changed_within(READBACK_SETTLE_MS) {
-        None | Some(true) => Ok(()),
-        Some(false) => Err("type_not_delivered: the target control's text did not change; look at a new screenshot before typing it again".into()),
+        None => Ok(TypedCheck::Unverified(unverified::READ_FAILED)),
+        Some(Some(after)) => Ok(shows(&after)),
+        Some(None) => Err("type_not_delivered: the target control's text did not change; look at a new screenshot before typing it again".into()),
     }
 }
 
@@ -549,7 +608,7 @@ mod tests {
 
     /// Runs `verify_typed` over a fixed sequence of reads (the last repeats),
     /// with a UI thread that answers `settle`.
-    fn verify(before: &FieldSnapshot, expected: &str, reads: &[Option<&str>]) -> (Result<(), String>, u64) {
+    fn verify(before: &FieldSnapshot, expected: &str, reads: &[Option<&str>]) -> (Result<TypedCheck, String>, u64) {
         verify_settling(before, expected, reads, true)
     }
 
@@ -558,7 +617,7 @@ mod tests {
         expected: &str,
         reads: &[Option<&str>],
         answers: bool,
-    ) -> (Result<(), String>, u64) {
+    ) -> (Result<TypedCheck, String>, u64) {
         let mut i = 0;
         let mut waited = 0;
         let r = verify_typed(
@@ -587,11 +646,52 @@ mod tests {
 
         // Arrives on the second read: one step waited.
         let (r, waited) = verify(&snap("", None), "Hello", &[Some(""), Some("Hello")]);
-        assert!(r.is_ok());
+        assert_eq!(r, Ok(TypedCheck::Verified));
         assert_eq!(waited, READBACK_STEP_MS);
 
-        // Unreadable control (e.g. password field skipped): does not false-fail.
-        assert!(verify(&snap("", None), "Hello", &[None]).0.is_ok());
+        // A read that fails proves nothing: unverified, never a false failure.
+        assert_eq!(
+            verify(&snap("", None), "Hello", &[None]).0,
+            Ok(TypedCheck::Unverified(unverified::READ_FAILED))
+        );
+    }
+
+    /// Public #3454: Windows 11 Notepad's RichEditD2DPT is a document read
+    /// through TextPattern (the selection is known); classic Notepad's Edit
+    /// is read through ValuePattern (it is not).
+    #[test]
+    fn store_and_classic_notepad_controls_are_verified_only_when_the_text_shows() {
+        assert!(reads_back_control(control::DOCUMENT) && reads_back_control(control::EDIT));
+        assert_eq!(readback_refusal(control::DOCUMENT, false), None);
+        assert_eq!(readback_refusal(control::EDIT, false), None);
+        for before in [snap("beta", Some("")), snap("", None)] {
+            let after = format!("banana{}", before.text);
+            assert_eq!(verify(&before, "banana", &[Some(&after)]).0, Ok(TypedCheck::Verified));
+            let (r, _) = verify(&before, "banana", &[Some(before.text.as_str())]);
+            assert!(r.unwrap_err().starts_with("type_not_delivered: "));
+        }
+    }
+
+    /// Public #3454: no readable control (the frame, a pane, a browser's
+    /// window) or no UI Automation leaves the line unverified, never verified;
+    /// a password field is never read and keeps no check, as before.
+    #[test]
+    fn no_readable_control_is_unverified_and_a_password_field_keeps_no_check() {
+        assert_eq!(
+            readback_refusal(control::WINDOW, false),
+            Some(unverified::NOT_A_TEXT_CONTROL)
+        );
+        assert_eq!(readback_refusal(control::EDIT, true), Some(PASSWORD));
+        assert_eq!(readback_refusal(control::WINDOW, true), Some(PASSWORD));
+        for why in [
+            unverified::NOT_A_TEXT_CONTROL,
+            unverified::NO_UIA,
+            unverified::OTHER_PROCESS,
+            unverified::READ_FAILED,
+        ] {
+            assert_eq!(check_without_readback(why), Some(TypedCheck::Unverified(why)));
+        }
+        assert_eq!(check_without_readback(PASSWORD), None);
     }
 
     /// Review of public #1155: text that arrived but differs from what was
@@ -600,22 +700,28 @@ mod tests {
     /// model to type it again.
     #[test]
     fn verify_typed_accepts_changed_text_and_slow_threads() {
-        // Autocomplete appends a suggestion.
-        assert!(verify(&snap("", Some("")), "new y", &[Some("new york")]).0.is_ok());
-        // Autocorrect rewrites the typed word.
-        assert!(verify(&snap("I ", Some("")), "teh", &[Some("I the")]).0.is_ok());
+        // Autocomplete appends a suggestion: the typed text shows.
+        assert_eq!(
+            verify(&snap("", Some("")), "new y", &[Some("new york")]).0,
+            Ok(TypedCheck::Verified)
+        );
+        // Autocorrect rewrites the typed word: it arrived, but does not show as typed.
+        let differs = Ok(TypedCheck::Unverified(unverified::TEXT_DIFFERS));
+        assert_eq!(verify(&snap("I ", Some("")), "teh", &[Some("I the")]).0, differs);
         // EM_LIMITTEXT kept only part of it.
-        assert!(verify(&snap("", Some("")), "123456", &[Some("123")]).0.is_ok());
+        assert_eq!(verify(&snap("", Some("")), "123456", &[Some("123")]).0, differs);
         // A busy UI thread shows the text after 600 ms, inside the wait.
         let mut reads = vec![Some(""); 24];
         reads.push(Some("Hello"));
         let (r, waited) = verify(&snap("", None), "Hello", &reads);
-        assert!(r.is_ok());
+        assert_eq!(r, Ok(TypedCheck::Verified));
         assert_eq!(waited, 24 * READBACK_STEP_MS);
-        // Typing over a selection of the same text leaves the field as it was.
-        assert!(verify(&snap("abc", Some("abc")), "abc", &[Some("abc")]).0.is_ok());
+        // Typing over a selection of the same text leaves the field as it was:
+        // no failure, and no proof either.
+        let unchanged = Ok(TypedCheck::Unverified(unverified::UNCHANGED));
+        assert_eq!(verify(&snap("abc", Some("abc")), "abc", &[Some("abc")]).0, unchanged);
         // Selection unknown (ValuePattern only) and the field already held it.
-        assert!(verify(&snap("banana", None), "nan", &[Some("banana")]).0.is_ok());
+        assert_eq!(verify(&snap("banana", None), "nan", &[Some("banana")]).0, unchanged);
         assert_eq!(
             verify(&snap("abc", None), "x", &[Some("abc")]).1,
             READBACK_WAIT_MS + READBACK_SETTLE_MS
@@ -631,16 +737,19 @@ mod tests {
         let mut reads = vec![Some(""); polls + 2];
         reads.push(Some("Hello"));
         let (r, waited) = verify(&snap("", None), "Hello", &reads);
-        assert!(r.is_ok());
+        assert_eq!(r, Ok(TypedCheck::Verified));
         assert_eq!(waited, READBACK_WAIT_MS + 2 * READBACK_STEP_MS);
-        // A thread that does not answer cannot be checked: no false failure.
+        // A thread that does not answer cannot be checked: unverified, no false failure.
         let (r, waited) = verify_settling(&snap("", None), "Hello", &[Some("")], false);
-        assert!(r.is_ok());
+        assert_eq!(r, Ok(TypedCheck::Unverified(unverified::UI_THREAD_BUSY)));
         assert_eq!(waited, READBACK_WAIT_MS);
-        // The control vanishing during the settle wait is not a failure either.
+        // The control vanishing during the settle wait: a read that fails.
         let mut reads = vec![Some(""); polls + 1];
         reads.push(None);
-        assert!(verify(&snap("", None), "Hello", &reads).0.is_ok());
+        assert_eq!(
+            verify(&snap("", None), "Hello", &reads).0,
+            Ok(TypedCheck::Unverified(unverified::READ_FAILED))
+        );
     }
 
     /// Review of public #1155: the old check sliced at byte offsets that could
@@ -648,10 +757,9 @@ mod tests {
     #[test]
     fn verify_typed_never_panics_on_non_ascii_text() {
         // "für test" with "test" selected, type "best".
-        assert!(
-            verify(&snap("für test", Some("test")), "best", &[Some("für best")])
-                .0
-                .is_ok()
+        assert_eq!(
+            verify(&snap("für test", Some("test")), "best", &[Some("für best")]).0,
+            Ok(TypedCheck::Verified)
         );
         assert!(
             verify(&snap("für test", Some("test")), "best", &[Some("für test")])

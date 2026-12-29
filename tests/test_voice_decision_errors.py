@@ -21,8 +21,9 @@ def answer(probability):
 def run_file(tmp_path, monkeypatch, *decisions):
     _fake_capture(monkeypatch)
     path = tmp_path / "request.wav"
-    # 300 ms of voiced PCM and enough silence for the VAD to close each utterance.
-    speech = b"\x00\x20" * 4800 + bytes(19200)
+    # 300 ms of voiced PCM and enough silence for the VAD to close each
+    # utterance (1 s: past its adaptive end of speech, audio/vad.py).
+    speech = b"\x00\x20" * 4800 + bytes(32000)
     audio.write_wav(path, speech * len(decisions) or bytes(19200), 16_000)
     chunks = audio.wav_chunks
     monkeypatch.setattr(audio, "wav_chunks", lambda path, realtime: chunks(path, realtime=False))

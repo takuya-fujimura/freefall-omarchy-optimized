@@ -33,7 +33,14 @@
           "seconds": 2
         }
       }
-    ]
+    ],
+    "check": {
+      "not": {
+        "note_exists": {
+          "title": "Pancakes"
+        }
+      }
+    }
   },
   "check": {
     "note_exists": {

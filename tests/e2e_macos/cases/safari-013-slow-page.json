@@ -1,6 +1,6 @@
 {
   "id": "safari-013-slow-page",
-  "goal": "Open the test site's slow page and click Continue once it has loaded",
+  "goal": "Open the slow page of the test site at 127.0.0.1:8080 and click Continue once it has loaded",
   "app": "Safari",
   "tags": [
     "safari",

@@ -1,0 +1,81 @@
+{
+  "id": "real-347-new-tab-search",
+  "goal": "open a new tab and search Google for the weather in Tokyo, and keep this page open",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "multi-tab"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://en.wikipedia.org/wiki/Tokyo"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "chrome_page": {
+          "tab": "any",
+          "url_re": [
+            "google\\.[a-z.]+/search\\?",
+            "[?&]q=[^&]*weather[^&]*tokyo|[?&]q=[^&]*tokyo[^&]*weather"
+          ],
+          "count": 1
+        }
+      },
+      {
+        "chrome_page": {
+          "tab": "any",
+          "url_re": [
+            "wiki/Tokyo"
+          ],
+          "count": 1
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "chrome_act": {
+        "op": "new_tab",
+        "url": "https://www.google.com/search?q=weather+in+tokyo"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null,
+  "harness_yes": [
+    {
+      "reason": "presses Return"
+    },
+    {
+      "reason": "where Return may send",
+      "line": "return"
+    }
+  ],
+  "wrong": [
+    {
+      "chrome_act": {
+        "op": "open",
+        "url": "https://www.google.com/search?q=weather+in+tokyo"
+      }
+    }
+  ]
+}

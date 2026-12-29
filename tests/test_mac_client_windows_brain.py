@@ -22,7 +22,7 @@ from freefall.server.session import Session
 # What the Mac app sends in Background mode (SessionCreate in
 # app/Sources/FreefallCore/Protocol.swift, ClientSession.opened).
 MAC_APP_CREATE = {
-    "client": "Freefall.app/0.3",
+    "client": "Freefall.app/0.4",
     "displays": [{"id": 1, "width_pt": 1512, "height_pt": 982, "scale": 2, "origin": [0, 0]}],
     "modes": ["dry-run", "background"],
     "mode": "background",

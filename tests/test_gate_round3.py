@@ -28,7 +28,7 @@ from freefall.providers.fake import FakeProvider
 from freefall.safety.gate import SafetyGate
 
 from brain_host import as_brain_host
-from test_elements import client, payload
+from test_elements import as_drive, client, payload
 from test_server import send
 
 LOW = 0.1 * 4
@@ -60,6 +60,7 @@ async def replay(
     fail_after_refusal=False,
     until_ran=None,
     platform="macos",
+    mode="background",
 ):
     """Run a task; the fake planner writes `script` (a list: one entry per
     turn), risk scores 0.1, `focus` is the client's ax_focus before the
@@ -72,6 +73,8 @@ async def replay(
     ran, asked = [], []
     as_brain_host(monkeypatch, platform)
     async with client(decider="fake", platform=platform) as (ws, s):
+        if mode == "drive":
+            await as_drive(ws, s, monkeypatch)
         if elements:
             await send(ws, "ax.elements", **payload(*elements))
         if focus is not None:
@@ -158,7 +161,15 @@ def test_return_after_any_key_press_asks_with_an_old_report(monkeypatch, key):
 
 
 def test_a_lone_modifier_does_not_move_focus(monkeypatch):
-    ran, asked = run(monkeypatch, [SEARCH], ['hold shift\nrelease shift\npress return\ndone "x"\n'], focus=FIELD)
+    # Until the Return ran: it changes nothing on this fake screen, so the done
+    # after it is refused (public #1297) and a next turn's Return asks again.
+    ran, asked = run(
+        monkeypatch,
+        [SEARCH],
+        ['hold shift\nrelease shift\npress return\ndone "x"\n'],
+        focus=FIELD,
+        until_ran="press return",
+    )
     assert asked == [] and "press return" in ran
 
 
@@ -202,9 +213,19 @@ def test_every_line_break_in_typed_text_asks(brk):
     ],
 )
 def test_typing_under_held_modifiers_is_a_chord(monkeypatch, platform, script):
-    ran, asked = run(monkeypatch, [SEARCH], [script], focus=FIELD, platform=platform)
+    # Windows Background never holds a modifier (the test below): Drive there.
+    mode = "drive" if platform == "windows" else "background"
+    ran, asked = run(monkeypatch, [SEARCH], [script], focus=FIELD, platform=platform, mode=mode)
     assert len(asked) == 1 and asked[0].startswith("type ")
     assert not any(x.startswith("type ") for x in ran)
+
+
+@pytest.mark.parametrize(
+    "script", ['hold alt\ntype "s"\nrelease all\ndone "sent"\n', 'hold ctrl\ntype "x\\n"\nrelease all\ndone "sent"\n']
+)
+def test_windows_background_refuses_the_held_modifier_before_typing(monkeypatch, script):
+    ran, asked = run(monkeypatch, [SEARCH], [script], focus=FIELD, platform="windows")
+    assert asked == [] and not any(x.startswith(("hold", "type ")) for x in ran)
 
 
 def test_typing_under_shift_alone_runs(monkeypatch):

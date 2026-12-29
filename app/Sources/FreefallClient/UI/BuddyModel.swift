@@ -428,6 +428,21 @@ public final class BuddyModel: ObservableObject {
         flightRipples = false
     }
 
+    /// Drive: the pill was over a press point. The companion flies to
+    /// `corner` and waits there, clear of it, until `endPark` (the command
+    /// ended) or the next flight. No ripple: nothing is clicked there.
+    public func park(at corner: CGPoint) {
+        fly(to: corner)
+        flightRipples = false
+        holdUntil = Double.infinity
+    }
+
+    /// The command the companion parked for ended: it may follow again.
+    public func endPark() {
+        guard holdUntil == Double.infinity else { return }
+        holdUntil = nil
+    }
+
     /// Fly the tip to a global point; `then` runs 50 ms after landing (the click).
     public func fly(to target: CGPoint, then: (() -> Void)? = nil) {
         animationStarted.send()

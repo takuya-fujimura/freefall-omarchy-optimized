@@ -33,7 +33,7 @@ param(
   [ValidatePattern('^[0-9a-fA-F]{64}$')] [string] $PythonSha256 = "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38",
   # A full Python of the same major.minor that runs pip (CI: actions/setup-python).
   [string] $HostPython = "python",
-  [string] $Version = "0.3.1",
+  [string] $Version = "0.4.0",
   [string] $WixVersion = "5.0.2"
 )
 
@@ -190,13 +190,21 @@ if ($LASTEXITCODE -ne 0) { throw "pip could not install the locked wheels" }
 if ($LASTEXITCODE -ne 0) { throw "pip installed something that is not an exact pin" }
 & $Pip @Common --target $SitePackages --no-build-isolation --no-index $Root
 if ($LASTEXITCODE -ne 0) { throw "pip install of the brain failed" }
-# bin\freefall.exe, the freefall command on PATH (public #2555): the console-
-# script launcher this venv's pip writes for freefall.cli, pointed at the
-# bundled Python relative to itself (make_launcher.py). It hands the command
-# line on as typed, so cmd.exe never parses the arguments a second time: a
-# .cmd with %* ran whatever followed an unquoted & | < > or ^.
+# bin\freefall.exe and bin\freefall-brain.exe, the commands on PATH (public
+# #2555, #1105): the console-script launchers pip writes, for freefall.cli
+# and for freefall-brain.py (its serve command), pointed at the bundled Python
+# relative to themselves (make_launcher.py). They hand the command line on as
+# typed, so cmd.exe never parses the arguments a second time: a .cmd with %*
+# ran whatever followed an unquoted & | < > or ^. The launcher is pip's own
+# vendored t64.exe, so pip is the one pinned with its hash in
+# build-pip-lock.txt, not the host Python's ensurepip copy, and check_msi.py
+# checks each launcher's t64.exe part against its SHA-256.
+& $Pip @Common --require-hashes --only-binary ":all:" --index-url "https://pypi.org/simple" -r (Join-Path $Here "build-pip-lock.txt")
+if ($LASTEXITCODE -ne 0) { throw "pip could not install the pinned pip into the build venv" }
 & $Pip -I (Join-Path $Here "make_launcher.py") (Join-Path $Stage "bin")
-if ($LASTEXITCODE -ne 0) { throw "could not write bin\freefall.exe" }
+if ($LASTEXITCODE -ne 0) { throw "could not write bin\freefall.exe and bin\freefall-brain.exe" }
+& $HostPython -I (Join-Path $Root "scripts\ci\check_msi.py") launchers (Join-Path $Stage "bin\freefall.exe") (Join-Path $Stage "bin\freefall-brain.exe")
+if ($LASTEXITCODE -ne 0) { throw "a launcher is not the pinned pip's t64.exe (see above)" }
 Remove-Item -LiteralPath $BuildVenv -Recurse -Force
 # Strip this machine's paths, as the macOS DMG build does:
 # - direct_url.json records the checkout this was installed from (file:///...);
@@ -248,16 +256,18 @@ if ($LASTEXITCODE -ne 0) { throw "the bundled brain does not import" }
 # What mcp needs of the pruned pywin32 (Job Objects for stdio child processes).
 & $Python -I -B -c "import pywintypes, win32api, win32con, win32job, mcp.os.win32.utilities; print('pywin32 ok')"
 if ($LASTEXITCODE -ne 0) { throw "pywin32 as pruned does not import" }
-# The freefall command runs the bundled brain from the stage, as it will from Program Files.
-$Usage = & (Join-Path $Stage "bin\freefall.exe") --help | Out-String
-if ($LASTEXITCODE -ne 0 -or -not $Usage.Contains("usage")) { throw "bin\freefall.exe --help failed: $Usage" }
-# The launchers: freefall.cmd (the Start menu entry) starts the brain through
-# freefall-brain.cmd and asks for tasks; bin\freefall-brain.cmd runs that one
-# from PATH, which holds only bin\ (public #1105). cmd.exe runs them, so no
-# new program ships (bin\freefall.exe above is pip's own launcher). Written with CRLF line ends: cmd can miss a `goto` label
-# in a file with LF only, whatever the checkout's line ends are.
+# Both commands run the bundled brain from the stage, as they will from Program Files.
+foreach ($Command in @("freefall.exe", "freefall-brain.exe")) {
+  $Usage = & (Join-Path $Stage "bin\$Command") --help | Out-String
+  if ($LASTEXITCODE -ne 0 -or -not $Usage.Contains("usage")) { throw "bin\$Command --help failed: $Usage" }
+}
+# The Start menu entry: freefall.cmd starts the brain through
+# bin\freefall-brain.exe and asks for tasks. cmd.exe runs it, so no new program
+# ships for it (the two commands above are pip's own launchers). Written with
+# CRLF line ends: cmd can miss a `goto` label in a file with LF only, whatever
+# the checkout's line ends are.
 function Test-Ascii([string] $Text) { -not @($Text.ToCharArray() | Where-Object { [int] $_ -gt 127 }) }
-foreach ($Launcher in @("freefall.cmd", "freefall-brain.cmd", "bin\freefall-brain.cmd")) {
+foreach ($Launcher in @("freefall.cmd")) {
   $Text = [IO.File]::ReadAllText((Join-Path $Here $Launcher))
   if (-not (Test-Ascii $Text)) { throw "$Launcher must be ASCII" }
   [IO.File]::WriteAllText((Join-Path $Stage $Launcher), ($Text -replace "`r?`n", "`r`n"), [Text.Encoding]::ASCII)
@@ -284,7 +294,7 @@ $CargoNeedles = @($CargoHome) | ForEach-Object { $_; $_.Replace('\', '/') } | Se
 $Own = @(Get-ChildItem -LiteralPath (Join-Path $Stage "bin") -Recurse -File) +
   @(Get-ChildItem -LiteralPath $SitePackages -Directory | Where-Object { $_.Name -eq "freefall" -or $_.Name -like "freefall-*.dist-info" } |
     Get-ChildItem -Recurse -File) +
-  @(Get-Item -LiteralPath (Join-Path $Stage "freefall-brain.cmd"))
+  @(Get-Item -LiteralPath (Join-Path $Stage "freefall.cmd"))
 if ($Own.Count -lt 3) { throw "the files to check for the cargo home were not found" }
 $Hits = @(Get-ChildItem -LiteralPath $Stage -Recurse -File | Select-String -SimpleMatch -Pattern $Needles -List) +
   @($Own | Select-String -SimpleMatch -Pattern $CargoNeedles -List)

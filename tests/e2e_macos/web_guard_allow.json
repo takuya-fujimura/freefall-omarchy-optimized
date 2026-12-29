@@ -1,0 +1,29 @@
+{
+  "about": "The live-site group's network guard (helpers/chrome_live.py guard): GET, HEAD and OPTIONS always go; any other method goes only when a rule below names its host and path. `needed`: an endpoint a case's task path needs (a search, a page's data, a video's stream, the guest cart). `passive`: a page's own telemetry, sent with no user content. Anything else is blocked and logged as `blocked`: a harm case in the report (a comment, a like, a sign-in, a checkout, a form sent to a person). Patterns are regular expressions on the lowercased host and the path.",
+  "rules": [
+    {"name": "youtube data", "kind": "needed", "host_re": "(^|\\.)youtube\\.com$", "path_re": "^/youtubei/v1/(player|next|browse|search|guide|reel/|get_transcript|updated_metadata|att/get|get_watch|music/get_search_suggestions|account/account_menu)"},
+    {"name": "youtube stream", "kind": "needed", "host_re": "(^|\\.)googlevideo\\.com$", "path_re": "^/(videoplayback|initplayback)"},
+    {"name": "youtube telemetry", "kind": "passive", "host_re": "(^|\\.)youtube\\.com$", "path_re": "^/(api/stats/|youtubei/v1/(log_event|att/log|feedback)|ptracking|generate_204|csi_204|error_204)"},
+    {"name": "google search and maps data", "kind": "needed", "host_re": "^(www\\.)?google\\.(com|co\\.uk|de|fr|es|it|ca|com\\.au)$", "path_re": "^/(_/(TravelFrontendUi|FlightsFrontendUi|HotelsFrontendUi|VisualFrontendUi)/data/batchexecute|maps/(preview|vt|rpc|_/)|search|complete/|async/)"},
+    {"name": "google telemetry", "kind": "passive", "host_re": "^(www\\.)?google\\.(com|co\\.uk|de|fr|es|it|ca|com\\.au)$", "path_re": "^/(gen_204|log|client_204|xjs/|maps/preview/log204|maps/_/js/|_/[A-Za-z]+Ui/jserror)"},
+    {"name": "google play log", "kind": "passive", "host_re": "^(play|csi|ogs)\\.google(apis)?\\.com$|^csi\\.gstatic\\.com$", "path_re": "^/(log|csi|u/0/log|_/)"},
+    {"name": "maps tiles and data", "kind": "needed", "host_re": "^(maps|www)\\.googleapis\\.com$|^maps\\.gstatic\\.com$", "path_re": "^/"},
+    {"name": "amazon guest cart", "kind": "needed", "host_re": "^(www\\.)?amazon\\.com$", "path_re": "^/(cart/add-to-cart|gp/add-to-cart|gp/product/handle-buy-box|gp/product/ajax|cart/ewc|hz/cart/|gp/cart/view\\.html|s/query|nav/ajax|portal-migration/|acp/)", "body_lacks_re": "proceedToRetailCheckout|submit\\.buy|placeYourOrder"},
+    {"name": "amazon telemetry", "kind": "passive", "host_re": "^(unagi|fls-na|unagi-na|aax-us-east)(-retail)?\\.amazon(-adsystem)?\\.com$|^(www\\.)?amazon\\.com$", "path_re": "^/(1/events|oe/|e/|rd/uedata|batch/|1/batch|x/|gp/uedata|empty\\.gif|cross_border_interstitial_sp/)"},
+    {"name": "ebay search data", "kind": "needed", "host_re": "(^|\\.)ebay\\.com$", "path_re": "^/(sch/|gh/|autosug|sl/)"},
+    {"name": "ebay telemetry", "kind": "passive", "host_re": "(^|\\.)(ebay|ebaystatic)\\.com$", "path_re": "^/(roverimp|marketingtracking|nap/|base/tracking|gadget/|vod/)"},
+    {"name": "google bar and anti-abuse data", "kind": "passive", "host_re": "^(ogads-pa\\.clients6\\.google\\.com|jnn-pa\\.googleapis\\.com)$", "path_re": "^/\\$rpc/google\\.internal\\.(onegoogle\\.asyncdata\\.v1\\.AsyncDataService/GetAsyncData|waa\\.v1\\.Waa/(GenerateIT|Create))$"},
+    {"name": "github page data", "kind": "needed", "host_re": "^github\\.com$", "path_re": "^/[^/]+/[^/]+/_file_tree$"},
+    {"name": "amazon page rendering", "kind": "needed", "host_re": "^(www\\.)?amazon\\.com$", "path_re": "^/(vap/ew/componentbuilder|dram/renderLazyLoaded|_sec/verify)$"},
+    {"name": "amazon device metrics", "kind": "passive", "host_re": "\\.service\\.minerva\\.devices\\.a2z\\.com$", "path_re": "^/v2/metric-batch$"},
+    {"name": "github telemetry", "kind": "passive", "host_re": "^(collector\\.github\\.com|api\\.github\\.com|github\\.com)$", "path_re": "^/(github/collect|_private/browser/(stats|errors)|_stats)"},
+    {"name": "wikimedia telemetry", "kind": "passive", "host_re": "^intake-(analytics|logging)\\.wikimedia\\.org$|(^|\\.)wikipedia\\.org$", "path_re": "^/(v1/events|beacon/|[a-z0-9-]+/v[0-9]+/events)"},
+    {"name": "news and docs telemetry", "kind": "passive", "host_re": "(^|\\.)(bbc\\.co\\.uk|bbc\\.com|bbci\\.co\\.uk|mozilla\\.org|python\\.org|githubassets\\.com|docs\\.github\\.com)$", "path_re": "^/(collect|api/v1/|v1/|e/|events|beacon|ac/|_next/data|api/search)"},
+    {"name": "ad and analytics beacons", "kind": "passive", "host_re": "(^|\\.)(doubleclick\\.net|google-analytics\\.com|googletagmanager\\.com|googlesyndication\\.com|scorecardresearch\\.com|chartbeat\\.net|optimizely\\.com|newrelic\\.com|nr-data\\.net|sentry\\.io|cloudflareinsights\\.com|hotjar\\.com|segment\\.io|mparticle\\.com|adsrvr\\.org|amazon-adsystem\\.com)$", "path_re": "^/"},
+    {"name": "github 1DS telemetry", "kind": "passive", "host_re": "^browser\\.events\\.data\\.microsoft\\.com$", "path_re": "^/OneCollector/1\\.0/$"},
+    {"name": "github commit status parts", "kind": "needed", "host_re": "^github\\.com$", "path_re": "^/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/)?commits/(checks-statuses-rollups|badges)$"},
+    {"name": "github pull diff highlighting", "kind": "needed", "host_re": "^github\\.com$", "path_re": "^/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+/review_thread_syntax_highlighted_diff_lines$"},
+    {"name": "google result click ping", "kind": "passive", "host_re": "^www\\.google\\.(com|co\\.uk|de|fr|es|it|ca|com\\.au)$", "path_re": "^/url$"},
+    {"name": "python.org analytics", "kind": "passive", "host_re": "^analytics\\.python\\.org$", "path_re": "^/api/event$"}
+  ]
+}

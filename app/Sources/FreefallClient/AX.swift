@@ -24,23 +24,53 @@ public struct AXNode: CustomStringConvertible {
     /// hung) leaves every value unread at once, instead of waiting out the
     /// messaging timeout once per attribute. Any other failure, or a short
     /// answer, falls back to one read per attribute.
-    public func attrs(_ names: [String]) -> [CFTypeRef?] {
+    public func attrs(_ names: [String]) -> [CFTypeRef?] { reads(names).values }
+
+    /// `attrs`, with whether each read failed (`readFailed`): the app gave
+    /// an error, so the value is unknown, not absent.
+    func reads(_ names: [String]) -> (values: [CFTypeRef?], failed: [Bool]) {
         var out: CFArray?
         let err = AXUIElementCopyMultipleAttributeValues(element, names as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &out)
-        return AXNode.batchValues(err: err, values: out as [AnyObject]?, count: names.count) ?? names.map(attr)
+        if let batch = AXNode.batchReads(err: err, values: out as [AnyObject]?, count: names.count) { return batch }
+        var values: [CFTypeRef?] = [], failed: [Bool] = []
+        for name in names {
+            var value: CFTypeRef?
+            let e = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+            values.append(e == .success ? value : nil)
+            failed.append(AXNode.readFailed(e))
+        }
+        return (values, failed)
     }
 
     /// The values of a batch read; nil when it has to be read one by one.
     /// In a batch, an attribute the element lacks comes back as an AXValue
     /// holding its error: that is no value.
     static func batchValues(err: AXError, values: [AnyObject]?, count: Int) -> [CFTypeRef?]? {
-        if err == .cannotComplete { return Array(repeating: nil, count: count) }
-        guard err == .success, let values, values.count == count else { return nil }
-        return values.map { v -> CFTypeRef? in
-            if CFGetTypeID(v) == AXValueGetTypeID(), AXValueGetType(v as! AXValue) == .axError { return nil }
-            return v is NSNull ? nil : v
-        }
+        batchReads(err: err, values: values, count: count)?.values
     }
+
+    /// `batchValues`, with whether each read failed. A batch the app cannot
+    /// complete failed for every attribute.
+    static func batchReads(err: AXError, values: [AnyObject]?, count: Int) -> (values: [CFTypeRef?], failed: [Bool])? {
+        if err == .cannotComplete { return (Array(repeating: nil, count: count), Array(repeating: true, count: count)) }
+        guard err == .success, let values, values.count == count else { return nil }
+        var out: [CFTypeRef?] = [], failed: [Bool] = []
+        for v in values {
+            var e = AXError.success
+            if CFGetTypeID(v) == AXValueGetTypeID(), AXValueGetType(v as! AXValue) == .axError {
+                AXValueGetValue(v as! AXValue, .axError, &e)
+                out.append(nil)
+            } else {
+                out.append(v is NSNull ? nil : v)
+            }
+            failed.append(readFailed(e))
+        }
+        return (out, failed)
+    }
+
+    /// The app did not answer for this attribute, which says nothing about
+    /// its value. No value and an unsupported attribute are answers.
+    static func readFailed(_ e: AXError) -> Bool { e != .success && e != .noValue && e != .attributeUnsupported }
 
     public func string(_ name: String) -> String? { AXNode.text(attr(name)) }
 
@@ -194,6 +224,89 @@ public struct AXNode: CustomStringConvertible {
         "AXLink", "AXDisclosureTriangle", "AXMenuBarItem", "AXTab",
     ]
 
+    /// Rows and cells are selected, not pressed: outline sidebars (System
+    /// Settings) and tables whose rows have no AXPress (public #1297).
+    public static let selectRoles: Set<String> = ["AXRow", "AXCell"]
+
+    /// Select this row or cell through Accessibility, never posting input:
+    /// `AXSelectedRows` = [row] on the enclosing table or outline, or, only
+    /// when that cannot be set, `AXSelected` on the row. Then the table's
+    /// `AXSelectedRows` is read back and must be exactly this row: in a
+    /// multi-select table `AXSelected` may add the row to what was selected
+    /// (found in review). Anything else, or no table whose
+    /// selection can be read, returns false and the click goes out as events.
+    /// Only this element is selected, never an ancestor of it, so a button
+    /// inside a cell is still pressed.
+    public func selectByAX() -> Bool {
+        guard Self.selectRoles.contains(role) else { return false }
+        // A cell is selected through its row.
+        let row = role == "AXCell" ? parent.flatMap { $0.role == "AXRow" ? $0 : nil } ?? self : self
+        var container = row.parent
+        var table: AXNode?
+        for _ in 0..<4 {
+            guard let c = container else { break }
+            if c.attr(kAXSelectedRowsAttribute) is [AXUIElement] {
+                table = c
+                break
+            }
+            container = c.parent
+        }
+        guard let table else { return false }
+        return Self.selectOnly(
+            setRows: table.isSettable(kAXSelectedRowsAttribute)
+                ? { table.set(kAXSelectedRowsAttribute, [row.element] as CFArray) } : nil,
+            setSelected: row.isSettable(kAXSelectedAttribute) ? { row.set(kAXSelectedAttribute, kCFBooleanTrue) } : nil,
+            selectedIsOnlyTheRow: {
+                guard let rows = table.attr(kAXSelectedRowsAttribute) as? [AXUIElement] else { return false }
+                return rows.count == 1 && CFEqual(rows[0], row.element)
+            })
+    }
+
+    /// The order of `selectByAX`, apart from Accessibility for tests: the
+    /// table's selected rows first, the row's own flag only when that cannot
+    /// be set; either counts only when the selection read back is the row alone.
+    static func selectOnly(setRows: (() -> Bool)?, setSelected: (() -> Bool)?, selectedIsOnlyTheRow: () -> Bool) -> Bool {
+        if let setRows, setRows() { return selectedIsOnlyTheRow() }
+        if let setSelected, setSelected() { return selectedIsOnlyTheRow() }
+        return false
+    }
+
+    /// Select this item of a list (a Finder icon view) through
+    /// Accessibility, never posting input: `AXSelectedChildren` = [item] on
+    /// the list, or, only when that cannot be set, `AXSelected` on the item.
+    /// Counts only when the list's selected children read back are this
+    /// item alone, as `selectByAX` does for rows.
+    public func selectInList() -> Bool {
+        guard let list = parent, list.role == "AXList" else { return false }
+        let item = self
+        return Self.selectOnly(
+            setRows: list.isSettable(kAXSelectedChildrenAttribute)
+                ? { list.set(kAXSelectedChildrenAttribute, [item.element] as CFArray) } : nil,
+            setSelected: isSettable(kAXSelectedAttribute) ? { item.set(kAXSelectedAttribute, kCFBooleanTrue) } : nil,
+            selectedIsOnlyTheRow: { item.selection(in: list, attribute: kAXSelectedChildrenAttribute) == .alone })
+    }
+
+    /// Whether this row or list item is selected, read back from its
+    /// table's `AXSelectedRows` (rows) or its list's `AXSelectedChildren`
+    /// (list items), else from its own `AXSelected`.
+    public enum Selection: Equatable { case alone, withOthers, no }
+    public func selectionNow(row: Bool) -> Selection {
+        var container = parent
+        let name = row ? kAXSelectedRowsAttribute : kAXSelectedChildrenAttribute
+        for _ in 0..<(row ? 4 : 1) {
+            guard let c = container else { break }
+            if c.attr(name) is [AXUIElement] { return selection(in: c, attribute: name) }
+            container = c.parent
+        }
+        return (attr(kAXSelectedAttribute) as? Bool) == true ? .withOthers : .no
+    }
+
+    func selection(in container: AXNode, attribute: String) -> Selection {
+        guard let picked = container.attr(attribute) as? [AXUIElement],
+              picked.contains(where: { CFEqual($0, element) }) else { return .no }
+        return picked.count == 1 ? .alone : .withOthers
+    }
+
     public var isText: Bool { Self.textRoles.contains(role) }
     public var isPressable: Bool { Self.pressRoles.contains(role) || actions.contains(kAXPressAction) && role != "AXWindow" }
 
@@ -220,8 +333,10 @@ public struct AXNode: CustomStringConvertible {
 /// of one call per attribute: first its role, subrole and frame; then, only
 /// when it is not a password field, the names, help, value and children the
 /// walk uses. A password field's name, value or children are never asked for.
+/// A text field whose subrole could not be read may be one, so it counts as one.
 struct NodeRead {
     var role = "", subrole = "", frame: CGRect?
+    var subroleUnread = false
     var title = "", label = "", identifier = "", placeholder = "", help = "", value: String?
     var children: [AXNode] = []
 
@@ -236,18 +351,23 @@ struct NodeRead {
             + (walk ? [kAXChildrenAttribute] : [])
     }
 
-    var isSecure: Bool { AXSearch.isSecure(role: role, subrole: subrole) }
+    var isSecure: Bool {
+        AXSearch.isSecure(role: role, subrole: subrole) || subroleUnread && AXNode.textRoles.contains(role)
+    }
 
     init(_ n: AXNode, listed: (String) -> Bool, walk: (String) -> Bool) {
-        self.init(first: n.attrs(NodeRead.first))
+        let first = n.reads(NodeRead.first)
+        self.init(first: first.values, failed: first.failed)
         guard !isSecure else { return }
         let l = listed(role), w = walk(role)
         fill(second: n.attrs(NodeRead.second(listed: l, walk: w)), listed: l, walk: w)
     }
 
-    init(first v: [CFTypeRef?]) {
+    /// `failed`: which of the first reads failed (`AXNode.readFailed`).
+    init(first v: [CFTypeRef?], failed: [Bool] = []) {
         role = AXNode.text(v[0]) ?? ""
         subrole = AXNode.text(v[1]) ?? ""
+        subroleUnread = failed.count > 1 && failed[1]
         frame = AXNode.rect(position: v[2], size: v[3])
     }
 
@@ -267,7 +387,14 @@ struct NodeRead {
 }
 
 public enum AXPermission {
-    public static var trusted: Bool { AXIsProcessTrusted() }
+    /// Whether the grant may be read now. On macOS 26 even a plain
+    /// AXIsProcessTrusted() from an app that never asked puts up the
+    /// Accessibility alert, usually behind other windows, and while it is open
+    /// macOS drops the next Screen Recording request. The app turns this off
+    /// until it has asked (FreefallCore AccessibilityCheck); unread counts as not allowed.
+    nonisolated(unsafe) public static var mayCheck: () -> Bool = { true }
+
+    public static var trusted: Bool { mayCheck() && AXIsProcessTrusted() }
 
     /// Shows the system prompt only when `prompt` is true.
     public static func check(prompt: Bool) -> Bool {
@@ -288,23 +415,178 @@ public enum Apps {
 
     public static var frontmost: NSRunningApplication? { NSWorkspace.shared.frontmostApplication }
 
+    /// The app of an open menu bar panel (Control Center or one of its
+    /// modules, a menu extra), read from the window list now
+    /// (ScreenTableFilter.menuBarPanel), or nil. Freefall's own windows and
+    /// the app in front never count.
+    /// The tallest menu bar (points): 24 on most displays, 37 beside a
+    /// camera notch. A constant, so the read runs off the main thread.
+    static let menuBarHeight: CGFloat = 38
+
+    public static func menuBarPanelApp() -> NSRunningApplication? {
+        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] else { return nil }
+        var apps: [pid_t: NSRunningApplication?] = [:]
+        func app(_ pid: pid_t) -> NSRunningApplication? {
+            if let a = apps[pid] { return a }
+            let a = NSRunningApplication(processIdentifier: pid)
+            apps[pid] = a
+            return a
+        }
+        let windows = info.compactMap { w -> ScreenTableFilter.PanelWindow? in
+            guard let layer = w[kCGWindowLayer as String] as? Int, let pid = w[kCGWindowOwnerPID as String] as? pid_t,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return nil }
+            let rect = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+            let alpha = (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1
+            let a = app(pid)
+            return ScreenTableFilter.PanelWindow(pid: pid, rect: rect, layer: layer, alpha: alpha,
+                                                 bundle: a?.bundleIdentifier, accessory: a?.activationPolicy == .accessory)
+        }
+        let pid = ScreenTableFilter.menuBarPanel(windows, displays: displayBounds(),
+                                                 menuBarHeight: menuBarHeight,
+                                                 front: frontmost?.processIdentifier,
+                                                 own: ProcessInfo.processInfo.processIdentifier)
+        return pid.flatMap { app($0) }
+    }
+
     /// On-screen windows that can cover an element (ScreenTableFilter.covers:
-    /// normal windows and those above them, not the Dock, the menu bar or
-    /// invisible ones), front to back, in global points, without those of
-    /// `excluding`. Read once per table.
+    /// normal windows and those above them, not the Dock, the menu bar,
+    /// invisible ones or the pointer itself, ScreenTableFilter.isPointer),
+    /// front to back, in global points, without those of `excluding`. A
+    /// full-display window of Notification Center covers only its alerts
+    /// and banners (ScreenTableFilter.coverParts), and the whole display
+    /// while Notification Center is the front app (its panel is open).
+    /// Read once per table.
     public static func coveringWindows(excluding: Set<pid_t> = []) -> [ScreenTableFilter.Window] {
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return []
         }
-        return info.compactMap { w in
+        let displays = displayBounds()
+        return info.flatMap { w -> [ScreenTableFilter.Window] in
             let alpha = (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1
             guard let layer = w[kCGWindowLayer as String] as? Int, ScreenTableFilter.covers(layer: layer, alpha: alpha),
                   let pid = w[kCGWindowOwnerPID as String] as? pid_t, !excluding.contains(pid),
                   let b = w[kCGWindowBounds as String] as? [String: CGFloat]
-            else { return nil }
-            return ScreenTableFilter.Window(pid: pid, rect: CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0,
-                                                                   height: b["Height"] ?? 0), layer: layer)
+            else { return [] }
+            let rect = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+            if ScreenTableFilter.isPointer(layer: layer, owner: w[kCGWindowOwnerName as String] as? String, rect: rect) {
+                return []
+            }
+            let win = ScreenTableFilter.Window(pid: pid, rect: rect, layer: layer)
+            return ScreenTableFilter.coverParts(win, displays: displays,
+                                                bundle: { NSRunningApplication(processIdentifier: pid)?.bundleIdentifier },
+                                                drawn: {
+                                                    // Its panel open (it is the front app): a click anywhere
+                                                    // on that display only closes it.
+                                                    guard NSWorkspace.shared.frontmostApplication?.processIdentifier != pid
+                                                    else { return nil }
+                                                    return overlayTree(pid: pid).flatMap(ScreenTableFilter.drawnFrames)
+                                                })
         }
+    }
+
+    /// The windows a hit test's front check reads (ScreenTableFilter.frontPID):
+    /// those of the menu bar, its status items and the Dock first, which
+    /// take a click before any app window under them, then the cover
+    /// filter's (`coveringWindows`). The Dock's own window spans the
+    /// display, so it counts only where its accessibility list draws (the
+    /// tiles and the Trash); when that list cannot be read its whole window
+    /// counts, and the hit test names nothing (fails closed).
+    public static func hitWindows(excluding: Set<pid_t> = []) -> [ScreenTableFilter.Window] {
+        let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let bars = info.flatMap { w -> [ScreenTableFilter.Window] in
+            guard let layer = w[kCGWindowLayer as String] as? Int, ScreenTableFilter.passThrough.contains(layer),
+                  let pid = w[kCGWindowOwnerPID as String] as? pid_t, !excluding.contains(pid),
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat],
+                  ((w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0
+            else { return [] }
+            let win = ScreenTableFilter.Window(pid: pid, rect: CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0,
+                                                                      height: b["Height"] ?? 0), layer: layer)
+            guard layer == 20 else { return [win] }  // the menu bar and status items: their own frames
+            guard let lists = dockLists(pid: pid) else { return [win] }
+            return lists.map { ScreenTableFilter.Window(pid: pid, rect: $0.intersection(win.rect), layer: layer) }
+                .filter { !$0.rect.isNull && !$0.rect.isEmpty }
+        }
+        return bars + coveringWindows(excluding: excluding)
+    }
+
+    /// The frames of the Dock's lists (its tiles and the Trash), each read
+    /// with a 0.2 s timeout; nil when they cannot be read.
+    static func dockLists(pid: pid_t) -> [CGRect]? {
+        let dock = AXNode.application(pid: pid)
+        AXUIElementSetMessagingTimeout(dock.element, 0.2)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(dock.element, kAXChildrenAttribute as CFString, &value) == .success,
+              let kids = value as? [AXUIElement] else { return nil }
+        var out: [CGRect] = []
+        for k in kids {
+            let n = AXNode(k)
+            AXUIElementSetMessagingTimeout(k, 0.2)
+            guard n.role == "AXList" else { continue }
+            guard let f = n.frame else { return nil }
+            out.append(f)
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    /// The bounds of every active display, in global points.
+    static func displayBounds() -> [CGRect] {
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return [] }
+        return ids.prefix(Int(count)).map { CGDisplayBounds($0) }
+    }
+
+    /// An overlay agent's accessibility windows (ScreenTableFilter.drawnFrames),
+    /// read `depth` levels down, at most `limit` nodes and `seconds` in all,
+    /// each element read with a 0.1 s timeout. nil, so the whole window
+    /// covers, when the agent's windows cannot be read or the time runs out;
+    /// a node past the depth or node limit has its children unread (nil),
+    /// which drawnFrames counts as unknown too.
+    static func overlayTree(pid: pid_t, depth: Int = 6, limit: Int = 200, seconds: Double = 1) -> [ScreenTableFilter.OverlayNode]? {
+        let deadline = Date().addingTimeInterval(seconds)
+        let app = AXNode.application(pid: pid)
+        AXUIElementSetMessagingTimeout(app.element, 0.1)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app.element, kAXWindowsAttribute as CFString, &value) == .success,
+              let windows = value as? [AXUIElement] else { return nil }
+        var budget = limit
+        var late = false
+        func read(_ e: AXUIElement, _ level: Int) -> ScreenTableFilter.OverlayNode {
+            budget -= 1
+            if Date() >= deadline { late = true }
+            AXUIElementSetMessagingTimeout(e, 0.1)  // per element: the app's own timeout does not carry over
+            let v: [CFTypeRef?] = late ? Array(repeating: nil, count: 6)
+                : AXNode(e).attrs([kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
+                                   kAXPositionAttribute, kAXSizeAttribute])
+            let named = !(AXNode.text(v[2]) ?? "").isEmpty || !(AXNode.text(v[3]) ?? "").isEmpty
+            let frame = AXNode.rect(position: v[4], size: v[5])
+            var children: [ScreenTableFilter.OverlayNode]?
+            // No frame makes the whole read unknown: nothing under it is read.
+            if frame != nil && level < depth && budget > 0 && !late {
+                var c: CFTypeRef?
+                let err = AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &c)
+                if err == .success, let arr = c as? [AXUIElement] {
+                    var kids: [ScreenTableFilter.OverlayNode]? = []
+                    for child in arr {
+                        guard budget > 0, !late else { kids = nil; break }  // past a limit: unknown
+                        kids?.append(read(child, level + 1))
+                    }
+                    children = kids
+                } else if err == .noValue {
+                    children = []
+                }
+            }
+            return ScreenTableFilter.OverlayNode(role: AXNode.text(v[0]) ?? "", subrole: AXNode.text(v[1]) ?? "", named: named,
+                                                 frame: frame, children: children)
+        }
+        var out: [ScreenTableFilter.OverlayNode] = []
+        for w in windows {
+            guard budget > 0, !late else { return nil }
+            out.append(read(w, 0))
+        }
+        return late ? nil : out
     }
 
     /// The app that owns the on-screen window under a global point.

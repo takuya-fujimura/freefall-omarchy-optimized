@@ -194,6 +194,23 @@ def parse(events: list[dict]) -> dict:
         "hotkey_to_overlay_ms": None,
         "request_to_first_action_ms": _ms(task_t, first_action_t),
         "total_task_ms": _ms(task_t, done_t),
+        # The risk decider failed and the local check scored a line
+        # (brain/loop.py `decider_fallback`): each one's cause class.
+        # Lines the risk question scored (the decider, or the local check
+        # after it failed): the timing record's risk.
+        "decider_calls": sum(
+            1
+            for e in events
+            if isinstance(e, dict)
+            and e.get("type") == "timing"
+            and isinstance(e.get("extra"), dict)
+            and e["extra"].get("risk") is not None
+        ),
+        "decider_fallbacks": [
+            str(e.get("cause") or "other")
+            for e in events
+            if isinstance(e, dict) and e.get("type") == "decider_fallback"
+        ],
     }
 
 

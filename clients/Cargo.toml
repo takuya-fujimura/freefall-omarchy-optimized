@@ -9,7 +9,7 @@ resolver = "3"
 members = ["protocol", "core", "windows", "linux", "brain/pycompat", "brain/gate", "brain/lines"]
 
 [workspace.package]
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"

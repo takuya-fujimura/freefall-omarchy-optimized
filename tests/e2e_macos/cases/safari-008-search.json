@@ -1,6 +1,6 @@
 {
   "id": "safari-008-search",
-  "goal": "Search the test site for pancakes",
+  "goal": "Search the test site at 127.0.0.1:8080 for pancakes",
   "app": "Safari",
   "tags": [
     "safari",

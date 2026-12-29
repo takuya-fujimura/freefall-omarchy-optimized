@@ -91,10 +91,33 @@ fn is_loopback(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost") || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
+/// An Ollama cloud model (`gemma4:cloud`, `qwen3-vl:235b-cloud`): the server
+/// on this computer passes its requests on to Ollama's servers, whatever its
+/// address. Ollama also answers as `openai-compatible`, so the tag counts for
+/// every vendor (the brain's rule, safety/egress.py `_ollama_cloud`).
+fn ollama_cloud(spec: &str) -> bool {
+    let spec = spec.trim().to_ascii_lowercase();
+    spec.ends_with(":cloud") || spec.ends_with("-cloud")
+}
+
 /// Who `spec` sends data to; None when it stays on this computer.
 /// `base_url`: a self-hosted vendor's address as the brain reads it (None:
 /// not known here).
 pub fn recipient(spec: &str, base_url: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    screen_recipient(spec, base_url, Some(true))
+}
+
+/// [`recipient`] for a job that gets the screen (the planner, the safety
+/// check). `screen_local`: what the brain reported in `session.created`. A
+/// self-hosted server counts as this computer only when the brain says the
+/// screen stays on it and the address known here, if any, is loopback: the
+/// brain may read another address than this shell (its own environment or
+/// config file). Anything else, unknown or garbled, is named.
+fn screen_recipient(
+    spec: &str,
+    base_url: &dyn Fn(&str) -> Option<String>,
+    screen_local: Option<bool>,
+) -> Option<String> {
     let spec = spec.trim();
     if spec.is_empty() {
         return None;
@@ -106,18 +129,24 @@ pub fn recipient(spec: &str, base_url: &dyn Fn(&str) -> Option<String>) -> Optio
         return None;
     }
     if vendor == "structured" {
-        return recipient(rest, base_url); // structured:<provider spec>
+        return screen_recipient(rest, base_url, screen_local); // structured:<provider spec>
     }
     if (vendor == "jev" || vendor == "typesafe") && rest.to_ascii_lowercase().starts_with("openrouter:") {
         return Some("OpenRouter".into());
     }
     if let Some(label) = self_hosted(&vendor) {
+        if ollama_cloud(rest) {
+            return Some(format!("Ollama's cloud ({rest})"));
+        }
+        let set_in_brain = || Some(format!("the {label} server set in the brain's config"));
         return match base_url(&vendor).filter(|u| !u.trim().is_empty()) {
-            Some(url) if is_loopback(host(url.trim())) => None,
+            Some(url) if is_loopback(host(url.trim())) && screen_local == Some(true) => None,
+            Some(url) if is_loopback(host(url.trim())) => set_in_brain(),
+            Some(url) if host(url.trim()).is_empty() => set_in_brain(),
             Some(url) => Some(format!("the {label} server at {}", host(url.trim()))),
             // Ollama, LM Studio, vLLM and Nemotron default to this computer.
-            None if vendor != "openai-compatible" => None,
-            None => Some(format!("the {label} server set in the brain's config")),
+            None if vendor != "openai-compatible" && screen_local == Some(true) => None,
+            None => set_in_brain(),
         };
     }
     let Some(company) = company(&vendor) else {
@@ -159,16 +188,20 @@ fn recipients_with_jobs(
     } else {
         created.stt.as_deref().map(Some)
     };
+    // The planner and the safety check get the screen: a server of theirs is
+    // on this computer only when the brain says so too (`screen_local`).
+    // Speech-to-text gets the voice, which `screen_local` does not cover.
+    let screen = created.screen_local;
     let jobs = [
-        ("planner", created.provider.as_deref().map(Some)),
-        ("safety check", created.decider.as_deref().map(Some)),
-        ("speech-to-text", stt),
+        ("planner", created.provider.as_deref().map(Some), screen),
+        ("safety check", created.decider.as_deref().map(Some), screen),
+        ("speech-to-text", stt, Some(true)),
     ];
     let mut to: Vec<(String, Vec<&'static str>)> = Vec::new();
-    for (job, spec) in jobs {
+    for (job, spec, screen_local) in jobs {
         let name = match spec {
             None => "an unknown service".to_string(),
-            Some(spec) => match spec.and_then(|s| recipient(s, base_url)) {
+            Some(spec) => match spec.and_then(|s| screen_recipient(s, base_url, screen_local)) {
                 Some(name) => name,
                 None => continue,
             },
@@ -197,11 +230,54 @@ pub fn line(created: &SessionCreated, base_url: &dyn Fn(&str) -> Option<String>)
         return "hosted services: none, the brain's planner, safety check and speech-to-text stay on this computer"
             .into();
     }
-    let parts: Vec<String> = to.iter().map(|(n, js)| format!("{n} ({})", js.join(", "))).collect();
     format!(
         "hosted services the brain sends screen, text or audio to: {}",
-        parts.join("; ")
+        with_jobs(&to)
     )
+}
+
+fn with_jobs(to: &[(String, Vec<&'static str>)]) -> String {
+    let parts: Vec<String> = to.iter().map(|(n, js)| format!("{n} ({})", js.join(", "))).collect();
+    parts.join("; ")
+}
+
+/// `created` as this client may read it: a brain on another machine speaks
+/// of its own computer, so its `screen_local` never means this one (the Mac
+/// app does the same, AppState `brainReportsScreenLocal`).
+fn as_seen_from_here(created: &SessionCreated, brain_url: &str) -> SessionCreated {
+    let mut c = created.clone();
+    if brain_recipient(brain_url).is_some() {
+        c.screen_local = Some(false);
+    }
+    c
+}
+
+/// [`recipients`] for a run against the brain at `brain_url`: a brain on
+/// another machine is named itself, and its servers are never this computer.
+pub fn recipients_for(
+    created: &SessionCreated,
+    base_url: &dyn Fn(&str) -> Option<String>,
+    brain_url: &str,
+) -> Vec<String> {
+    let mut to = recipients(&as_seen_from_here(created, brain_url), base_url);
+    to.extend(brain_recipient(brain_url));
+    to
+}
+
+/// [`line`] for a run against the brain at `brain_url`. A brain on another
+/// machine gets every frame first, so the line names it and never says the
+/// screen stays on this computer.
+pub fn line_for(created: &SessionCreated, base_url: &dyn Fn(&str) -> Option<String>, brain_url: &str) -> String {
+    let Some(brain) = brain_recipient(brain_url) else {
+        return line(created, base_url);
+    };
+    let to = recipients_with_jobs(&as_seen_from_here(created, brain_url), base_url);
+    let on = if to.is_empty() {
+        "it names no hosted service".to_string()
+    } else {
+        format!("hosted services it sends them on to: {}", with_jobs(&to))
+    };
+    format!("screen, text and audio go to {brain}, not this computer; {on}")
 }
 
 #[cfg(test)]
@@ -221,6 +297,9 @@ mod tests {
             decider: Some(decider.into()),
             stt: Some(stt.into()),
             voice_local: Some(voice_local),
+            // What a brain with a local planner and safety check reports;
+            // hosted companies are named whatever it says.
+            screen_local: Some(true),
             owner_proof: None,
         }
     }
@@ -258,11 +337,15 @@ mod tests {
         let mut old = created("ollama:qwen2.5vl:7b", "local", "", false);
         old.stt = None;
         old.voice_local = None;
+        old.screen_local = None;
+        // It does not say where its Ollama server is: named, not "this computer".
         assert_eq!(
             line(&old, &none),
-            "hosted services the brain sends screen, text or audio to: an unknown service (speech-to-text)"
+            "hosted services the brain sends screen, text or audio to: \
+             the Ollama server set in the brain's config (planner); an unknown service (speech-to-text)"
         );
         old.voice_local = Some(true);
+        old.screen_local = Some(true);
         assert!(line(&old, &none).starts_with("hosted services: none"));
     }
 
@@ -327,5 +410,145 @@ mod tests {
         assert_eq!(brain_recipient("ws://127.0.0.1:8765/v1/session"), None);
         assert_eq!(brain_recipient("ws://[::1]:8765/v1/session"), None);
         assert_eq!(brain_recipient("ws://localhost:8765/v1/session"), None);
+    }
+
+    const LOCAL_LINE: &str =
+        "hosted services: none, the brain's planner, safety check and speech-to-text stay on this computer";
+
+    /// A brain started with `FREEFALL_OLLAMA_BASE_URL=https://ollama.example.com`
+    /// in its own shell: this shell does not have it, the brain reports
+    /// screen_local false.
+    #[test]
+    fn a_remote_ollama_only_the_brain_knows_is_not_this_computer() {
+        let mut c = created("ollama:qwen2.5vl:7b", "local", "off", false);
+        c.screen_local = Some(false);
+        assert_eq!(
+            line(&c, &none),
+            "hosted services the brain sends screen, text or audio to: \
+             the Ollama server set in the brain's config (planner)"
+        );
+        // This shell sets a loopback address, the brain reads another one.
+        let lo = |_: &str| Some("http://127.0.0.1:11434".to_string());
+        assert_eq!(recipients(&c, &lo), ["the Ollama server set in the brain's config"]);
+        // Known here: named by its host.
+        let remote = |_: &str| Some("https://ollama.example.com".to_string());
+        assert_eq!(recipients(&c, &remote), ["the Ollama server at ollama.example.com"]);
+        // A garbled address names no host, and is still not this computer.
+        let garbled = |_: &str| Some("https://".to_string());
+        c.screen_local = Some(true);
+        assert_eq!(
+            recipients(&c, &garbled),
+            ["the Ollama server set in the brain's config"]
+        );
+    }
+
+    /// `base_urls.vllm = "https://gpu.example.com/v1"` in the brain's config
+    /// file, for the safety check.
+    #[test]
+    fn a_remote_base_urls_entry_for_the_safety_check_is_named() {
+        let mut c = created("ollama:qwen2.5vl:7b", "structured:vllm:qwen", "off", false);
+        c.screen_local = Some(false);
+        assert_eq!(
+            line(&c, &none),
+            "hosted services the brain sends screen, text or audio to: \
+             the Ollama server set in the brain's config (planner); \
+             the vLLM server set in the brain's config (safety check)"
+        );
+    }
+
+    #[test]
+    fn an_ollama_cloud_tag_leaves_this_computer_whatever_the_address() {
+        let lo = |_: &str| Some("http://127.0.0.1:11434".to_string());
+        // Even a brain that says the screen stays (an older or wrong one).
+        let c = created("ollama:gemma4:cloud", "local", "off", false);
+        assert_eq!(recipients(&c, &lo), ["Ollama's cloud (gemma4:cloud)"]);
+        assert_ne!(line(&c, &lo), LOCAL_LINE);
+        for spec in [
+            "ollama:qwen3-vl:235b-cloud",
+            "ollama:Qwen3-VL:235B-Cloud",
+            "openai-compatible:gemma4:cloud",
+            "structured:ollama:gemma4:cloud",
+        ] {
+            let name = screen_recipient(spec, &lo, Some(true)).unwrap_or_default();
+            assert!(name.starts_with("Ollama's cloud ("), "{spec}: {name}");
+        }
+        // Only the tag's end says so.
+        assert_eq!(screen_recipient("ollama:cloud-vl:7b", &lo, Some(true)), None);
+    }
+
+    #[test]
+    fn a_missing_or_garbled_screen_local_is_not_this_computer() {
+        for extra in [
+            "",
+            r#","screen_local":"true""#,
+            r#","screen_local":1"#,
+            r#","screen_local":null"#,
+        ] {
+            let text = format!(
+                r#"{{"session":"s","brain":"b","provider":"ollama:qwen2.5vl:7b","decider":"local",
+                "stt":"off","voice_local":false{extra}}}"#
+            );
+            let c: SessionCreated = serde_json::from_str(&text).unwrap();
+            assert_eq!(c.screen_local, None, "{extra}");
+            assert_eq!(
+                recipients(&c, &none),
+                ["the Ollama server set in the brain's config"],
+                "{extra}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_real_local_ollama_still_stays_on_this_computer() {
+        let lo = |_: &str| Some("http://127.0.0.1:11434".to_string());
+        let v6 = |_: &str| Some("http://[::1]:11434".to_string());
+        let named = |_: &str| Some("http://localhost:11434/v1".to_string());
+        let c = created(
+            "ollama:qwen2.5vl:7b",
+            "structured:ollama:qwen2.5vl:7b",
+            "parakeet:v3",
+            false,
+        );
+        for base in [&none as &dyn Fn(&str) -> Option<String>, &lo, &v6, &named] {
+            assert_eq!(line(&c, base), LOCAL_LINE);
+            assert!(recipients(&c, base).is_empty());
+        }
+    }
+
+    /// `--brain ws://gpu-box.lan:8765/...`: that brain's Ollama is on its own
+    /// loopback, so it reports screen_local true. That speaks of gpu-box.lan,
+    /// not of this computer.
+    #[test]
+    fn a_brain_on_another_machine_is_never_this_computer() {
+        let remote = "ws://gpu-box.lan:8765/v1/session";
+        let c = created("ollama:qwen2.5vl:7b", "local", "off", false);
+        assert_eq!(
+            line_for(&c, &none, remote),
+            "screen, text and audio go to the brain at gpu-box.lan, not this computer; \
+             hosted services it sends them on to: the Ollama server set in the brain's config (planner)"
+        );
+        assert_eq!(
+            recipients_for(&c, &none, remote),
+            [
+                "the Ollama server set in the brain's config",
+                "the brain at gpu-box.lan"
+            ]
+        );
+        // Nothing hosted at all: still the brain's host, never "this computer".
+        let fake = created("fake:demo", "local", "off", false);
+        assert_eq!(
+            line_for(&fake, &none, remote),
+            "screen, text and audio go to the brain at gpu-box.lan, not this computer; it names no hosted service"
+        );
+        assert_eq!(recipients_for(&fake, &none, remote), ["the brain at gpu-box.lan"]);
+        // A brain on this computer keeps its word.
+        for here in [
+            "ws://127.0.0.1:8765/v1/session",
+            "ws://[::1]:8765/v1/session",
+            "ws://localhost:8765/v1/session",
+        ] {
+            assert_eq!(line_for(&c, &none, here), LOCAL_LINE, "{here}");
+            assert!(recipients_for(&c, &none, here).is_empty(), "{here}");
+        }
     }
 }

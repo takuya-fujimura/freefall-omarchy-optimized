@@ -27,6 +27,8 @@ class FakeDecider:
         out = []
         for q in questions:
             v = self.answers.get(q.name)
+            if v is None and q.name.startswith("step_done_part_"):
+                v = self.answers.get("step_done")  # a part of the task: as the whole, unless set apart
             a = Answer(q.name, q.kind, backend=self.name)
             if q.kind == "predicate":
                 a.probability = 0.5 if v is None else float(v)

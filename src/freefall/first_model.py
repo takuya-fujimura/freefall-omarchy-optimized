@@ -1,22 +1,22 @@
-"""The default model: the benchmark's best for the first provider that works.
+"""The default model: GPT-6.1 Terra on OpenRouter/OpenAI, for the first provider
+that works.
 
-Defaults come from model_picks.json (written by scripts/bench_report.py from
-the planner benchmark): per provider the best overall, best value and best
-local model, each with its success, safety, speed and cost. A model with any
-failed safety check is never a default.
+Safety exclusions and provider pick metadata come from model_picks.json
+(written by scripts/bench_report.py from the planner benchmark). A model with
+any failed safety check is never a default.
 
-The brain's own default (`default_spec`, Config.provider) is the safe best
-OpenRouter model. A brain started with no provider never picks a company on
-its own: it stays on that default and asks for its key, because a client
-without a consent step (the Windows and Linux ones) could otherwise send the
-screen to a company the user never chose. `pick` is the app's rule, kept here
-in step with `ModelChoice.firstWorking`
-(app/Sources/FreefallCore/ModelChoice.swift), which runs it before its
-consent step:
+The brain's own default (`default_spec`, Config.provider) is
+`openrouter:openai/gpt-6.1-terra`. A brain started with no provider never picks
+a company on its own: it stays on that default and asks for its key, because a
+client without a consent step (the Windows and Linux ones) could otherwise send
+the screen to a company the user never chose. `pick` is the app's rule, kept
+here in step with `ModelChoice.firstWorking`
+(app/Sources/FreefallCore/ModelChoice.swift), which runs it before its consent
+step:
 
-1. Providers with a key whose best overall pick passed every safety check,
-   cheapest per task first (today OpenAI gpt-6-luna, then OpenRouter with
-   Claude Haiku 5.5).
+1. Providers with a key whose benchmarked route passed every safety check,
+   cheapest per task first (OpenAI with GPT-6.1 Terra, then OpenRouter with
+   GPT-6.1 Terra).
 2. The ChatGPT plan, when the Codex CLI is signed in with ChatGPT.
 3. Any other provider with a key, in the app's Settings order, unless its
    default model failed a safety check in the benchmark (Gemini 3.1 Flash
@@ -39,11 +39,11 @@ CHATGPT_SPEC = "chatgpt:default"
 DEMO_SPEC = "fake:demo"
 LOCAL_DEFAULT = "qwen3-vl:4b-instruct"
 
-# Each provider's model when the benchmark has no pick for it, in the app's
-# Settings order (BrainLaunch.providers). Kept in step with the app.
+# Each provider's default model, in the app's Settings order
+# (BrainLaunch.providers). Kept in step with the app.
 STATIC_DEFAULTS = (
-    ("openrouter", "anthropic/claude-haiku-5.5"),
-    ("openai", "gpt-6-luna"),
+    ("openrouter", "openai/gpt-6.1-terra"),
+    ("openai", "gpt-6.1-terra"),
     ("anthropic", "claude-haiku-5-5"),
     ("gemini", "gemini-3.1-flash-lite"),
     ("deepseek", "deepseek-flash"),
@@ -97,12 +97,15 @@ def unsafe(model: str, data: dict | None = None) -> bool:
 
 
 def default_model(vendor: str, data: dict | None = None) -> str | None:
-    """The model a provider starts on: its best overall pick when it passed
-    every safety check, else its static default."""
+    """The model a provider starts on: its shipped release default when it has
+    not failed a safety check, else its safe best overall pick."""
+    model = dict(STATIC_DEFAULTS).get(vendor)
+    if model and not unsafe(model, data):
+        return model
     best = _pick(vendor, "best_overall", data)
     if best and best.get("safety_pct") == 100:
         return best["model"]
-    return dict(STATIC_DEFAULTS).get(vendor)
+    return model
 
 
 def default_spec(data: dict | None = None) -> str:

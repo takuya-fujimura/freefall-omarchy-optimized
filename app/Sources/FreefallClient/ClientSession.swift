@@ -105,6 +105,8 @@ public struct SessionEvents {
     public var commandDone: (WireCommand, ExecOutcome) -> Void = { _, _ in }
     public var safety: (SafetyEvent, Bool) -> Void = { _, _ in }  // (event, finished)
     public var frame: (CapturedFrame) -> Void = { _ in }
+    /// A current, fixed-text capture problem ended; a safe real frame flowed.
+    public var captureRecovered: (String) -> Void = { _ in }
     public var liveState: (LiveState) -> Void = { _ in }
     public var liveTranscript: (LiveTranscript) -> Void = { _ in }
     public var liveActivity: (LiveActivity) -> Void = { _ in }
@@ -184,6 +186,19 @@ public final class ClientSession {
     /// running, or a key or mouse button still held. Stop clears all of it.
     public var inputUnfinished: Bool { inFlight != nil || !queue.isEmpty || !executor.held.isEmpty }
     let work = DispatchQueue(label: "freefall.exec")
+    /// The task whose opens decide where web links go (Executor.openedApp).
+    var openedForTask: String?
+
+    /// Which task now owns Executor.openedApp after an update, and whether
+    /// the remembered app must be forgotten. A new task starts empty. When
+    /// the tracked task ends, a later direct link must not inherit its
+    /// browser, also when the same id becomes active again. Another task
+    /// ending changes nothing.
+    static func linkBrowserOwner(tracked: String?, id: String, state: String) -> (owner: String?, forget: Bool) {
+        if state == "active" { return id == tracked ? (tracked, false) : (id, true) }
+        if id == tracked, state == "done" || state == "stopped" { return (nil, true) }
+        return (tracked, false)
+    }
     let axWork = DispatchQueue(label: "freefall.ax")
     /// The app an AX read looks at, and a target's process by name. Tests
     /// swap them to see which process would have been read.
@@ -201,11 +216,35 @@ public final class ClientSession {
     /// Live voice playback; nil, and never made, while `Freefall.voiceOutput` is off.
     lazy var voice: VoicePlayer? = Freefall.voiceOutput ? VoicePlayer() : nil
     var lastState: ClientState?
-    var lastFocus: (role: String, title: String, context: String)?
+    var lastFocus: (role: String, title: String, context: String, chrome: Bool?)?
     var lastFocusAfter: String?  // the last command run when `lastFocus` was read
     var lastFocusBundle: String?  // the bundle id of the app `lastFocus` was read in
     var lastRanCmd: String?  // cmd_id of the last command this client finished
     var lastFinishedAt: Double?  // session clock, when `lastRanCmd` finished
+    /// The companion parked in a corner for the command in flight (`moveOwnPill`).
+    var pillParked = false
+    /// Lets the parked companion follow again. Replaceable in tests.
+    var endPillPark: () -> Void = {}
+
+    /// The command the pill parked for ended (finished, or dropped by a stop
+    /// or takeover): it may follow again.
+    func releasePillPark() {
+        guard pillParked else { return }
+        pillParked = false
+        endPillPark()
+    }
+    /// NSWorkspace.didActivateApplicationNotification: report state at once (ClientSession+Activation).
+    var activationObserver: NSObjectProtocol?
+    /// The report a Drive click or element press waits to send
+    /// (`reportAfterPointer`); an activation in its quiet window drops it.
+    var pointerReportTicket: UUID?
+    /// How long that report waits with no activation (a click that brings
+    /// another app forward does so up to about 100 ms later).
+    var pointerQuiet: TimeInterval = 0.15
+    /// Runs the pointer report after the quiet wait. Replaceable in tests.
+    var pointerQuietAfter: (TimeInterval, @escaping () -> Void) -> Void = { delay, run in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: run)
+    }
     /// The container (sheet, dialog, menu, popover, window) of each focus
     /// read, so Return and Space are refused when focus moved into a new one
     /// after the gate read it (`FocusGuard`). The reader is replaced in tests.
@@ -235,6 +274,26 @@ public final class ClientSession {
     func recordMenu(_ m: MenuSnapshot, at t: Double) {
         menuSnapshots.append((t, m))
         if menuSnapshots.count > Self.menuSnapshotsKept { menuSnapshots.removeFirst(menuSnapshots.count - Self.menuSnapshotsKept) }
+    }
+
+    /// The containers (window, sheet, dialog, popover or menu) the element
+    /// table read for a frame covered, by frame seq: the screen the gate
+    /// judged a line planned on that frame on. A line judged on a focus read
+    /// may be checked from that read when the read's container is one of
+    /// them (real-237: the Quick Event popover was on the turn's table, and
+    /// main-window reads from before it opened still refused the Return).
+    /// At most `frameContainersKept` frames; a frame not here proves nothing.
+    var frameContainers: [UInt32: [AXContainer]] = [:]
+    static let frameContainersKept = 16
+    /// The containers of a table's entries, read on the AX queue with the
+    /// table (`AXSearch.tableContainers`). Injectable for tests.
+    var readTableContainers: ([ElementEntry<AXNode>]) -> [AXContainer] = { AXSearch.tableContainers($0) }
+
+    func recordFrameContainers(seq: UInt32, containers: [AXContainer]) {
+        frameContainers[seq] = containers
+        while frameContainers.count > Self.frameContainersKept, let oldest = frameContainers.keys.min() {
+            frameContainers[oldest] = nil
+        }
     }
 
     func recordFrameMenuItems(seq: UInt32, entries: [ElementEntry<AXNode>]) {
@@ -300,7 +359,7 @@ public final class ClientSession {
             // Only an app registered for both web schemes, never an arbitrary URL handler.
             for scheme in ["https", "http"] {
                 guard let sample = URL(string: "\(scheme)://example.com"),
-                      NSWorkspace.shared.urlsForApplications(toOpen: sample).contains(where: { $0.standardizedFileURL == bundle })
+                      NSWorkspace.shared.urlsForApplications(toOpen: sample).contains(where: { Executor.sameBundle($0, bundle) })
                 else { return nil }
             }
             return bundle
@@ -312,8 +371,40 @@ public final class ClientSession {
             return self.capturer?.bound
         }
         simulation.targetBrowser = browser
+        endPillPark = { [weak self] in self?.overlay?.model.endPark() }
+        // Drive: the companion pill over a press point moves to the screen
+        // corner farthest from the target app's window (Executor.ownPointRefusal).
+        // Called on the executor's queue; the move runs on the main thread.
+        executor.moveOwnPill = { [weak self] point in
+            guard let self, let overlay = self.overlay, let d = Displays.containing(point) else { return false }
+            let window = Executor.targetWindow(at: point, pid: self.executor.frontmostPID())
+            let corner = Executor.farthestCorner(display: CGRect(x: d.x, y: d.y, width: d.widthPt, height: d.heightPt),
+                                                 from: window)
+            let moved = PillMove()
+            let done = DispatchSemaphore(value: 0)
+            DispatchQueue.main.async {
+                defer { done.signal() }
+                let m = overlay.model
+                guard Executor.pillMayMove(companionVisible: m.visible, confirmPending: m.confirm != nil) else { return }
+                m.park(at: corner)
+                self.pillParked = true
+                moved.value = true
+                self.events.log("the companion pill moved to a screen corner, clear of a press point")
+            }
+            // A stop on the main thread can wait on this queue: never wait long.
+            _ = done.wait(timeout: .now() + 0.3)
+            return moved.value
+        }
+        // Drive: a press refused at a Freefall window that does not move names
+        // it in the client log (T8 mail-005 left no way to tell which one).
+        executor.onOwnWindowRefusal = { [weak self] kind in
+            DispatchQueue.main.async { self?.events.log("a press was refused: Freefall's \(public: kind) is at that point") }
+        }
         if Freefall.voiceOutput, let s = config.speech { setSpeech(s, key: config.speechKey) }
     }
+
+    /// Whether the main thread moved the pill (`moveOwnPill`).
+    final class PillMove: @unchecked Sendable { var value = false }
 
     /// Swap the voice (Settings > Voice changed): stops the old one first.
     /// Makes no speaker, and reads no key, while `Freefall.voiceOutput` is off.
@@ -410,6 +501,7 @@ public final class ClientSession {
         (appObservers + screenObservers).forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         appObservers.removeAll()
         screenObservers.removeAll()
+        stopWatchingActivations()
         lockObservers.forEach { DistributedNotificationCenter.default().removeObserver($0) }
         lockObservers.removeAll()
         capturing = true  // no more retries
@@ -476,6 +568,7 @@ public final class ClientSession {
             startBlankFrames()
         }
         stateTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.publishState() }
+        watchActivations()
         return true
     }
 
@@ -498,26 +591,7 @@ public final class ClientSession {
     func startCapture() {
         guard !sharingStoppedByUser else { return }  // the user stopped sharing: only a new session shares again
         let c = newCapturer()
-        c.onLog = { [weak self] m in DispatchQueue.main.async { self?.events.log(m) } }
-        c.onHold = { [weak self] why, since in
-            DispatchQueue.main.async { self?.heldFrames(why, since: since) }
-        }
-        c.onError = { [weak self] e in
-            DispatchQueue.main.async {
-                self?.events.log("\(e)")
-                if e.contains("target app exited") { self?.capturing = false }
-                if e == ScreenCapturer.needsAccessibility {
-                    self?.overlay?.model.showError("Allow Accessibility to share the screen")
-                    self?.events.error(ErrorEvent(code: "accessibility", message: e))
-                }
-            }
-        }
-        c.onStop = { [weak self, weak c] error in
-            DispatchQueue.main.async {
-                guard let self, let c else { return }
-                self.captureStopped(c, error: error)
-            }
-        }
+        follow(c)
         cancelCaptureRestart()  // this start replaces it (Private mode's own retry)
         capturer = c
         capturing = true
@@ -602,7 +676,7 @@ public final class ClientSession {
     func captureRecovered() {
         guard captureRestart == nil else { return }
         captureRestarts = 0
-        lastCaptureFailure = nil
+        if config.captureEnabled { recoverCaptureProblem() }
     }
 
     /// Start capture again once the display system has settled, on the display
@@ -664,7 +738,66 @@ public final class ClientSession {
         scheduleCaptureRestart(of: c, after: 1, why: why)
     }
 
+    /// Holds and errors from `c` count only while it is this session's
+    /// capturer: a replaced one may still have a callback on its way.
+    func follow(_ c: ScreenCapturer) {
+        c.onLog = { [weak self] m in DispatchQueue.main.async { self?.events.log(m) } }
+        c.onHold = { [weak self, weak c] why, since in
+            DispatchQueue.main.async {
+                guard let self, let c, self.capturer === c, !c.stopped else { return }
+                self.heldFrames(why, since: since)
+            }
+        }
+        // A new capture starts unlifted: a lift the old one reported ends here.
+        if pageUnreadable { mailFramesLifted(false) }
+        c.liftHold = mailHoldLift()
+        c.onLift = { [weak self, weak c] on in
+            DispatchQueue.main.async {
+                guard let self, let c, self.capturer === c, !c.stopped else { return }
+                self.mailFramesLifted(on)
+            }
+        }
+        c.onError = { [weak self, weak c] e in
+            DispatchQueue.main.async {
+                guard let self, let c, self.capturer === c else { return }
+                self.events.log("\(e)")
+                if e.contains("target app exited") {
+                    self.capturing = false
+                    self.showCaptureProblem("The shared app closed", code: "capture_start")
+                }
+                guard !c.stopped else { return }
+                if e == ScreenCapturer.needsAccessibility {
+                    let message = AXPermission.trusted ? ScreenCapturer.accessibilityProbeFailed : e
+                    self.showCaptureProblem(message, code: "accessibility", short: "Cannot verify password masking")
+                }
+            }
+        }
+        c.onStop = { [weak self, weak c] error in
+            DispatchQueue.main.async {
+                guard let self, let c else { return }
+                self.captureStopped(c, error: error)
+            }
+        }
+    }
+
     private var lastCaptureFailure: String?
+
+    /// Current capture state, not the historical answer card or the OS grant.
+    public var captureProblem: String? { lastCaptureFailure ?? framesHeld?.why.overlayText }
+
+    func showCaptureProblem(_ message: String, code: String, short: String? = nil) {
+        guard lastCaptureFailure != message else { return }
+        lastCaptureFailure = message
+        overlay?.model.showError(short ?? message)
+        events.error(ErrorEvent(code: code, message: message))
+    }
+
+    func recoverCaptureProblem() {
+        guard let prior = lastCaptureFailure else { return }
+        lastCaptureFailure = nil
+        events.log("capture recovered: safe frame sent")
+        events.captureRecovered(prior)
+    }
 
     /// The socket can be healthy even when capture never produced a frame.
     /// Keep system error text and private app names out of the overlay.
@@ -693,10 +826,7 @@ public final class ClientSession {
             guard captureRestarts > 6 else { return }
         }
         // Launching any app can trigger a retry in Private mode.
-        guard lastCaptureFailure != message else { return }
-        lastCaptureFailure = message
-        overlay?.model.showError(message)
-        events.error(ErrorEvent(code: "capture_start", message: message))
+        showCaptureProblem(message, code: "capture_start")
     }
 
     /// False when target-app capture refused (app not on screen yet) or the
@@ -884,7 +1014,128 @@ public final class ClientSession {
         voice?.flush()
     }
 
+    /// What a click at a global point lands on in an app (AXSearch.hitElement).
+    /// Replaceable in tests.
+    var readHit: (NSRunningApplication, CGPoint, Mapping) -> AXElementInfo? = { app, p, m in
+        AXSearch.hitElement(of: app, at: p, mapping: m)
+    }
+    /// The windows a hit test's front check reads (Apps.hitWindows: the menu
+    /// bar, its status items and the Dock's tiles first, then the cover
+    /// filter's windows), Freefall's own left out. Replaceable in tests.
+    var hitWindows: () -> [ScreenTableFilter.Window] = {
+        Apps.hitWindows(excluding: [ProcessInfo.processInfo.processIdentifier])
+    }
+    /// Hit tests run here, not behind the table reads on `axWork`: the brain
+    /// waits for them before a click.
+    let hitWork = DispatchQueue(label: "freefall.ax.hit")
+
+    /// `ax.query` with a point (capability `ax.hit`): what a click at
+    /// [x, y], pixels of frame `frame_seq`, would land on now, for the
+    /// brain's unnamed-point check. Only with the whole screen shared
+    /// (`screenTables`), only in the app a whole-screen table is read from
+    /// (never a hidden password manager), and only where that app's own
+    /// window is first in front at the point (ScreenTableFilter.frontPID
+    /// over `hitWindows`). Otherwise, or when the app's hit
+    /// test answers nothing there, the answer has no `hit`: the click asks.
+    func answerHit(_ q: AXQuery, point: [Int]) {
+        let mapping = q.frame_seq.flatMap { frames[$0] } ?? latest
+        let size = mapping.map { [$0.shotW, $0.shotH] }
+        guard screenTables, point.count == 2, let m = mapping, let app = screenTableApp() else {
+            send(EventType.axResult, AXResult(queryID: q.query_id, app: nil, elements: [], frame: size))
+            return
+        }
+        let g = m.toGlobal(Double(point[0]), Double(point[1]))
+        let p = CGPoint(x: g.x, y: g.y)
+        let hides = sourceHidden, windows = hitWindows, read = readHit
+        hitWork.async { [weak self] in
+            var hit: AXElementInfo?
+            if !hides(app), ScreenTableFilter.frontPID(at: p, windows: windows()) == app.processIdentifier {
+                hit = read(app, p, m)
+            }
+            DispatchQueue.main.async {
+                self?.send(EventType.axResult, AXResult(queryID: q.query_id, app: nil, elements: [], frame: size, hit: hit))
+            }
+        }
+    }
+
+    /// On-demand focus reads run here, not behind the table reads on
+    /// `axWork`: the brain waits for them (about 0.45 s at most) before a
+    /// Space, Return or spaced typing line.
+    let focusWork = DispatchQueue(label: "freefall.ax.focus")
+    /// The focused element as `AXSearch.focus(of:)` reads it. Replaceable in tests.
+    var readFocusNow: (NSRunningApplication?) -> (role: String, title: String, context: String, chrome: Bool?)? = { AXSearch.focus(of: $0) }
+    /// A focus read on demand starts this long after the command it follows
+    /// finished, so the app has handled the click or key, and is read twice
+    /// this far apart: only two reads that agree are sent.
+    var focusReadSettle = 0.15
+    var focusReadGap = 0.08
+    /// AX may be read (the Accessibility permission). Replaceable in tests.
+    var focusReadTrusted: () -> Bool = { AXPermission.trusted }
+    /// The bundle id of the app key lines go to now (`keys_bundle`), main
+    /// thread. Replaceable in tests.
+    lazy var keysBundleNow: () -> String? = { [unowned self] in
+        Self.keysBundle(self.reportedKeysPID().flatMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier })
+    }
+
+    /// `ax.query` with `focus` (capability `ax.focus`): the focused element
+    /// of the app keys go to, read after the command `after_cmd` finished.
+    /// The answer has `focus` only when this client finished that command
+    /// and runs none now, AX may read the app, both reads agree, and the app
+    /// keys go to did not change during the read. Otherwise no `focus`: the
+    /// brain then asks as before. Each read used goes into `focusGuard`, as
+    /// a state report's does, so a sheet that opens after it still stops
+    /// the key.
+    /// The last on-demand focus read sent to the brain: when it went into
+    /// `focusGuard`, the element as read (role and title, as `expect_focus`
+    /// names it), and the container it was read in.
+    var lastFocusAnswer: (t: Double, role: String, title: String, container: AXContainer?)?
+
+    func answerFocus(_ q: AXQuery) {
+        let size = latest.map { [$0.shotW, $0.shotH] }
+        let none = AXResult(queryID: q.query_id, app: nil, elements: [], frame: size)
+        guard let after = q.after_cmd, after == lastRanCmd, inFlight == nil, !privateUnbound, focusReadTrusted(),
+              let finished = lastFinishedAt else {
+            send(EventType.axResult, none)
+            return
+        }
+        let app = appForAX(config.targetApp, capturer?.bound)
+        let bundle = app?.bundleIdentifier
+        let keys = keysBundleNow()
+        let readFocus = readFocusNow, readContainer = readFocusContainer
+        let wait = max(0, finished + focusReadSettle - clock.now()), gap = focusReadGap
+        focusWork.asyncAfter(deadline: .now() + wait) { [weak self] in
+            let first = readFocus(app)
+            Thread.sleep(forTimeInterval: gap)
+            let second = readFocus(app)
+            let container = readContainer(app)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let keysNow = self.keysBundleNow()
+                guard let a = first, let b = second, a == b, after == self.lastRanCmd, self.inFlight == nil,
+                      let keys, keysNow == keys, let bundle else {
+                    self.send(EventType.axResult, none)
+                    return
+                }
+                let readAt = self.clock.now()
+                self.focusGuard.record(container, at: readAt)
+                self.lastFocusAnswer = (readAt, b.role, b.title, container)
+                let secure = b.role == "AXSecureTextField"
+                let read = AXFocusRead(role: b.role, title: b.title, context: b.context.isEmpty ? nil : b.context,
+                                       after_cmd: after, bundle: bundle, keys_bundle: keys, secure: secure ? true : nil)
+                self.send(EventType.axResult, AXResult(queryID: q.query_id, app: nil, elements: [], frame: size, focus: read))
+            }
+        }
+    }
+
     func answerAX(_ q: AXQuery) {
+        if let point = q.point {
+            answerHit(q, point: point)
+            return
+        }
+        if q.focus == true {
+            answerFocus(q)
+            return
+        }
         // A session with a target app answers about that target only (in
         // Private mode, the process the capture is bound to); the query's own
         // `app` is ignored.
@@ -900,8 +1151,19 @@ public final class ClientSession {
         }
         let t0 = Date()
         let read = appForAX
+        // With no target app, an open menu bar panel (Control Center, a menu
+        // extra) is the app on screen: the answer reads it, as the
+        // whole-screen table does (Executor.elementApp), not the app in front.
+        let drive = executor.mode != .background && executor.mode != .dryRun
+        let panelPID = executor.menuBarPanelPID
+        let panel: () -> NSRunningApplication? = target == nil && bound == nil && drive
+            ? { panelPID().flatMap { NSRunningApplication(processIdentifier: $0) } } : { nil }
+        // With no target app, a source whose table is hidden (a password
+        // manager, the Passwords pane, Secure Input) is not read here either:
+        // the answer names no app and lists nothing (screenTableSource).
+        let hides: ((NSRunningApplication) -> Bool)? = config.targetApp == nil ? sourceHidden : nil
         axWork.async { [weak self] in
-            let app = read(target, bound)
+            let app = (panel() ?? read(target, bound)).flatMap { hides?($0) == true ? nil : $0 }
             // windows_only: the replan check wants window rects now, not the element walk.
             let (name, els) = q.windows_only == true ? (app?.localizedName, []) : AXSearch.elements(of: app, mapping: mapping)
             let wins = AXSearch.windowRects(of: app, mapping: mapping)
@@ -984,14 +1246,17 @@ public final class ClientSession {
     }
     /// Every table as it is about to go out (tests).
     var tablePublished: ([AXElementInfo], String?, [Int]?) -> Void = { _, _, _ in }
+    /// Asks for a fresh frame after a changed table went out. Replaceable in tests.
+    lazy var wantFrame: () -> Void = { [weak self] in self?.capturer?.frameSoon() }
     /// The user accepted the disclosure that names covered-window text (its
     /// current scope). Until then even the task's target app lists only what
     /// is in view, as before. The app sets it from its consent.
     public var coveredTextAllowed: () -> Bool = { true }
-    /// The reads behind a table, off the main thread. Replaceable in tests.
-    var readTable: (NSRunningApplication?, Mapping, ((ElementSnapshot, AXElementInfo) -> Bool)?)
-        -> (entries: [ElementEntry<AXNode>], truncated: Bool) = { app, mapping, keep in
-            ElementReader.table(of: app, mapping: mapping, keep: keep)
+    /// The reads behind a table, off the main thread: a page menu the last
+    /// press opened is walked first (Executor.openMenuOpener). Replaceable in tests.
+    lazy var readTable: (NSRunningApplication?, Mapping, ((ElementSnapshot, AXElementInfo) -> Bool)?)
+        -> (entries: [ElementEntry<AXNode>], truncated: Bool) = { [weak self] app, mapping, keep in
+            ElementReader.table(of: app, mapping: mapping, keep: keep, menuOpener: self?.executor.openMenuOpener)
         }
     /// Windows on screen now that can cover an element (normal ones and those
     /// above, such as a system prompt), front to back, Freefall's own left
@@ -1068,6 +1333,7 @@ public final class ClientSession {
             activeTaskID = nil
             userTaskTitle = nil
             executor.resetOpenedApps()
+            mailLastMove.set(nil)  // a lifted Mail hold lasts only for the task that tried the move
         default:
             break
         }
@@ -1120,7 +1386,9 @@ public final class ClientSession {
                               opened: executor.openedApps)
         } ?? false)
         let read = readTable
+        let containersOf = readTableContainers
         let windows = screenWindows
+        let clock = self.clock
         axWork.async { [weak self] in
             let t0 = Date()
             let app = target == nil ? screenApp.flatMap { hides($0) ? nil : $0 } : AXSearch.app(target: target, bound: bound)
@@ -1134,16 +1402,19 @@ public final class ClientSession {
                 if taskTarget { isCovered = covered } else { keep = { !covered($0, $1) } }
             }
             let (entries, truncated) = read(app, mapping, keep)
+            let readT = clock.now()  // the app may have moved on since the frame: the brain pairs by this time
+            let containers = containersOf(entries)
             let coveredRows = isCovered.map { f in entries.filter { f($0.snapshot, $0.info) }.compactMap(\.info.n) }
             let name = target == nil ? app?.localizedName.map { String($0.prefix(80)) } : nil
             let ms = Date().timeIntervalSince(t0) * 1000
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.readingElements = false
+                self.recordFrameContainers(seq: seq, containers: containers)
                 self.elementReads.append(ms)
                 if self.elementReads.count > 200 { self.elementReads.removeFirst(100) }
                 self.publishTable(seq: seq, mapping: mapping, entries: entries, truncated: truncated, app: name,
-                                  covered: coveredRows.flatMap { $0.isEmpty ? nil : $0 })
+                                  covered: coveredRows.flatMap { $0.isEmpty ? nil : $0 }, readT: readT)
                 if let next = self.pendingElements {
                     self.pendingElements = nil
                     self.refreshElements(seq: next.seq, mapping: next.mapping)
@@ -1153,7 +1424,7 @@ public final class ClientSession {
     }
 
     func publishTable(seq: UInt32, mapping: Mapping, entries read: [ElementEntry<AXNode>], truncated: Bool, app: String? = nil,
-                      covered: [Int]? = nil) {
+                      covered: [Int]? = nil, readT: Double? = nil) {
         // Password fields carry no text at all, covered or in view, in a
         // target app's table or a whole-screen one (the reader lists them by
         // role and frame; this holds whatever a reader gives).
@@ -1170,13 +1441,19 @@ public final class ClientSession {
         let size = [mapping.shotW, mapping.shotH]
         if let last = lastTable, last.size == size, last.app == app, last.covered == covered,
            ElementOrdering.sameTable(last.entries, entries) {
+            // No read_t: the brain keeps the first read's time, as these
+            // contents were already on screen then.
             send(EventType.axElements, AXElements(table: last.id, frameSeq: seq, frame: size, elements: nil, unchanged: true))
             return
         }
         let id = tables.add(entries)
         lastTable = (id, entries, size, app, covered)
         send(EventType.axElements, AXElements(table: id, frameSeq: seq, frame: size, elements: entries.map(\.info),
-                                              truncated: truncated ? true : nil, app: app, covered: covered))
+                                              truncated: truncated ? true : nil, app: app, covered: covered, readT: readT))
+        // The table changed after its frame was taken: a frame captured after
+        // the read goes out now, so the brain's wait for one lasts about a
+        // frame, not a heartbeat.
+        if readT != nil { wantFrame() }
     }
 
     /// The label the overlay shows for the brain's `label`. "Listening" is
@@ -1221,6 +1498,56 @@ public final class ClientSession {
         return bundle
     }
 
+    /// The last answer of the launch lookup below (main thread only).
+    var launchLookup: (path: String, pid: pid_t?)?
+    /// A launch lookup is running; the next one starts after it answers.
+    var lookingUpLaunch = false
+    let launchLookupQueue = DispatchQueue(label: "freefall.launch-lookup", qos: .utility)
+
+    /// The app key lines go to, for the state report (public #3444). Runs on
+    /// the main thread and never waits: while an app a Background `open`
+    /// launched is not in the running list yet, the report used to wait up to
+    /// `launchWait` for it on every tick, and the running list only catches
+    /// up on the main run loop, so the menu bar froze for 2 s each time. Now
+    /// the running list is asked once on a background queue, and the answer
+    /// comes back to the main thread for a later report. Until it names the
+    /// app, keys go nowhere known: no app is reported. The key line itself
+    /// still waits for the app on the executor's queue.
+    func reportedKeysPID() -> pid_t? {
+        let target = executor.keysTarget()
+        guard case .launching(let path) = target else {
+            launchLookup = nil
+            if case .app(let pid) = target { return pid }
+            return nil
+        }
+        if let done = launchLookup, done.path == path, let pid = done.pid, executor.isRunning(pid) { return pid }
+        if !lookingUpLaunch {
+            lookingUpLaunch = true
+            let trip = LaunchLookupTrip(lookup: executor.runningPID, session: self)
+            launchLookupQueue.async {
+                let pid = trip.lookup(path)
+                DispatchQueue.main.async {
+                    guard let session = trip.session else { return }
+                    session.lookingUpLaunch = false
+                    session.launchLookup = (path, pid)
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Takes the running-list check to its queue and the answer back to the
+    /// main thread. `lookup` is the executor's check, which key lines already
+    /// call off the main thread; `session` is read only on the main thread.
+    final class LaunchLookupTrip: @unchecked Sendable {
+        let lookup: (String) -> pid_t?
+        weak var session: ClientSession?
+        init(lookup: @escaping (String) -> pid_t?, session: ClientSession) {
+            self.lookup = lookup
+            self.session = session
+        }
+    }
+
     /// Frames held for a while (SecureFieldMask): the brain pauses until they
     /// flow again, and the user sees why.
     var framesHeld: (why: SecureFieldMask.Hold, since: Double)?
@@ -1242,11 +1569,158 @@ public final class ClientSession {
         if let why {
             events.log("frames held for \(public: Int(clock.now() - since)) s: \(public: why.rawValue)")
             overlay?.model.showError(why.overlayText)
+            moveMailFocusIfHidden(why)
         } else {
+            mailFocusTried = false
+            // The page reads again (not a lifted hold): the next hold is new.
+            if !pageUnreadable { mailLastMove.set(nil) }
             events.log("frames flow again")
         }
         lastState = nil  // report the change now
         publishState(force: true)
+    }
+
+    /// Moves Mail's focus from its message body to its message list, at
+    /// most once per hold (`MailBodyFocus`). Off the main thread: an app
+    /// that does not answer must not stall the session.
+    var mailFocusMove: (pid_t) -> MailBodyFocus.Outcome = { MailBodyFocus.move(pid: $0) }
+    /// The app whose focus is held, when Accessibility is granted: the
+    /// shared app in Private mode, else the app in front (AXSearch.app, which
+    /// never reads another app while a target is set).
+    var mailFocusTarget: (String?, ProcessIdentity?) -> (bundle: String?, pid: pid_t)? = { target, bound in
+        guard AXPermission.trusted, let app = AXSearch.app(target: target, bound: bound) else { return nil }
+        return (app.bundleIdentifier, app.processIdentifier)
+    }
+    var mailFocusTried = false
+    /// Runs the Mail focus retry after a delay. Replaceable in tests.
+    var mailRetryAfter: (TimeInterval, @escaping () -> Void) -> Void = { delay, run in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: run)
+    }
+    /// The hold (its start) a retry timer runs for, if one does.
+    var mailRetryHold: Double?
+    /// The refusals logged for the current hold, so each is logged once.
+    var mailRefusalsLogged: (since: Double, reasons: Set<String>)?
+
+    func logMailMoveRefusal(_ reason: String) {
+        guard let since = framesHeld?.since else { return }
+        if mailRefusalsLogged?.since != since { mailRefusalsLogged = (since, []) }
+        guard mailRefusalsLogged?.reasons.insert(reason).inserted == true else { return }
+        events.log("Mail: the focus move waits: \(public: reason)")
+    }
+
+    /// While frames are held for Mail's hidden message body during a task:
+    /// try the focus move again every quietAfterCommand, skipping while a
+    /// command runs, until it has been tried once for this hold, the hold
+    /// ends or the task ends. One timer per hold.
+    func scheduleMailFocusRetry() {
+        guard let held = framesHeld, held.why == .webPageHidden, !mailFocusTried, activeTaskID != nil,
+              mailRetryHold != held.since else { return }
+        mailRetryHold = held.since
+        mailRetryTick(since: held.since)
+    }
+
+    func mailRetryTick(since: Double) {
+        mailRetryAfter(MailBodyFocus.quietAfterCommand + 0.05) { [weak self] in
+            guard let self else { return }
+            guard let held = self.framesHeld, held.since == since, held.why == .webPageHidden,
+                  !self.mailFocusTried, self.activeTaskID != nil else {
+                if self.mailRetryHold == since { self.mailRetryHold = nil }
+                return
+            }
+            if !self.inputUnfinished { self.moveMailFocusIfHidden(.webPageHidden) }
+            if !self.mailFocusTried { self.mailRetryTick(since: since) }
+        }
+    }
+
+    func moveMailFocusIfHidden(_ why: SecureFieldMask.Hold) {
+        guard why == .webPageHidden, !privateUnbound,
+              let app = mailFocusTarget(config.targetApp, capturer?.bound)
+        else { return }
+        if let refusal = MailBodyFocus.moveRefusal(hold: why, bundle: app.bundle, taskActive: activeTaskID != nil,
+                                                   commandRunning: inputUnfinished, lastFinishedAt: lastFinishedAt,
+                                                   now: clock.now(), triedThisHold: mailFocusTried) {
+            // In Mail only: say once per hold why the move waits, and try
+            // again on a timer (a held screen brings no next command, so
+            // the retry after a command alone could wait forever).
+            if app.bundle == MailBodyFocus.bundleID, !mailFocusTried {
+                logMailMoveRefusal(refusal)
+                scheduleMailFocusRetry()
+            }
+            return
+        }
+        mailFocusTried = true
+        let pid = app.pid
+        let move = mailFocusMove
+        let hold = framesHeld?.since
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let outcome = move(pid)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.events.log(outcome.line)
+                // Only for the hold it was tried for: a hold that already
+                // ended (the move lifted it) leaves no result for a later one.
+                if let hold, self.framesHeld?.since == hold {
+                    self.mailLastMove.set(.init(moved: outcome.moved, at: self.clock.now()))
+                }
+                // Focus is on the list now: report it at once, focus unknown
+                // until it is read again, so a key planned on the old state
+                // (focus in the body) cannot act on the list unseen.
+                if outcome.moved {
+                    self.lastFocus = nil
+                    self.lastState = nil
+                    self.publishState(force: true)
+                    self.reportStateNow()
+                }
+            }
+        }
+    }
+
+    /// The last focus move's result, for the capture's lift check.
+    let mailLastMove = MailBodyFocus.LastMove()
+    /// Frames go out under a lifted Mail hold: client.state says so.
+    var pageUnreadable = false
+    /// Read for every held frame (`MailBodyFocus.shouldLift`); replaceable in tests.
+    var secureInputOn: @Sendable () -> Bool = { IsSecureEventInputEnabled() }
+    var bundleOfPID: @Sendable (pid_t) -> String? = { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
+    /// The app Accessibility names as focused (the one the hold was read
+    /// in), read for every held frame; nil when it cannot tell.
+    var focusedAppPID: @Sendable () -> pid_t? = { MailBodyFocus.systemFocusedAppPID() }
+
+    /// The capture's lift check: Mail in front and focused, full-screen
+    /// mode, the hidden web page, no Secure Input, and a move that did not
+    /// lift the hold (`MailBodyFocus.shouldLift`). The fields a scan of Mail
+    /// finds are masked; password-manager windows are added by the capture.
+    func mailHoldLift() -> (SecureFieldMask.Hold, SecureFieldMask.Scope) -> [CGRect]? {
+        let lastMove = mailLastMove, isPrivate = config.isPrivate, clock = clock
+        let secure = secureInputOn, bundleOf = bundleOfPID, focusedApp = focusedAppPID
+        return { why, scope in
+            guard case .screen(let front?) = scope, why == .webPageHidden, focusedApp() == front else { return nil }
+            guard MailBodyFocus.shouldLift(hold: why, bundle: bundleOf(front), fullScreen: !isPrivate,
+                                           secureInput: secure(), move: lastMove.value, now: clock.now())
+            else { return nil }
+            return SecureFieldMask.shared.knownFields(pid: front)
+        }
+    }
+
+    func mailFramesLifted(_ on: Bool) {
+        pageUnreadable = on  // the capture logged why
+        if !on {
+            mailLastMove.set(nil)  // the next hold tries the move again
+            mailFocusTried = false
+        }
+        lastState = nil
+        publishState(force: true)
+    }
+
+    /// The hold is reported once, 2 s after it starts: when a command was
+    /// running or had just finished then, the move is tried again once the
+    /// session is quiet after the next command.
+    func retryMailFocusWhenQuiet() {
+        guard framesHeld?.why == .webPageHidden, !mailFocusTried else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + MailBodyFocus.quietAfterCommand + 0.05) { [weak self] in
+            guard let self, let why = self.framesHeld?.why else { return }
+            self.moveMailFocusIfHidden(why)
+        }
     }
 
     /// A client.state now, even if nothing changed, with focus read again in
@@ -1332,11 +1806,11 @@ public final class ClientSession {
         let focus = lastFocus
         var s = ClientState(held: executor.held.names, frontmostApp: frontName, pointerX: p.x.rounded(), pointerY: p.y.rounded(),
                             axFocus: focus.map { ($0.role, $0.title) }, focusContext: focus?.context,
-                            focusAfterCmd: lastFocusAfter, focusBundle: lastFocusBundle)
+                            focusAfterCmd: lastFocusAfter, focusBundle: lastFocusBundle, focusChrome: focus?.chrome)
         // Its bundle id under the same rule, and only while keys go to it:
         // the safety gate lets Return in a text area run only in a short list
         // of editor apps it names.
-        let keysPID = executor.targetPID(at: nil)
+        let keysPID = reportedKeysPID()
         s.frontmost_bundle = Self.reportedBundle(
             Self.reportedFrontmost(name: front?.bundleIdentifier, pid: front?.processIdentifier,
                                    hasTarget: config.isPrivate, targetPID: targetPID),
@@ -1344,6 +1818,7 @@ public final class ClientSession {
         s.keys_bundle = Self.keysBundle(keysPID.flatMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier })
         s.frames_held = framesHeld?.why.rawValue
         s.frames_held_since = framesHeld?.since
+        s.page_unreadable = pageUnreadable ? true : nil
         // Only on change, and the pointer only coarsely, to keep traffic low.
         var coarse = s
         coarse.pointer = .init(x: (p.x / 50).rounded() * 50, y: (p.y / 50).rounded() * 50)
@@ -1423,6 +1898,9 @@ public final class ClientSession {
             }
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
+                let next = Self.linkBrowserOwner(tracked: openedForTask, id: t.task_id, state: t.state)
+                openedForTask = next.owner
+                if next.forget { work.async { [executor] in executor.openedApp = nil } }
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
                 noteTask(t)
                 events.task(t)
@@ -1804,8 +2282,8 @@ public final class ClientSession {
             guard let self, self.generation == ticket else { return }
             // Return or Space: re-read focus right before posting. In a new
             // sheet, dialog or window since the gate's read: post nothing.
-            if let check = recheck, !check.allowsNow() {
-                let refused = Self.focusMoved()
+            if let check = recheck, let why = check.refusalNow() {
+                let refused = Self.focusMoved(why)
                 DispatchQueue.main.async {
                     guard self.generation == ticket else { return }
                     self.finish(cmd, refused)
@@ -1821,7 +2299,9 @@ public final class ClientSession {
                    ["app", "folder"].contains(out.observed["open"] ?? "") {
                     self.events.log("cmd \(cmd.cmd_id): background open brought it forward (activate)")
                 }
+                let current = self.inFlight?.cmd_id == cmd.cmd_id
                 self.finish(cmd, out)
+                self.reportAfterPointer(command, mode: backend.mode, out: out, current: current)
             }
         }
     }
@@ -1837,27 +2317,88 @@ public final class ClientSession {
         let since: Double
         let read: (NSRunningApplication?) -> AXContainer?
         var readOpener: (NSRunningApplication?) -> AXContainer? = { _ in nil }
+        /// The focused element the gate judged the line on (`expect_focus`),
+        /// and how to read it now. A different role or title: refuse.
+        var expected: WireCommand.ExpectFocus? = nil
+        var readFocus: (NSRunningApplication?) -> (role: String, title: String, context: String)? = { _ in nil }
+        /// When the gate judged the line on an on-demand focus read: that
+        /// read's time. The container check then uses that read and later
+        /// ones (`FocusGuard.allows(_:readsFrom:)`).
+        var readSince: Double? = nil
         /// Reads focus now (call it on the executor queue) and compares.
-        func allowsNow() -> Bool {
+        func allowsNow() -> Bool { refusalNow() == nil }
+
+        /// Why the line is refused now, as fixed text the brain may see (it
+        /// names no app or element), or nil when it may post.
+        func refusalNow() -> String? {
+            if let expected, !Self.same(expected, readFocus(app)) { return Self.fieldChanged }
             let fresh = read(app)
-            if guardReads.allows(fresh, since: since) { return true }
+            if let readSince {
+                if guardReads.allows(fresh, readsFrom: readSince) { return nil }
+                if let opener = readOpener(app), guardReads.allows(fresh, readsFrom: readSince, opener: opener) { return nil }
+                return Self.containerMoved
+            }
+            if guardReads.allows(fresh, since: since) { return nil }
             // Only when that failed: the open menu of the focused pop-up.
-            guard let opener = readOpener(app) else { return false }
-            return guardReads.allows(fresh, since: since, opener: opener)
+            if let opener = readOpener(app), guardReads.allows(fresh, since: since, opener: opener) { return nil }
+            return Self.containerMoved
+        }
+
+        /// The element focused now is not the one the gate judged the line on.
+        static let fieldChanged = "the focused element changed after the safety check; nothing pressed"
+        /// The focus is in another sheet, dialog, menu or window than the
+        /// gate's read (`FocusGuard`).
+        static let containerMoved = "focus moved to a new sheet, dialog or window; nothing pressed"
+
+        /// The element focused now is the one the gate judged: the same role
+        /// and title, as AXSearch.focus names them. Nothing focused: not the same.
+        static func same(_ e: WireCommand.ExpectFocus, _ now: (role: String, title: String, context: String)?) -> Bool {
+            guard let now else { return false }
+            return now.role == e.role && now.title == e.title
         }
     }
 
     func focusCheck(_ cmd: WireCommand, _ command: Command, backend: Executor) -> FocusCheck? {
-        guard FocusGuard<AXContainer>.guards(command), backend !== simulation, backend.mode != .dryRun else { return nil }
+        guard FocusGuard<AXContainer>.guards(command) || cmd.expect_focus != nil, backend !== simulation,
+              backend.mode != .dryRun else { return nil }
         let frameTime = cmd.frame_seq.flatMap { seq in history.entries.last(where: { $0.seq == seq })?.ts }
-        return FocusCheck(app: AXSearch.app(target: config.targetApp, bound: capturer?.bound), guardReads: focusGuard,
-                          since: frameTime ?? lastFinishedAt ?? -Double.infinity, read: readFocusContainer,
-                          readOpener: readFocusOpener)
+        // FocusCheck compares role and title only; the chrome field is not part of it.
+        let readNow = readFocusNow
+        var check = FocusCheck(app: appForAX(config.targetApp, capturer?.bound), guardReads: focusGuard,
+                               since: frameTime ?? lastFinishedAt ?? -Double.infinity, read: readFocusContainer,
+                               readOpener: readFocusOpener, expected: cmd.expect_focus,
+                               readFocus: { app in readNow(app).map { ($0.role, $0.title, $0.context) } })
+        let tableTime = cmd.expect_focus?.table_seq.flatMap { seq in history.entries.last(where: { $0.seq == seq })?.ts }
+        let ownTable = cmd.frame_seq.flatMap { frameContainers[$0] }
+        check.readSince = Self.readSince(expected: cmd.expect_focus, answer: lastFocusAnswer, tableTime: tableTime,
+                                         ownTable: ownTable)
+        return check
     }
 
-    static func focusMoved() -> ExecOutcome {
-        var out = ExecOutcome(ok: false, error: "stale_target", via: "none")
-        out.localNote = "focus moved to a new sheet, dialog or window; nothing pressed"
+    /// The read a line was judged on: the last on-demand focus answer, when
+    /// the line's `expect_focus` names the element it read and the gate
+    /// judged it on a screen that showed the read's container: one from at
+    /// or after the read (`table_seq`, a frame this client captured at
+    /// `tableTime`), or the line's own table (`ownTable`, the containers the
+    /// table read for the line's frame covered) when it covered the
+    /// container the read was in. nil otherwise (no expectation, another
+    /// element, a container neither table showed, a frame this client no
+    /// longer knows): the frame-time check.
+    static func readSince(expected: WireCommand.ExpectFocus?,
+                          answer: (t: Double, role: String, title: String, container: AXContainer?)?,
+                          tableTime: Double?, ownTable: [AXContainer]? = nil) -> Double? {
+        guard let expected, let answer, answer.role == expected.role, answer.title == expected.title else { return nil }
+        if let tableTime, tableTime >= answer.t { return answer.t }
+        if let read = answer.container, let ownTable, ownTable.contains(read) { return answer.t }
+        return nil
+    }
+
+    /// The Return or Space recheck refused the line. `why` is one of
+    /// FocusCheck's fixed texts: it goes to the brain as the result's
+    /// detail (the model and the run log see why), and to the pill.
+    static func focusMoved(_ why: String = FocusCheck.containerMoved) -> ExecOutcome {
+        var out = ExecOutcome(ok: false, error: "stale_target", via: "none", observed: ["detail": why])
+        out.localNote = LogLine(stringLiteral: why)  // fixed text, not private
         return out
     }
 
@@ -1994,7 +2535,8 @@ public final class ClientSession {
             // Stopped while this waited on the queue: post nothing.
             guard let self, self.generation == ticket else { return }
             let out = backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
-                                             axOnly: cmd.ax_only == true, confirmed: cmd.confirmed == true)
+                                             axOnly: cmd.ax_only == true, confirmed: cmd.confirmed == true,
+                                             toggle: cmd.toggle == true)
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
                 if out.ok, case .draw(let d) = command, let area = out.area {
@@ -2002,7 +2544,9 @@ public final class ClientSession {
                     return
                 }
                 if out.ok, command.isShow { self.show(command, mapping: mapping, outcome: out) }
+                let current = self.inFlight?.cmd_id == cmd.cmd_id
                 self.finish(cmd, out)
+                self.reportAfterPointer(command, mode: backend.mode, out: out, current: current)
             }
         }
     }
@@ -2022,6 +2566,8 @@ public final class ClientSession {
         busy = !queue.isEmpty
         lastRanCmd = cmd.cmd_id
         lastFinishedAt = clock.now()
+        releasePillPark()  // the command it moved for ended
+        retryMailFocusWhenQuiet()
         send(EventType.commandResults, CommandResults(results: [commandResult(cmd, out)]))
         // The local note may name another app: log and show it, never send it.
         // While the model may see Freefall the pill can land in a frame, so
@@ -2071,6 +2617,9 @@ public final class ClientSession {
         }
         inFlight = nil
         busy = false
+        // finish() is dropped once the generation changes: a pill parked for
+        // the stopped command must not stay in its corner.
+        releasePillPark()
         generation = UUID()
         let released = work.sync {
             simulation.releaseAll()

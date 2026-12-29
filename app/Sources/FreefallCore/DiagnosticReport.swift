@@ -29,10 +29,13 @@ public enum DiagnosticReport {
         public var lastTask: LastTask?
         /// The problem the app showed last (its own words), if any.
         public var lastProblem: String?
+        /// Current capture hold/failure as observed by this process.
+        public var captureProblem: String?
 
         public init(appVersion: String, macOS: String, macModel: String, mode: String, captureMode: String,
                     provider: String, model: String, modelKey: String, brain: String,
-                    permissions: InputReadiness.Permissions, lastTask: LastTask? = nil, lastProblem: String? = nil) {
+                    permissions: InputReadiness.Permissions, lastTask: LastTask? = nil, lastProblem: String? = nil,
+                    captureProblem: String? = nil) {
             self.appVersion = appVersion
             self.macOS = macOS
             self.macModel = macModel
@@ -45,6 +48,7 @@ public enum DiagnosticReport {
             self.permissions = permissions
             self.lastTask = lastTask
             self.lastProblem = lastProblem
+            self.captureProblem = captureProblem
         }
     }
 
@@ -90,7 +94,10 @@ public enum DiagnosticReport {
         if let t = f.lastTask {
             out.append(String(format: "Last task: %@, %@ mode, %d steps, %.1f s", t.state, t.mode, t.steps, t.seconds))
         }
-        if let problem = f.lastProblem { out.append("Last problem: \(clean(problem))") }
+        if let problem = f.captureProblem { out.append("Current capture problem: \(clean(problem))") }
+        if let problem = f.lastProblem, problem != f.captureProblem {
+            out.append("Last problem shown (may be historical): \(clean(problem))")
+        }
         for log in logs {
             let kept = safeLines(log.text, secrets: secrets, home: home)
             out.append("")

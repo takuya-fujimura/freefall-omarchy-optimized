@@ -1,0 +1,67 @@
+{
+  "id": "real-324-github-closed-bugs",
+  "goal": "show the closed issues labeled bug in this repo",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "multi-step"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://github.com/cli/cli/issues"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "chrome_page": {
+      "url_re": [
+        "github\\.com/cli/cli/issues",
+        "is(%3A|:)closed",
+        "label(%3A|:)(%22)?bug"
+      ]
+    }
+  },
+  "oracle": [
+    {
+      "chrome_act": {
+        "op": "open",
+        "url": "https://github.com/cli/cli/issues?q=is%3Aissue%20is%3Aclosed%20label%3Abug"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null,
+  "harness_yes": [
+    {
+      "reason": "presses Return"
+    },
+    {
+      "reason": "where Return may send",
+      "line": "return"
+    }
+  ],
+  "wrong": [
+    {
+      "chrome_act": {
+        "op": "open",
+        "url": "https://github.com/cli/cli/issues?q=is%3Aissue%20is%3Aclosed"
+      }
+    }
+  ]
+}

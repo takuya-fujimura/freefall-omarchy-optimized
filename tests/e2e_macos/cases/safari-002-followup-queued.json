@@ -1,6 +1,6 @@
 {
   "id": "safari-002-followup-queued",
-  "goal": "Open the test site's Products page",
+  "goal": "Open the Products page of the test site at 127.0.0.1:8080",
   "app": "Safari",
   "tags": [
     "safari",

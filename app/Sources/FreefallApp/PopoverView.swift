@@ -36,6 +36,9 @@ struct PopoverView: View {
             if let offer = state.modelOffer {
                 modelOffer(offer).padding(.horizontal, 14).padding(.bottom, 10)
             }
+            if state.firstTaskPending {
+                firstTask.padding(.horizontal, 14).padding(.bottom, 10)
+            }
             askField.padding(.horizontal, 14)
             talkHint.padding(.horizontal, 14).padding(.top, 6)
             if let note = state.talkMovedNote ?? state.shortcutNote {
@@ -62,7 +65,7 @@ struct PopoverView: View {
         .frame(width: 360)
         .frame(maxHeight: maximumHeight)
         .fixedSize(horizontal: false, vertical: true)
-        .background(P.surface.opacity(Theme.Accessibility.reduceTransparency ? 1 : 0))
+        .background(P.surface)
         // Typing goes to the ask field when the box opens, not to a button
         // (a space pressed the gear); CommandBoxFocus does it in AppKit too.
         .defaultFocus($askFocused, true)
@@ -134,6 +137,52 @@ struct PopoverView: View {
         .background(RoundedRectangle(cornerRadius: Theme.Radius.card).fill(P.surfaceSunken))
         .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card).stroke(P.hold.opacity(0.6), lineWidth: 1))
         .onAppear { if state.chatgptSignIn == .unchecked { state.checkChatGPTPlan() } }
+    }
+
+    /// Right after setup until the first task: how to start one, in one line,
+    /// with Start for what is typed below and one sample task (FirstTask).
+    var firstTask: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(FirstTask.line(open: state.workingOpenShortcut?.display, talk: state.companion.talk.display))
+                .font(T.body).foregroundStyle(P.ink).fixedSize(horizontal: false, vertical: true)
+            if let fix = state.firstTaskFix {
+                // Refused for a missing permission: which one, and the one button for its page.
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(P.hold)
+                    Text(fix.line).font(T.callout).foregroundStyle(P.ink).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .accessibilityElement(children: .combine)
+                Button(fix.button) {
+                    PermissionsModel.open(fix.pane) { outcome in
+                        state.firstTaskAlertWaiting = outcome == .answerOpenAlertFirst
+                        // The box floats above other windows and would cover the alert it just brought forward.
+                        if outcome == .answerOpenAlertFirst { state.closeCommandBox() }
+                    }
+                }
+                .buttonStyle(PrimaryButton())
+                if state.firstTaskAlertWaiting {
+                    Text(PermissionPrompt.answerOpenAlert).font(T.callout).foregroundStyle(P.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            HStack(spacing: 10) {
+                Button("Start") { state.ask(state.draft) }
+                    .buttonStyle(PrimaryButton())
+                    .disabled(state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .help("Starts what you typed below. Return does the same.")
+                Button(FirstTask.sampleTitle) { state.runSampleTask() }
+                    .buttonStyle(SecondaryButton())
+                    .help("A first task: opens Calculator, through the same safety checks and mode as any task.")
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.card).fill(P.surfaceSunken))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card).stroke(P.canopy.opacity(0.6), lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("First task")
     }
 
     /// What streams, and to whom, while connected.
@@ -247,7 +296,7 @@ struct PopoverView: View {
                 Text("Live").font(T.label).foregroundStyle(P.ink)
                 if !state.live, let error = state.liveError {
                     // Why Live did not start or stopped (a missing key, a dead proxy, a closed session), kept after it switched off.
-                    Text(error).font(T.caption).foregroundStyle(P.cutaway)
+                    Text(error).font(T.caption).foregroundStyle(P.cutawayInk)
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 } else {
                     Text(state.live ? (state.liveDetail ?? "Listening and watching") : "Talk while it watches and acts")
@@ -340,9 +389,10 @@ struct PopoverView: View {
             StepGlyph(status: s.status, time: time).background(Circle().fill(P.surfaceSunken))
             Text(s.text).font(s.status == .active || s.status == .waiting ? T.headline : T.body)
                 .foregroundStyle(s.status == .todo ? P.ink3 : P.ink).lineLimit(1)
+                .help(s.error ?? "")  // the client's whole reason when the words are cut short
             Spacer()
             if s.status == .waiting {
-                Text("in \(state.countdown) s").font(T.mono).foregroundStyle(P.hold)
+                Text("in \(state.countdown) s").font(T.mono).foregroundStyle(P.holdInk)
             } else if s.totalMs > 0 {
                 Text(String(format: "%.1f s", s.totalMs / 1000)).font(T.mono.monospacedDigit()).foregroundStyle(P.ink3)
             }
