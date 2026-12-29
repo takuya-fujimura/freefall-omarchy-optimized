@@ -176,6 +176,8 @@ class Ran:
     text: str = ""  # typed text
     keys: tuple[str, ...] = ()
     table: ElementTable | None = None  # the table the line was planned on
+    copied: str = ""  # the text this line's copy chord put on the clipboard (ExecResult.copied_text)
+    menu: str = ""  # the client's observed.menu for the line: "opened", "closed", "not_opened" or ""
 
 
 @dataclass
@@ -198,7 +200,14 @@ class Record:
         return not self.changed and (self.task is None or self.task == task)
 
     def note(
-        self, turn: int, cmd: Any, verdict: Any, error: str | None, table: ElementTable | None, task: str = ""
+        self,
+        turn: int,
+        cmd: Any,
+        verdict: Any,
+        error: str | None,
+        table: ElementTable | None,
+        task: str = "",
+        observed: object = None,
     ) -> None:
         if self.lines and turn < self.lines[-1].turn:
             # A new run on the same brain: its turns start again at 1.
@@ -219,6 +228,7 @@ class Record:
                 text=a["text"] if isinstance(a.get("text"), str) else "",
                 keys=tuple(k for k in a.get("keys", ()) if isinstance(k, str)),
                 table=table,
+                menu=m if isinstance(observed, dict) and isinstance(m := observed.get("menu"), str) else "",
             )
         )
 
@@ -321,6 +331,81 @@ def risky_task(task: str) -> bool:
     return bool(RISKY & set(words(task))) or risky(task) or bool(MILD.search(task))
 
 
+PAUSE_TASK = re.compile(r"\bpause\b", re.IGNORECASE)
+UNPAUSE_TASK = re.compile(r"\b(?:play|resume|unpause)\b", re.IGNORECASE)
+# A player's play/pause button, named for what a press does next: "Pause
+# (k)", "Pause keyboard shortcut k", "Play", "Play (space)".
+_PLAYER_BUTTON = re.compile(r"^\s*(pause|play)\b(?:\s*\([^)]*\)|\s+keyboard shortcut\b.*)?\s*$", re.IGNORECASE)
+_BUTTON_ROLES = frozenset({"AXButton", "button"})
+# How far the button may sit from where it was pressed (points).
+_NEAR = 12
+
+
+def player_state(el: dict | None) -> str | None:
+    """The state a player's play/pause button row offers ("pause" or "play"), else None."""
+    if el is None or el.get("role") not in _BUTTON_ROLES:
+        return None
+    m = _PLAYER_BUTTON.match(str(el.get("title") or el.get("label") or ""))
+    return m.group(1).casefold() if m else None
+
+
+# Words and marks that join a second part to a task, in the languages the
+# gate reads: "pause the video and like it", "mets en pause et coupe le son".
+# steps() splits only at its own verbs, so these are checked apart.
+_JOINER = re.compile(
+    r"[,;]|\b(?:and|then|also|after|afterwards|before|plus|et|puis|ensuite|apr[eè]s|y|luego|despu[eé]s|und|dann"
+    r"|danach|e|poi|depois)\b",
+    re.IGNORECASE,
+)
+# The verbs a pause-only task may use: "pause the video", "press the pause
+# button", "click pause", "hit pause on the video".
+_PAUSE_STEP_VERBS = frozenset({"pause", "press", "click", "hit", "tap"})
+
+
+def pause_is_whole_task(task: str, lines: list[Ran]) -> bool:
+    """Pausing is all `task` asks: no second part joined on, every step verb
+    a pause or a press of it, nothing sent, deleted, paid or signed in, and
+    no line of the run asked about. "pause the video and send the link to
+    Bob" or "pause the video, mute it" is not: the pause proves only part.
+    A task this turns away is judged by step_done as any other."""
+    if not PAUSE_TASK.search(task) or UNPAUSE_TASK.search(task) or risky_task(task):
+        return False
+    if _JOINER.search(task) or any(r.asked for r in lines):
+        return False
+    own = steps(words(task))[1]
+    return bool(own) and all(verb in _PAUSE_STEP_VERBS for verb, _ in own)
+
+
+def pause_proved(task: str, lines: list[Ran], rows_after: list[dict], turn: int | None = None) -> bool:
+    """The table proves a pause task done: pausing is the whole task, the
+    run's last press of a player button was on Pause, it landed, and the
+    button there now offers Play, with no Pause button left on screen
+    ("Pause (k)" pressed, then "Play keyboard shortcut k"). `turn`: when
+    given, that press must be in this turn (the early done judges the frame
+    after it). The caller checks that no line was refused or denied."""
+    if not pause_is_whole_task(task, lines):
+        return False
+    player = [r for r in lines if r.ok and r.verb == "el_press" and player_state(r.element) is not None]
+    if not player or player_state(player[-1].element) != "pause":
+        return False  # never pressed Pause, or pressed again since (it may be playing)
+    last = player[-1]
+    if turn is not None and last.turn != turn:
+        return False
+    if any(player_state(el) == "pause" for el in rows_after):
+        return False
+    x, y = last.element.get("x"), last.element.get("y")
+    if not isinstance(x, int | float) or not isinstance(y, int | float):
+        return False
+    return any(
+        player_state(el) == "play"
+        and isinstance(el.get("x"), int | float)
+        and isinstance(el.get("y"), int | float)
+        and abs(el["x"] - x) <= _NEAR
+        and abs(el["y"] - y) <= _NEAR
+        for el in rows_after
+    )
+
+
 def prove(
     task: str,
     lines: list[Ran],
@@ -351,6 +436,15 @@ def prove(
         return "the task text changed during the run"
     if not decider_ok:
         return "the decision model failed in this run"
+    if any(r.asked for r in lines):
+        return "a line of this task was asked about"
+    if (
+        frame is not None
+        and _full(after, frame.width, frame.height)
+        and after.frame_seq >= frame.seq
+        and pause_proved(task, lines, list(after.elements.values()), turn - 1)
+    ):
+        return None  # a pause task: the player now offers Play where Pause was pressed
     acting = [r for r in lines if r.turn == turn - 1]
     if not acting:
         return "no line ran in the last turn"
@@ -365,10 +459,12 @@ def prove(
             return "an element line without its row"
     last = acting[-1]
     if last.verb == "press":
-        return "the last line was Return: the page may still load"
+        return None if _search_shown(task, lines, after, frame) else "the last line was Return: the page may still load"
     if last.verb != "el_press":
         return "the last turn ended on typing"
     if last.element is not None and last.element.get("role") in LINK_ROLES:
+        if _search_shown(task, lines, after, frame):
+            return None
         return "the last line pressed a link: the page may still load"
     before = acting[0].table
     if frame is None or not _full(after, frame.width, frame.height):
@@ -481,3 +577,107 @@ async def race(
         for t in (decision, proof):
             t.cancel()
         raise
+
+
+# A search task's written done, proved by the browser's address field: the
+# page shown is a results address whose query holds the asked words
+# (real-026: "search this site for new york", search.html?q=new+york, while
+# the page's own field was empty and step_done answered 0.37). Only ever a
+# reason to keep a done, never to refuse one (search_proved).
+_SEARCH_TASK = re.compile(
+    r"^\s*(?:please\s+)?(?P<verb>search|look\s+up|google)\b"
+    r"(?:\s+(?:on\s+)?(?P<site>(?:this|the)\s+(?:site|page|web\s*site))"
+    r"|\s+(?:on\s+)?(?P<engine>google|bing|duckduckgo)|\s+(?:on\s+)?the\s+web)?"
+    r"\s+(?:for\s+)?(?P<q>.+?)\s*[.!]?\s*$",
+    re.I,
+)
+_QUERY_KEYS = ("q", "query", "search", "search_query", "s", "p", "k", "text", "term", "keyword", "keywords", "wd")
+_ADDRESS_ROLES = frozenset({"AXTextField", "AXComboBox", "textfield", "combobox"})
+_AND_MORE = re.compile(r"\b(?:and|then)\b", re.I)
+# The engine a task names -> a part its results host must hold.
+_ENGINE_HOSTS = {"google": "google.", "bing": "bing.com", "duckduckgo": "duckduckgo.com"}
+
+
+def _address_value(el: dict) -> str | None:
+    """A browser address field's value (no spaces), or None."""
+    if not isinstance(el, dict) or el.get("role") not in _ADDRESS_ROLES:
+        return None
+    names = " ".join(str(el.get(k) or "") for k in ("id", "label", "title", "placeholder")).casefold()
+    if "address" not in names and "smart search field" not in names:
+        return None
+    value = el.get("value")
+    if not isinstance(value, str) or not value.strip() or " " in value.strip():
+        return None
+    return value.strip()
+
+
+def _split(value: str) -> tuple[str, str | None]:
+    """(host, search words) of an address value; words None when it has no query."""
+    from urllib.parse import parse_qs, urlsplit
+
+    try:
+        parts = urlsplit(value if "://" in value else "http://" + value)
+        params = parse_qs(parts.query)
+    except ValueError:
+        return "", None
+    host = (parts.hostname or "").casefold()
+    return host, next((params[k][0] for k in _QUERY_KEYS if params.get(k)), None)
+
+
+def search_proved(task: str, lines: list[Ran], rows_after: list[dict], rows_before: list[dict] | None) -> bool:
+    """The task is only a search ("search this site for new york"), the run
+    typed the asked words and then submitted them, and the address field now
+    shows a new results address, on the right host, whose query holds every
+    asked word. The right host: the start page's for "this site", the named
+    engine's for "search Google for", any for a bare "search for". A task
+    with more to do ("and open the first result") is never proved here."""
+    m = _SEARCH_TASK.match(task or "")
+    if m is None or _AND_MORE.search(m.group("q")):
+        return False
+    asked = [w for w in words(m.group("q")) if w not in SKIP]
+    if not asked:
+        return False
+    ok = [r for r in lines if r.ok]
+    typed = [i for i, r in enumerate(ok) if r.verb in ("type", "el_type") and r.text.strip()]
+    if not typed:
+        return False
+    last = ok[typed[-1]]
+    if not all(w in set(words(last.text)) for w in asked):
+        return False  # the last typing was not this search
+    submitted = "\n" in last.text or any(
+        r.verb in ("el_press", "click", "double") or (r.verb == "press" and {"return", "enter"} & set(r.keys))
+        for r in ok[typed[-1] + 1 :]
+    )
+    if not submitted:
+        return False  # typed with no Return: nothing was asked for yet
+    before = [v for el in rows_before or [] if (v := _address_value(el)) is not None]
+    if m.group("site") and not before:
+        return False  # "this site" with no start page to compare
+    start_host = _split(before[0])[0] if before else ""
+    for el in rows_after:
+        value = _address_value(el)
+        if value is None or value in before:
+            continue  # no address, or the one the run started on: not a new search
+        host, query = _split(value)
+        if query is None or not all(w in set(words(query)) for w in asked):
+            continue
+        if m.group("site") and host != start_host:
+            continue
+        engine = (m.group("engine") or (m.group("verb") if m.group("verb").casefold() == "google" else "")).casefold()
+        if engine and _ENGINE_HOSTS[engine] not in host:
+            continue
+        return True
+    return False
+
+
+def _search_shown(task: str, lines: list[Ran], after: ElementTable | None, frame: Any) -> bool:
+    """The page the Return or link loaded is the asked search's results: a
+    full table for the judged frame whose address field proves it
+    (search_proved, against the table the run started on). Lifts only the
+    "page may still load" refusal (real-026: the address held
+    search.html?q=new+york after the first turn, the early done was refused)."""
+    if frame is None or not _full(after, frame.width, frame.height) or after.frame_seq < frame.seq:
+        return False
+    start = next((r.table for r in sorted(lines, key=lambda r: r.turn) if r.table is not None), None)
+    before = list(start.elements.values()) if start is not None else None
+    return search_proved(task, lines, list(after.elements.values()), before)

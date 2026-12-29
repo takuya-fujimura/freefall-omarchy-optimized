@@ -88,7 +88,11 @@ VERB_ALIASES = {
 # Element commands (internal verbs; the wire line is `press #N`, `type #N "..."`,
 # `focus #N`). They act on an accessibility element by its id in the table.
 ELEMENT_VERBS = {"el_press", "el_type", "el_focus"}
-MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "copy"} | ELEMENT_VERBS
+# `press "Name"` (named_press.py): a control by name, resolved by the brain on
+# the table it has when the line runs, then sent as `el_press`. Only the
+# planner's parser reads it (`named=True`); it never reaches a client.
+NAMED_VERB = "el_named"
+MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "copy", NAMED_VERB} | ELEMENT_VERBS
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 # Mouse drawing in one turn, enforced by the brain where lines run (not only
 # said in the prompt): at most this many strokes (a `drag` line, or a `hold
@@ -265,6 +269,25 @@ def _unterminated_quote(text: str) -> bool:
     return True
 
 
+def _quoted_then_prose(text: str) -> str | None:
+    """The quoted part of `text` when a closed quote is followed by more words and
+    the text does not end with that quote: `say "Done." - no, the task is set` is
+    the planner's own reasoning after the say, which the user must not hear. None
+    otherwise (the whole text then reads as before)."""
+    s = text.strip()
+    if len(s) < 2 or s[0] not in "\"'" or s[-1] == s[0]:
+        return None
+    i = 1
+    while i < len(s):
+        if s[i] == "\\":
+            i += 2
+            continue
+        if s[i] == s[0]:
+            return s[: i + 1] if s[i + 1 :].strip() else None
+        i += 1
+    return None
+
+
 def _clean(line: str) -> str:
     s = line.translate(_SMART).strip()
     s = _PREFIX.sub("", s, count=1)
@@ -304,6 +327,31 @@ def _label(tail: str) -> str | None:
     return text
 
 
+# What the planner's history says after an element line: ` on button "Send"`,
+# ` on textfield in "list view"` or ` on statictext`, then maybe its status
+# (` (ok)`). A planner that copies its history writes it back.
+_ECHO_STATUS = re.compile(r"\s*\([^()\r\n]{1,300}\)$")
+_ECHO = re.compile(r'on [a-z][a-z ]{0,40}?(?: (?:in )?"(?:[^"\\]|\\.)*")?')
+_QUOTED = re.compile(r"""(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')""", re.S)
+_TYPE_ECHO = re.compile(r"""("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s+(on .*)""", re.S)
+
+
+def _echoed(tail: str, el: dict, named: bool = False) -> bool | None:
+    """Whether what follows an element line is the history's words for that
+    very element: True (role and name are `el`'s), False (they name another
+    one), None (not the history's words at all). `named`: a quoted name alone
+    (`press #19 "Play"`) counts too, and must be the element's whole name (or
+    the 80 characters the history shows of it)."""
+    if named and _QUOTED.fullmatch(tail):
+        name = element_name(el).translate(_SMART)
+        return bool(name) and _unquote(tail) in (name, name[:80])
+    mine = f"on {element_describe(el)}".translate(_SMART)
+    bare = _ECHO_STATUS.sub("", tail)
+    if mine in (tail, bare):
+        return True
+    return False if _ECHO.fullmatch(bare) else None
+
+
 def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str, index: int, elements) -> Parsed | None:
     """`press #N`, `click #N`, `type #N "text"`, `focus #N`, `point #N "label"`."""
 
@@ -318,6 +366,20 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
         return bad(f"no element #{n} in the table")
     text = None
     label = None
+    echoed = False
+    el = elements.get(n) if elements is not None else None
+    if isinstance(el, dict) and verb != "point" and verb_raw not in {"rightclick", "right_click"}:
+        # The history's own words after the line say nothing new when they
+        # name #N, and are dropped. When they name another element, #N is not
+        # the one meant: never pressed.
+        m = _TYPE_ECHO.fullmatch(tail) if verb == "type" else None
+        words = m.group(2) if m else tail if verb != "type" else ""
+        same = _echoed(words, el, named=verb in {"press", "click"}) if words else None
+        if same is False:
+            said = _ECHO_STATUS.sub("", words).removeprefix("on ")[:100]
+            return bad(f"the line says #{n} is {said}, but #{n} is {element_describe(el)} now; nothing was sent")
+        if same:
+            echoed, tail = True, m.group(1) if m else ""
     if verb == "point":
         label = _label(tail)
         if label is None:
@@ -344,7 +406,6 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
         kind = "el_type"
     if elements is None:
         return bad("no element table this turn; use coordinates")
-    el = elements.get(n)
     if not isinstance(el, dict):
         return bad(f"no element #{n} in the table")
     if kind not in {"el_focus", "el_point"} and el.get("enabled") is False:
@@ -359,17 +420,56 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
         args["text"] = text
         remember_typed(text)  # written down only as its length (typed_text.py)
         line = f"type #{n} {quote(text)}"
-    return Command(kind, args, line, index, source=raw if raw != line else None)
+    return Command(kind, args, line, index, source=raw if raw != line and not echoed else None)
+
+
+_NAMED_LINE = re.compile(r"(?:([A-Za-z][A-Za-z _-]{0,20}?)\s+)?(\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*')\s*$", re.S)
+
+
+def _named_line(verb_raw: str, rest: str, raw: str, index: int) -> Parsed | None:
+    """`press "Name"`, `press button "Name"`, `click "Name"`: a control by
+    name (named_press.py). None when `rest` is not one quoted name with an
+    optional role word before it (the line is read as before)."""
+    m = _NAMED_LINE.fullmatch(rest.strip())
+    if not m:
+        return None
+    from .named_press import ROLE_WORDS, role_word
+
+    def bad(reason: str) -> Rejected:
+        return Rejected(raw=raw, reason=reason, index=index)
+
+    role = None
+    if m.group(1):
+        role = role_word(m.group(1))
+        if role is None:
+            return bad(f"unknown role {m.group(1).strip()!r} in a named press; use one of {', '.join(ROLE_WORDS)}")
+    if verb_raw in {"rightclick", "right_click"}:
+        return bad('a right click needs coordinates or #N; press "Name" presses a control')
+    name = " ".join(_unquote(m.group(2)).split())
+    if not name:
+        return bad('press "Name" needs a name')
+    if len(name) > MAX_LABEL_CHARS or not name.isprintable():
+        return bad(f'press "Name" takes one control name of 1-{MAX_LABEL_CHARS} printable chars')
+    line = "press " + (f"{role} " if role else "") + quote(name)
+    return Command(NAMED_VERB, {"name": name, "role": role}, line, index, source=raw if raw != line else None)
 
 
 def parse_line(
-    line: str, *, width: int | None = None, height: int | None = None, index: int = 0, elements=None
+    line: str,
+    *,
+    width: int | None = None,
+    height: int | None = None,
+    index: int = 0,
+    elements=None,
+    named: bool = False,
 ) -> Parsed | None:
     """Parse one line. Returns None for blank lines and prose.
 
     `elements`: the element table the model was shown this turn (anything
     with `.get(n) -> dict`, optionally `.table` for its id). Without it,
     element lines are rejected so the model falls back to coordinates.
+    `named`: read `press "Name"` as a named press (the planner's brain
+    resolves it); off, such a line reads as before (a bad key).
     """
     s = _clean(line)
     if not s or s.startswith("#") or s.startswith("//"):
@@ -406,6 +506,10 @@ def parse_line(
     if verb == "focus" or (verb in {"press", "click", "type", "point"} and rest.startswith("#")):
         return _element_line(verb, verb_raw, m.group(1), rest, raw, index, elements)
 
+    named_verb = verb_raw in {"press", "click", "rightclick", "right_click"}
+    if named and named_verb and (p := _named_line(verb_raw, rest, raw, index)) is not None:
+        return p
+
     if verb == "point" and re.match(_NUM, rest):
         # Guide mode: show a place (the pointer overlay flies there with a label).
         pm = re.match(rf"({_NUM})[\s,]+({_NUM})(.*)$", rest, re.S)
@@ -428,6 +532,8 @@ def parse_line(
             return None  # "Type the query into..." is prose, not a command
         if rest.startswith(":"):
             rest = rest[1:].strip()
+        if verb == "say" and (q := _quoted_then_prose(rest)) is not None:
+            rest = q
         if _unterminated_quote(rest):
             return bad("unterminated quoted string")
         text = _unquote(rest)
@@ -672,6 +778,7 @@ class LineParser:
     prose: list[str] = field(default_factory=list)
     space: str = PIXELS
     elements: Any = None  # the element table shown to the model this turn
+    named: bool = False  # read press "Name" as a named press (the planner's brain only)
 
     def __post_init__(self) -> None:
         if self.space not in COORDINATE_SPACES:
@@ -720,11 +827,15 @@ class LineParser:
             line = rest
         if self.space == NORM1000:
             # Validate on the grid (0..1000 inclusive), then convert.
-            p = parse_line(line, width=GRID + 1, height=GRID + 1, index=self.count, elements=self.elements)
+            p = parse_line(
+                line, width=GRID + 1, height=GRID + 1, index=self.count, elements=self.elements, named=self.named
+            )
             if isinstance(p, Command):
                 p = grid_to_frame(p, self.width, self.height)
         else:
-            p = parse_line(line, width=self.width, height=self.height, index=self.count, elements=self.elements)
+            p = parse_line(
+                line, width=self.width, height=self.height, index=self.count, elements=self.elements, named=self.named
+            )
         if p is None:
             if stripped:
                 self.prose.append(stripped)

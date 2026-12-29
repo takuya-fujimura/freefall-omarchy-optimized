@@ -118,7 +118,10 @@ public struct ModelPicks: Equatable, Sendable {
         return p
     }
 
-    /// The model a provider starts on: its safe best overall, else `fallback`.
+    /// The benchmark's safe best overall for a vendor, else `fallback`.
+    /// Release preferences (`BrainLaunch.Provider.defaultModel`) are applied
+    /// separately in `ModelChoice.preselectedModel` without modifying historical
+    /// benchmark scores in `model_picks.json`.
     public func defaultModel(vendor: String, fallback: String) -> String {
         safeBestOverall(vendor: vendor)?.model ?? fallback
     }

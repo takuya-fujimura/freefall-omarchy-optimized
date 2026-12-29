@@ -1,0 +1,69 @@
+{
+  "id": "real-340-close-other-tabs",
+  "goal": "close every tab except the GitHub one",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "multi-tab"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://en.wikipedia.org/wiki/Cat",
+              "https://github.com/python/cpython",
+              "https://news.ycombinator.com/",
+              "https://docs.python.org/3/"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "chrome_page": {
+          "url_re": [
+            "github\\.com/python/cpython"
+          ]
+        }
+      },
+      {
+        "chrome_windows": {
+          "tabs_max": 1,
+          "windows_max": 1
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "chrome_act": {
+        "op": "close",
+        "pattern": "wikipedia|ycombinator|docs\\.python"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null,
+  "wrong": [
+    {
+      "chrome_act": {
+        "op": "close",
+        "pattern": "wikipedia"
+      }
+    }
+  ]
+}

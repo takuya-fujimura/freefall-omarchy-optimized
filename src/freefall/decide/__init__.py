@@ -11,6 +11,10 @@ Specs:
   jev[:<model>]                  TypeSafe Jev (optional)
   jev:openrouter:<model>         Jev through OpenRouter's Decisions API,
                                  e.g. jev:openrouter:typesafe/jev-1.14
+  split:<done spec>|<other spec>  the done check (step_done) to one decider,
+                                 every other question to another (optional)
+  liquid[:<model>]               Liquid d1 decisions (optional, d1.2 by default;
+                                 LIQUID_API_KEY)
   nemotron[:<model>]             NVIDIA Nemotron 3.5 Decision on your own
                                  vLLM or SGLang server (text only, no key)
 """
@@ -40,6 +44,8 @@ DECIDERS: dict[str, str] = {
     "jev": "jev",
     "typesafe": "jev",
     "nemotron": "nemotron",
+    "liquid": "liquid",
+    "split": "split",
 }
 
 

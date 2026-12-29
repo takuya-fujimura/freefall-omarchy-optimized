@@ -195,6 +195,9 @@ def test_a_report_read_after_the_click_counts_even_before_its_result(monkeypatch
     async def run():
         async with client("drive", platform="macos", drive_consent=True) as (ws, s):
             s.cfg.provider = "openrouter:test/planner"
+            # This fake client never answers ax.query: a read-back would wait
+            # out its reply timeout, which is not the focus lag measured here.
+            s.cfg.read_back = False
             await send(ws, "client.state", held=[], frontmost_app="Notes")
             await send(ws, "input.text.append", text="type hello in Notes")
             c = await next_line(ws)
@@ -248,3 +251,262 @@ def test_a_refused_key_line_does_not_block_the_next_one(monkeypatch):
 
     lines = asyncio.run(run())
     assert lines == ["click 10 10", 'type "b"', 'done "typed"'], lines
+
+
+async def refuse(ws, c, error="stale_target", **observed):
+    result = dict(cmd_id=c["cmd_id"], at=1, ok=False, error=error)
+    if observed:
+        result["observed"] = observed
+    await send(ws, "computer.command.results", results=[result])
+
+
+GAVE_BACK = "Freefall was in front; the app the user was in is in front again, nothing was posted"
+
+
+def refused_click_then_key(monkeypatch, **observed):
+    """click, a second click the client refuses as stale (with `observed`),
+    then press cmd+c on the next turn with no report after the refusal.
+    Returns the lines sent and the planner's prompts."""
+    as_brain_host(monkeypatch, "macos")
+    seen = []
+    planner(monkeypatch, [["click 10 10", "click 20 20"], ["press cmd+c", 'done "copied"'], ['done "copied"']], seen)
+
+    async def run():
+        lines = []
+        async with client("drive", platform="macos", drive_consent=True) as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            s.cfg.max_turns = 4
+            await send(ws, "client.state", held=[], frontmost_app="Finder")
+            await send(ws, "input.text.append", text="copy the file in Finder")
+            first = await next_line(ws)
+            lines.append(first["line"])
+            focus = dict(role="AXOutline", title="list view", after_cmd=first["cmd_id"])
+            await send(ws, "client.state", held=[], frontmost_app="Finder", ax_focus=focus)
+            await ack(ws, first)
+            second = await next_line(ws)
+            lines.append(second["line"])
+            await refuse(ws, second, **observed)
+            await ws.send(frame(seq=18, color="gray"))
+            await send(ws, "media.frame.meta", seq=18, display=7)
+            seq = 18
+            while True:  # up to the first done: a refused key line may cut its turn
+                try:
+                    c = await asyncio.wait_for(next_line(ws), 2.0)
+                except asyncio.TimeoutError:
+                    seq += 1  # the next turn plans on a newer frame
+                    await ws.send(frame(seq=seq, color="gray"))
+                    await send(ws, "media.frame.meta", seq=seq, display=7)
+                    continue
+                lines.append(c["line"])
+                await ack(ws, c)
+                if c["line"].startswith("done"):
+                    return lines
+
+    return asyncio.run(run()), seen
+
+
+@pytest.mark.usefixtures("unnamed_points_run")
+def test_a_click_that_brought_another_app_forward_refuses_keys_for_the_old_one(monkeypatch):
+    # The Mac client holds a click's report for a quiet window: when the
+    # click brings another app forward (late, after it returned), the
+    # activation report names that app and is read after the click. A key
+    # line planned for the app before is then refused, never posted there.
+    as_brain_host(monkeypatch, "macos")
+    seen = []
+    planner(monkeypatch, [["click 10 10", "press cmd+c"], ['done "stopped"']], seen)
+
+    async def run():
+        lines = []
+        async with client("drive", platform="macos", drive_consent=True) as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            s.cfg.max_turns = 3
+            await send(ws, "client.state", held=[], frontmost_app="Finder")
+            await send(ws, "input.text.append", text="copy the file in Finder")
+            click = await next_line(ws)
+            lines.append(click["line"])
+            await ack(ws, click)
+            focus = dict(role="AXTextArea", title="Body", after_cmd=click["cmd_id"])
+            await send(ws, "client.state", held=[], frontmost_app="TextEdit", ax_focus=focus)
+            await ws.send(frame(seq=18, color="gray"))
+            await send(ws, "media.frame.meta", seq=18, display=7)
+            c = await next_line(ws)
+            lines.append(c["line"])
+            await ack(ws, c)
+            return lines
+
+    lines = asyncio.run(run())
+    assert lines == ["click 10 10", 'done "stopped"'], lines
+    assert "press cmd+c did not run: TextEdit is in front, not Finder" in seen[1][1]
+
+
+def test_a_report_naming_a_folder_open_lets_the_paste_go_at_once(monkeypatch):
+    # After an open of a folder the key app is unknown until a report names a
+    # line at or after the open (finder-004: a paste waited out the lag and
+    # was refused). The Mac client now sends that report shortly after the
+    # open; with it, the paste goes at once.
+    as_brain_host(monkeypatch, "macos")
+    seen = []
+    planner(monkeypatch, [['open "Downloads"', "press cmd+v", 'done "pasted"']], seen)
+
+    async def run():
+        lines = []
+        async with client("drive", platform="macos", drive_consent=True) as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            await send(ws, "client.state", held=[], frontmost_app="Finder")
+            await send(ws, "input.text.append", text="paste the file into Downloads")
+            opened = await next_line(ws)
+            lines.append(opened["line"])
+            focus = dict(role="AXOutline", title="list view", after_cmd=opened["cmd_id"])
+            await send(ws, "client.state", held=[], frontmost_app="Finder", ax_focus=focus)
+            await ack(ws, opened, open="folder")
+            loop = asyncio.get_running_loop()
+            t0 = loop.time()
+            c = await next_line(ws)
+            took = loop.time() - t0
+            lines.append(c["line"])
+            await ack(ws, c)
+            return lines, took
+
+    lines, took = asyncio.run(run())
+    assert lines == ['open "Downloads"', "press cmd+v"], lines
+    assert took < dispatch.FOCUS_REPORT_LAG_S - 0.2, f"the paste waited {took:.2f} s"
+
+
+def link_then_type(monkeypatch, address, report_app, **opened):
+    """open `address` with Slack in front, a fresh report naming `report_app`
+    (after_cmd = the open), then a type line. Returns the lines sent (up to
+    the first done) and the planner's prompts."""
+    as_brain_host(monkeypatch, "macos")
+    seen = []
+    planner(monkeypatch, [[f'open "{address}"', 'type "hello"'], ['done "stopped"']], seen)
+
+    async def run():
+        lines = []
+        async with client("drive", platform="macos", drive_consent=True) as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            s.cfg.max_turns = 3
+            await send(ws, "client.state", held=[], frontmost_app="Slack")
+            await send(ws, "input.text.append", text="write hello there")
+            opened_line = await next_line(ws)
+            lines.append(opened_line["line"])
+            focus = dict(role="AXTextArea", title="Message", after_cmd=opened_line["cmd_id"])
+            await send(ws, "client.state", held=[], frontmost_app=report_app, ax_focus=focus)
+            await ack(ws, opened_line, **opened)
+            seq = 18
+            while True:
+                try:
+                    c = await asyncio.wait_for(next_line(ws), 2.0)
+                except asyncio.TimeoutError:
+                    seq += 1  # the next turn plans on a newer frame
+                    await ws.send(frame(seq=seq, color="gray"))
+                    await send(ws, "media.frame.meta", seq=seq, display=7)
+                    continue
+                lines.append(c["line"])
+                await ack(ws, c)
+                if c["line"].startswith("done"):
+                    return lines
+
+    return asyncio.run(run()), seen
+
+
+@pytest.mark.usefixtures("unnamed_points_run")
+@pytest.mark.parametrize(
+    "address,kind", [("https://example.com", "url"), ("mailto:a@example.com", "draft")], ids=["link", "draft"]
+)
+def test_a_report_naming_the_old_app_after_a_link_never_lets_keys_run(monkeypatch, address, kind):
+    # A browser or Mail can come forward after the client's report: a fresh
+    # report then still names the app the task was in. Keys planned for the
+    # new window must not go there.
+    lines, seen = link_then_type(monkeypatch, address, "Slack", open=kind)
+    assert lines == [f'open "{address}"', 'done "stopped"'], lines
+    assert any('type "hello" did not run: Slack is still in front' in turn[1] for turn in seen[1:]), seen
+
+
+@pytest.mark.usefixtures("unnamed_points_run")
+def test_a_link_the_client_names_waits_for_that_app(monkeypatch):
+    # The client named the browser it handed the link to: a report naming the
+    # old app is refused, one naming the browser lets the keys go.
+    lines, seen = link_then_type(monkeypatch, "https://example.com", "Slack", open="url", opened_app="Safari")
+    assert lines == ['open "https://example.com"', 'done "stopped"'], lines
+    assert any('type "hello" did not run: Slack is in front, not Safari' in turn[1] for turn in seen[1:]), seen
+    lines, _ = link_then_type(monkeypatch, "https://example.com", "Safari", open="url", opened_app="Safari")
+    assert lines == ['open "https://example.com"', 'type "hello"', 'done "stopped"'], lines
+
+
+@pytest.mark.usefixtures("unnamed_points_run")
+def test_after_a_link_a_report_naming_another_app_gives_the_key_app(monkeypatch):
+    lines, _ = link_then_type(monkeypatch, "https://example.com", "Safari", open="url")
+    assert lines == ['open "https://example.com"', 'type "hello"', 'done "stopped"'], lines
+
+
+@pytest.mark.usefixtures("unnamed_points_run")
+def test_a_click_refused_after_giving_the_keyboard_back_still_moved_focus(monkeypatch):
+    # Freefall was in front: the client brought the user's app forward, then
+    # refused the click as a stale target. That moved focus, so cmd+c waits
+    # for a report naming the line after it, and with none it is refused.
+    lines, seen = refused_click_then_key(monkeypatch, detail=GAVE_BACK)
+    assert lines == ["click 10 10", "click 20 20", 'done "copied"'], lines
+    assert any("press cmd+c did not run: the app in front is not known yet" in turn[1] for turn in seen[1:]), seen
+
+
+@pytest.mark.usefixtures("unnamed_points_run")
+def test_a_click_refused_before_posting_does_not_block_the_next_key(monkeypatch):
+    # A live run (Finder, move a file): the client refused the batch's second
+    # click as a stale target (its frame was too old where the screen had
+    # changed) and posted nothing. The brain still marked focus moved by that
+    # click, no client report ever named it, and cmd+c on the next turn
+    # waited out the lag and was refused: "the app in front is not known
+    # yet", while the client said Finder was in front. Nothing was posted,
+    # so the report read after the first click still counts.
+    as_brain_host(monkeypatch, "macos")
+    seen = []
+    planner(monkeypatch, [["click 10 10", "click 20 20"], ["press cmd+c", 'done "copied"']], seen)
+
+    async def run():
+        lines = []
+        async with client("drive", platform="macos", drive_consent=True) as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            s.cfg.max_turns = 4
+            await send(ws, "client.state", held=[], frontmost_app="Finder")
+            await send(ws, "input.text.append", text="copy the file in Finder")
+            first = await next_line(ws)
+            lines.append(first["line"])
+            focus = dict(role="AXOutline", title="list view", after_cmd=first["cmd_id"])
+            await send(ws, "client.state", held=[], frontmost_app="Finder", ax_focus=focus)
+            await ack(ws, first)
+            second = await next_line(ws)
+            lines.append(second["line"])
+            await refuse(ws, second)
+            await ws.send(frame(seq=18, color="gray"))
+            await send(ws, "media.frame.meta", seq=18, display=7)
+            for _ in range(2):
+                c = await next_line(ws)
+                lines.append(c["line"])
+                await ack(ws, c)
+            return lines
+
+    lines = asyncio.run(run())
+    assert lines == ["click 10 10", "click 20 20", "press cmd+c", 'done "copied"'], lines
+    assert not any("not known yet" in turn[1] for turn in seen[1:]), seen
+
+
+def test_only_a_pointer_line_refused_with_nothing_posted_keeps_focus():
+    from freefall.act.executor import ExecResult
+    from freefall.brain.loop import pointer_refused_unposted as posted_nothing
+    from freefall.commands import parse_line
+
+    def line(raw):
+        return parse_line(raw, width=128, height=96)
+
+    assert posted_nothing(line("click 10 10"), ExecResult(line("click 10 10"), error="stale_target"))
+    assert posted_nothing(line("double 10 10"), ExecResult(line("double 10 10"), error="stale_target"))
+    # Ran, or may have: focus may have moved.
+    assert not posted_nothing(line("click 10 10"), ExecResult(line("click 10 10")))
+    assert not posted_nothing(line("click 10 10"), ExecResult(line("click 10 10"), error="no acknowledgement"))
+    # The client gave the keyboard back to the user's app before refusing.
+    gave_back = ExecResult(line("click 10 10"), error="stale_target", refusal_detail=GAVE_BACK)
+    assert not posted_nothing(line("click 10 10"), gave_back)
+    # A key line refused as stale can follow a closed command box; an
+    # element press can follow a raised window.
+    assert not posted_nothing(line("press cmd+c"), ExecResult(line("press cmd+c"), error="stale_target"))
+    assert not posted_nothing(line('type "x"'), ExecResult(line('type "x"'), error="stale_target"))

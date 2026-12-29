@@ -1,6 +1,5 @@
 """Instant "press <name>" and "click <name>": one control by its name, with no
-model, only where the brain can read the front window. Idea credited to Dardo
-(github.com/manurueda/dardo, MIT); our own code.
+model, only where the brain can read the front window.
 
 What must hold (docs/instant.md):
 - A key or chord stays a key press: "press return", "press cmd+t", "press

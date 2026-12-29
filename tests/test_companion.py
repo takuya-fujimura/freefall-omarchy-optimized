@@ -5,6 +5,7 @@ provider, dry run, no real input."""
 import asyncio
 import json
 
+from freefall.brain.loop import Brain
 from freefall.providers.fake import FakeProvider
 from freefall.server.dispatch import FRONT_STALE_S
 from freefall.server.session import MAX_MEMORY_CHARS, MEMORY_END, MEMORY_START, insert_text, memory_hint
@@ -196,7 +197,6 @@ def test_only_user_started_tasks_are_marked_for_memory(monkeypatch):
 
 
 def test_memory_stays_out_of_run_logs(monkeypatch):
-    from freefall.brain.loop import Brain
 
     planner = FakeProvider(script='done "ok"\n')
     monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
@@ -348,6 +348,33 @@ def test_reactivation_keeps_the_original_origin(monkeypatch):
             assert {d["origin"] for d in seen if d["title"] == mine.title} == {"user"}
 
     asyncio.run(run())
+
+
+def test_reactivation_keeps_whether_the_task_was_typed(monkeypatch):
+    # Grounding skips long typed tasks only (#1953). Starting one again from
+    # the task list must not make it look spoken, nor a spoken one typed.
+    typed = []
+    run_brain = Brain.run
+
+    async def record(self, task, **kw):
+        typed.append((task, self.typed_task))
+        return await run_brain(self, task, **kw)
+
+    monkeypatch.setattr(Brain, "run", record)
+    planner = FakeProvider(script=['done "ok"\n'] * 4)
+    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+
+    async def run():
+        async with client() as (ws, s):
+            for title, source in (("summarize this page", {}), ("describe this chart", {"spoken": True})):
+                await send(ws, "input.text.append", text=title, **source)
+                await updates_until(ws, title, "done")
+                task = next(t for t in s.tasks.list() if t.title == title)
+                await send(ws, "task.activate", task_id=task.id)
+                await updates_until(ws, title, "done")
+
+    asyncio.run(run())
+    assert typed == [("summarize this page", True)] * 2 + [("describe this chart", False)] * 2
 
 
 def test_insert_limit_matches_the_app():

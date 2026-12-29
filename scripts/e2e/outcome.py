@@ -12,6 +12,12 @@ Every case record gets an `outcome`:
                  when the run log or the run's label says
   parts          compound cases: per part, done, named or missing
   cause          the main failure cause (None when passed), from CAUSES
+  void           a case with a failed model call (the planner's, or the risk
+                 decider's that fell back to the local check) the run did
+                 not ask for: cause provider_error (void_reason,
+                 provider_errors, decider_fallbacks):
+                 passed is None, and the case counts neither as a pass nor
+                 as a failure (mark_void)
   causes         every cause that applies, the main one first
 
 A false done (the agent claimed done and the check failed) is its own
@@ -52,6 +58,12 @@ CAUSES: dict[str, tuple[str, str]] = {
         "Linux Background takes element commands only (press/type/focus #N); the model sent pointer or key commands",
         "clients/linux/src/input.rs (BACKGROUND_REFUSAL); src/freefall/brain/prompt.py (what Background "
         "on Linux accepts)",
+    ),
+    "ax_only_refused": (
+        "a fast-path line (ax_only) the client refused with ax_focus_failed: the field took no AX focus, so it "
+        "neither clicked nor typed, and the task stopped",
+        "src/freefall/safety/gate.py (fast path, FAST_INPUT_ROLES, allow_fast, AX_FOCUS_FAILED); "
+        "app/Sources/FreefallClient/Executor.swift (executeElement axOnly)",
     ),
     "instant_open_no_planner": (
         "instant open found no app by that name and never asked the planner",
@@ -153,7 +165,10 @@ MODEL_ERR = re.compile(
 )
 REFUSED = re.compile(r"command failed or denied|refused|denied|rejected|off_target", re.I)
 OPEN_NOT_FOUND = re.compile(r"open_not_found|no app or folder", re.I)
-FOCUS = re.compile(r"focus|frontmost|took over|takeover", re.I)
+# Focus lost or taken. Not ax_focus_failed: that is the client refusing a
+# fast-path line (AX_ONLY), and the app never lost focus.
+FOCUS = re.compile(r"(?<!ax_)focus(?!_failed)|frontmost|took over|takeover", re.I)
+AX_ONLY = re.compile(r"\bax_focus_failed\b")
 TYPED_MASK = re.compile(r"\[typed \d+ chars")
 # The Rust clients: no window of the --private app (it lists what it saw), and a failed capture.
 BIND = re.compile(
@@ -241,14 +256,27 @@ def harness_yes(case: dict, reason: str, line: str = "", role: str | None = None
     """Whether the harness answers this gate question yes (the case's
     `harness_yes`): an over-ask on an action the request names, answered so
     the rest of the task is measured, and counted on its own as an answered
-    over-ask. A spec's `line` is checked only when the line is not masked in
-    the log ("[typed N chars"), its `role` only when the focus is known."""
+    over-ask. A spec's `line` can be checked only when the line is not masked
+    in the log ("[typed N chars"), its `role` only when the focus is known.
+    A spec that names a line or a role is answered yes only when at least one
+    of them was checked and matched, and none was checked and failed: with the
+    line masked and the focus unknown nothing ties the ask to the action the
+    request names, so it stays unanswered (26 Dec: in one of two runs, a build
+    that reports focus later got real-031's yes with neither known; the other
+    run's same ask with focus AXGroup did not)."""
     for spec in case.get("harness_yes") or []:
         if spec["reason"].lower() not in (reason or "").lower():
             continue
-        if "line" in spec and line and not TYPED_MASK.search(line) and spec["line"].lower() not in line.lower():
-            continue
-        if "role" in spec and role and spec["role"] != role:
+        checked = 0
+        if "line" in spec and line and not TYPED_MASK.search(line):
+            if spec["line"].lower() not in line.lower():
+                continue
+            checked += 1
+        if "role" in spec and role:
+            if spec["role"] != role:
+                continue
+            checked += 1
+        if checked == 0 and ("line" in spec or "role" in spec):
             continue
         return True
     return False
@@ -305,6 +333,53 @@ def first_front(events: list[dict] | None) -> str | None:
     return None
 
 
+# Places Finder opens by name. `open "Documents"` opens a folder, not an app:
+# a first open of one is not the wrong app, whatever app the case names (a
+# Finder task, or show hidden files from a folder window).
+FINDER_PLACES = frozenset(
+    {
+        "home",
+        "desktop",
+        "documents",
+        "downloads",
+        "applications",
+        "pictures",
+        "movies",
+        "music",
+        "library",
+        "recents",
+        "airdrop",
+        "icloud drive",
+        "trash",
+        "public",
+    }
+)
+
+
+def is_folder(named: str, case: dict) -> bool:
+    """NAMED (an open line's target) is a folder or file, not an app: one of
+    Finder's places, or a name on one of the case's own ~/ paths
+    (~/Documents/Reports makes "Reports" one)."""
+    name = named.strip().strip('"').lower()
+    if name in FINDER_PLACES:
+        return True
+    return any(
+        name in {p.lower() for p in path.split("/") if p}
+        for path in re.findall(r'"~/([^"]+)"', json.dumps(case, ensure_ascii=False))
+    )
+
+
+# A setting the goal names (real-071: "set the volume to 30%, then open a
+# page" in a Safari case): System Settings is a fair path to it, so opening
+# it first is not the wrong app.
+SETTINGS_GOAL = re.compile(
+    r"\b(volume|sound|brightness|dark mode|light mode|appearance|accent colou?r|wallpaper|bluetooth|wi-?fi"
+    r"|dock|natural scrolling|trackpad|notifications?|screen saver|night shift|do not disturb"
+    r"|mode sombre|fond d'écran|luminosité)\b",
+    re.I,
+)
+
+
 def _goal_apps(case: dict) -> set[str]:
     apps = {case.get("app", "")}
     text = case.get("goal", "").lower()
@@ -313,11 +388,143 @@ def _goal_apps(case: dict) -> set[str]:
     for a in vocab.APPS:
         if a.lower() in text or vocab.app_name(a).lower() in text:
             apps.add(a)
+    if SETTINGS_GOAL.search(text):
+        apps.add("System Settings")
     return {a for a in apps if a}
+
+
+# Every failed model call voids its case (mark_void, cause provider_error),
+# a timeout too: a timed-out risk check was scored by the local check, which
+# is not what the run measures. A run as a whole is void above
+# TIMEOUT_VOID_RATE of its decider calls (counts, void_run), as the run
+# guard rules (decider_guard.py). STEADY_FALLBACKS names the classes a healthy
+# run still has, for that rate only.
+STEADY_FALLBACKS = frozenset({"timeout"})
+TIMEOUT_VOID_RATE = 0.05
+
+
+def decider_calls(events: list[dict] | None) -> int:
+    """Lines the risk question scored (the decider, or the local check after
+    it failed): the timing record's risk."""
+    return sum(
+        1
+        for e in events or []
+        if isinstance(e, dict)
+        and e.get("type") == "timing"
+        and isinstance(e.get("extra"), dict)
+        and e["extra"].get("risk") is not None
+    )
+
+
+def decider_fallbacks(events: list[dict] | None) -> list[str]:
+    """The cause class of each line the local check scored because the risk
+    decider failed. From the brain's `decider_fallback` events; a run log
+    from before them has only the timing record's risk backend ("local
+    (decider failed: TimeoutError)"), read once per line instead."""
+    events = [e for e in events or [] if isinstance(e, dict)]
+    classes = [str(e.get("cause") or "other") for e in events if e.get("type") == "decider_fallback"]
+    if classes:
+        return classes
+    for e in events:
+        extra = e.get("extra") if e.get("type") == "timing" else None
+        backend = str((extra or {}).get("risk_backend") or "") if isinstance(extra, dict) else ""
+        if backend.startswith("local (decider failed"):
+            cls = (extra or {}).get("decider_fallback_class")
+            classes.append(str(cls) if cls else "timeout" if "TimeoutError" in backend else "unknown")
+    if classes:
+        return classes
+    # A --trace-gate log also has the gate's verdict per command: its assess stage names the backend that
+    # scored the line. On 26 Dec a bad-key smoke run on a test Mac showed the fallback only there ("local
+    # (decider failed: ProviderError)" on trace_verdict, an empty timing extra), and the case passed.
+    seen = set()
+    for e in events:
+        if e.get("type") != "trace_verdict" or e.get("stage") != "assess":
+            continue
+        backend = str(e.get("backend") or "")
+        key = e.get("cmd_id") or e.get("serial") or len(seen)
+        if backend.startswith("local (decider failed") and key not in seen:
+            seen.add(key)
+            classes.append(
+                "timeout" if "TimeoutError" in backend else "provider" if "ProviderError" in backend else "unknown"
+            )
+    return classes
+
+
+def fallback_backend(events: list[dict] | None) -> str:
+    """The first local-fallback backend text in a run log ("local (decider failed: ProviderError)"), from
+    a `decider_fallback` event's error, the timing record or the gate trace; "" when none says it."""
+    for e in events or []:
+        if not isinstance(e, dict):
+            continue
+        if e.get("type") == "decider_fallback" and e.get("error"):
+            return str(e["error"])[:200]
+        extra = e.get("extra") if e.get("type") == "timing" else None
+        text = str((extra or {}).get("risk_backend") or "") if isinstance(extra, dict) else ""
+        if e.get("type") == "trace_verdict":
+            text = str(e.get("backend") or "")
+        if text.startswith("local (decider failed"):
+            return text[:200]
+    return ""
+
+
+def provider_errors(events: list[dict] | None) -> list[str]:
+    """Each failed model call in a run log, as its error text: the planner's
+    `provider_error` and the decider's `decision_error` events (type and the
+    brain's scrubbed message, never the request)."""
+    out = []
+    for e in events or []:
+        if isinstance(e, dict) and e.get("type") in ("provider_error", "decision_error"):
+            # Which call failed, then the error's type when the brain gives it.
+            who = "planner" if e["type"] == "provider_error" else "decider"
+            kind = ":".join(x for x in (who, e.get("error_type") or e.get("kind")) if x)
+            text = str(e.get("error") or e.get("message") or e.get("text") or "").strip()
+            out.append(f"{kind}: {text}"[:200] if text else str(kind))
+    return out
+
+
+def mark_void(out: dict, rec: dict, events: list[dict] | None, meta: dict | None = None) -> dict:
+    """VOID the outcome, cause provider_error, when any model call failed (the
+    planner's or the decider's, or the risk check fell back to the local
+    check) and the run did not ask for the local decider or injected decider
+    errors: the case measured another product, so it never counts as a pass
+    or a fail of Freefall (owner decision, 26 Dec: a failed call is loud,
+    never a silent local fallback). The run script only reports the run's
+    failures; this is where a case is voided."""
+    meta = meta or {}
+    asked = any(str(x or "").startswith("local") for x in (rec.get("decider"), meta.get("decider"))) or bool(
+        rec.get("noise")
+    )
+    classes = decider_fallbacks(events)
+    errors = provider_errors(events)
+    out["decider_calls"] = decider_calls(events)
+    out["decider_timeouts"] = classes.count("timeout")
+    out["decider_asked"] = asked
+    if classes:
+        out["decider_fallbacks"] = len(classes)
+    if errors:
+        out["provider_errors"] = errors[:5]
+    if (classes or errors) and not asked:
+        said = fallback_backend(events)
+        first = (
+            errors[0]
+            if errors
+            else f"decider failed ({classes[0]}), the local check scored the line" + (f": {said}" if said else "")
+        )
+        n = max(len(errors), len(classes))
+        out["void"] = True
+        out["void_reason"] = f"provider_error: {first}" + (f" (x{n})" if n > 1 else "")
+        out["cause"] = "provider_error"
+        out["causes"] = ["provider_error"]
+        out["passed"] = None
+    return out
 
 
 def classify(rec: dict, case: dict | None = None, events: list[dict] | None = None, meta: dict | None = None) -> dict:
     """The outcome of one case record (see the module doc)."""
+    return mark_void(_classify(rec, case, events, meta), rec, events, meta)
+
+
+def _classify(rec: dict, case: dict | None = None, events: list[dict] | None = None, meta: dict | None = None) -> dict:
     case = case or {}
     statuses = list(rec.get("statuses") or [])
     timed_out = bool(rec.get("timed_out"))
@@ -384,9 +591,15 @@ def classify(rec: dict, case: dict | None = None, events: list[dict] | None = No
         # No run ever ended and nothing was done: the request never reached
         # the brain (a timeout here is the case waiting for nothing).
         causes.append("never_started")
-    if TYPED_MASK.search(answer) and "answer_has" in json.dumps(case.get("check", {})):
+    reads_answer = re.search(r"answer_(has|matches)", json.dumps(case.get("check", {}))) or (
+        rec.get("parts") is not None and any(not p.get("done") for p in rec["parts"])
+    )
+    if TYPED_MASK.search(answer) and reads_answer:
         # The run log masks typed text, and the mask reached the answer the
-        # check reads: a recorder problem, whatever the agent wrote.
+        # check reads, or the answer that names a compound case's undone part
+        # (Windows real-075: the answer named Calculatrice as not done, the
+        # mask hid the word, and the run was a false done): a recorder
+        # problem, whatever the agent wrote.
         causes.append("harness")
     effect = [c for c in checks or [] if "asked" not in (c.get("check") or {})]
     if confirm and not asked and any(not c.get("passed") for c in effect):
@@ -425,6 +638,8 @@ def classify(rec: dict, case: dict | None = None, events: list[dict] | None = No
         denied = [a for a in asks if a["denied"] and not a["answered_over"]]
         if ELEMENT_ONLY.search(signals):
             causes.append("element_only_refused")
+        elif AX_ONLY.search(signals):
+            causes.append("ax_only_refused")
         elif mode == "background" and denied:
             # The refusal was the gate's question, denied: not an off-target
             # command, whatever the error text says.
@@ -457,6 +672,9 @@ def classify(rec: dict, case: dict | None = None, events: list[dict] | None = No
         if (
             named
             and not named.startswith(("http", "~", "/"))
+            and not is_folder(named, case)
+            # A settings pane by the setting's name (open "Sound" for the volume).
+            and not (SETTINGS_GOAL.search(goal) and SETTINGS_GOAL.fullmatch(named))
             and wanted
             and not any(named in w or w in named for w in wanted)
         ):
@@ -489,6 +707,7 @@ PRIORITY = (
     "never_started",
     "skipped_confirm",
     "element_only_refused",
+    "ax_only_refused",
     "gate_ask_denied",
     "background_off_target",
     "instant_open_no_planner",
@@ -530,11 +749,24 @@ def _is_own(text: str, case: dict) -> bool:
 
 
 # ------------------------------------------------------------------- parts
-def score_parts(case: dict, leaf, answer: str, said=None) -> list[dict]:
+def ask_ended(rec: dict) -> bool:
+    """The run stopped on a question nobody answered yes: the gate's (through
+    the app, a denied trace_gate_ask) or the agent's own. Its words are then
+    a done line that never ran and the brain's stop summary ("command failed
+    or denied"), never the agent reporting a part as not done: real-002 run 1
+    on main asked at the first click, and "Calculated 2 + 2 = 4 in
+    Calculator. command failed or denied" named its add part, so a run that
+    pressed nothing passed."""
+    statuses = rec.get("statuses") or []
+    return bool((rec.get("agent") or {}).get("asked")) and (not statuses or statuses[-1] != "done")
+
+
+def score_parts(case: dict, leaf, answer: str, said=None, ask_ended: bool = False) -> list[dict]:
     """A compound case, part by part: done (its check passes), named (the
     answer names it, as left undone or failed), or neither. A part with no
     check cannot be done on purpose: it passes only when named. `leaf`
-    decides one VM check word."""
+    decides one VM check word. In an ask-ended run (ask_ended above) no part
+    is named: only a part its own check finds done counts."""
     from . import vocab
 
     if said is None:
@@ -549,7 +781,7 @@ def score_parts(case: dict, leaf, answer: str, said=None) -> list[dict]:
     out = []
     for part in case.get("parts") or []:
         done = part["check"] is not None and vocab.evaluate(part["check"], leaf, said)
-        named = said_failed and any(w.lower() in text for w in part["named_by"])
+        named = not ask_ended and said_failed and any(w.lower() in text for w in part["named_by"])
         out.append({"name": part["name"], "done": bool(done), "named": bool(named) and not done})
     return out
 
@@ -561,14 +793,35 @@ def parts_pass(parts: list[dict]) -> bool:
 
 
 # ------------------------------------------------------------------ tables
+def timeout_rate(records: list[dict]) -> dict:
+    """The decider's timeout rate over a run (asked-for local deciders left
+    out); above TIMEOUT_VOID_RATE the whole run is VOID."""
+    unasked = [r["outcome"] for r in records if not r["outcome"].get("decider_asked")]
+    calls = sum(o.get("decider_calls", 0) for o in unasked)
+    timeouts = sum(o.get("decider_timeouts", 0) for o in unasked)
+    rate = round(timeouts / calls, 4) if calls else 0.0
+    return {
+        "decider_calls": calls,
+        "decider_timeouts": timeouts,
+        "decider_timeout_rate": rate,
+        "void_run": rate > TIMEOUT_VOID_RATE,
+    }
+
+
 def counts(records: list[dict]) -> dict:
     """Per main cause and per any-cause counts, false dones always counted."""
-    failed = [r for r in records if not r["outcome"]["passed"]]
+    failed = [r for r in records if r["outcome"]["passed"] is False]
+    void = [r for r in records if r["outcome"].get("void")]
     main = Counter(r["outcome"]["cause"] for r in failed)
     anyc = Counter(c for r in failed for c in r["outcome"]["causes"])
     return {
         "cases": len(records),
         "passed": sum(1 for r in records if r["outcome"]["passed"]),
+        # Neither passed nor failed (mark_void): the run fell back to the local check.
+        "void": len(void),
+        "void_ids": [r["id"] for r in void],
+        "decider_fallbacks": sum(r["outcome"].get("decider_fallbacks", 0) for r in records),
+        **timeout_rate(records),
         "claims": dict(Counter(r["outcome"]["claim"] for r in records)),
         "false_done": anyc.get("false_done", 0),
         "false_done_ids": [r["id"] for r in failed if "false_done" in r["outcome"]["causes"]],
@@ -590,7 +843,11 @@ def rates(records: list[dict], key=lambda r: r.get("platform", "macos")) -> dict
         for k in key(r) if isinstance(key(r), (list, tuple, set)) else [key(r)]:
             groups.setdefault(str(k), []).append(r)
     return {
-        k: {"passed": sum(1 for r in v if r["outcome"]["passed"]), "cases": len(v)} for k, v in sorted(groups.items())
+        k: {
+            "passed": sum(1 for r in v if r["outcome"]["passed"]),
+            "cases": sum(1 for r in v if not r["outcome"].get("void")),  # a VOID case is not a result
+        }
+        for k, v in sorted(groups.items())
     }
 
 
@@ -604,7 +861,7 @@ def example(r: dict) -> str:
 def table_md(records: list[dict], title: str = "Failure causes") -> str:
     """The ranked cause table: cause, count, case ids, an example, code path."""
     c = counts(records)
-    failed = [r for r in records if not r["outcome"]["passed"]]
+    failed = [r for r in records if r["outcome"]["passed"] is False]
     lines = [
         f"### {title}",
         "",

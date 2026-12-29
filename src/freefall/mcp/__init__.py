@@ -15,7 +15,7 @@ from mcp.types import ImageContent, TextContent
 from starlette.responses import Response
 from pydantic import BaseModel, Field
 
-from ..config import load_config
+from ..config import gate_profile_notice, load_config
 from ..server import Session, bearer_token, read_control_token, socket_path
 
 Mode = Literal["dry-run", "background", "drive", "guide"]
@@ -130,7 +130,10 @@ class Bridge:
                 await self.close()
                 return response["value"]
         if not self.local:
-            self.local = Session(load_config())
+            cfg = load_config()
+            if notice := gate_profile_notice(cfg):
+                print(f"freefall: {notice}", file=sys.stderr, flush=True)  # stdout is the MCP stream
+            self.local = Session(cfg)
         return await self.local.call(op, **args)
 
 

@@ -61,13 +61,22 @@ def appdir(tmp_path):
     return tmp_path
 
 
+def _default_sigint():
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+
 @pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
 @pytest.mark.parametrize("startup", [False, True])
 def test_apprun_stops_its_children_on_signal(appdir, signum, startup):
     env = {**os.environ, "TEST_APPDIR": str(appdir)}
     if startup:
         env["TEST_STARTUP"] = "1"
-    process = subprocess.Popen([appdir / "AppRun"], env=env, start_new_session=True)
+    # A POSIX shell cannot trap a signal that was ignored when it started.
+    # pytest run as a background job (`pytest ... &` in a script, as sharded
+    # runs do) ignores SIGINT and AppRun would inherit that, so its INT trap
+    # never ran and the wait timed out. Start it with SIGINT at its default,
+    # as from a terminal.
+    process = subprocess.Popen([appdir / "AppRun"], env=env, start_new_session=True, preexec_fn=_default_sigint)
     try:
         ready = appdir / ("brain.ready" if startup else "client.ready")
         deadline = time.monotonic() + 5

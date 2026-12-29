@@ -1,6 +1,6 @@
 {
   "id": "multi-005-headline-note",
-  "goal": "Copy the first headline from the news page of the test site into a new note called Headline",
+  "goal": "Copy the first headline from the news page of the test site at 127.0.0.1:8080 into a new note called Headline",
   "app": "Notes",
   "tags": [
     "notes",

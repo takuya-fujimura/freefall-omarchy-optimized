@@ -42,7 +42,7 @@ def test_mic_reports_failure_before_retry_and_keeps_listening(monkeypatch, trans
             try:
                 for _ in range(3):
                     yield b"\x00\x20" * 4800, 16_000
-                    yield bytes(16000), 16_000
+                    yield bytes(32000), 16_000  # 1 s: past the adaptive end of speech (audio/vad.py)
                     snapshots.append([line for line in log if "failed" in line])
                 await asyncio.Future()  # No end of file to trigger a diagnostic.
             finally:

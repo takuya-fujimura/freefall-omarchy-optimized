@@ -38,6 +38,16 @@ import Testing
         #expect(!ElementContext.listsUnnamed(pressable: false, help: "Delete", ancestor: "x"))
     }
 
+    /// Case notes-002: a new, empty note's body has no title, label, value or
+    /// placeholder. With no row for it the planner had nothing to type into.
+    /// Text inputs are listed named or not; other unnamed elements as before.
+    @Test func anUnnamedEmptyTextInputIsListed() {
+        #expect(ElementContext.listsUnnamed(pressable: false, help: "", ancestor: "", textInput: true))
+        #expect(ElementContext.listsUnnamed(pressable: false, help: "", ancestor: "Note", textInput: true))
+        #expect(!ElementContext.listsUnnamed(pressable: false, help: "", ancestor: "", textInput: false))
+        #expect(!ElementContext.listsUnnamed(pressable: true, help: "", ancestor: ""))
+    }
+
     @Test func clientStateCarriesTheFocusAndItsDialog() throws {
         let s = ClientState(held: [], frontmostApp: nil, pointerX: 1, pointerY: 2, axFocus: (role: "AXButton", title: "OK"),
                             focusContext: "Delete “Report 12”? This cannot be undone.")

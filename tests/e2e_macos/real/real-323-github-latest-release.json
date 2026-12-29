@@ -1,0 +1,48 @@
+{
+  "id": "real-323-github-latest-release",
+  "goal": "open the latest release of the rust-lang/rust repo",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "navigation"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://github.com/rust-lang/rust"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "chrome_page": {
+      "url_re": [
+        "github\\.com/rust-lang/rust/releases/(tag/|latest)"
+      ]
+    }
+  },
+  "oracle": [
+    {
+      "chrome_act": {
+        "op": "open",
+        "url": "https://github.com/rust-lang/rust/releases/latest"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null
+}

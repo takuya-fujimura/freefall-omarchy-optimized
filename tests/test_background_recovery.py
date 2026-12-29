@@ -21,6 +21,7 @@ from freefall.brain.prompt import BACKGROUND_HINT, system_prompt
 from freefall.decide.fake import FakeDecider
 from freefall.providers.fake import FakeProvider
 from freefall.server.dispatch import CLIPBOARD_NOTICE, MAX_RECOVERIES, RECOVERY_HINTS, recoverable
+from freefall.types import Frame
 from freefall.server.session import HISTORY_END, HISTORY_START, HISTORY_TTL_S, history_hint
 from brain_host import as_brain_host
 from test_server import ack, client, send, until
@@ -131,13 +132,20 @@ def test_refusal_gets_a_retry_even_if_early_step_done_would_pass(monkeypatch, fi
     planner(monkeypatch, [first, ['open "Safari"', 'done "opened Safari"']], seen)
     monkeypatch.setattr("freefall.server.session.get_decider", lambda *_: FakeDecider({"step_done": 0.95}))
 
+    sessions = []
+
     async def request(key, kind, timeout, *, cmds):
         line = cmds[0]["line"]
         lines.append(line)
+        if line == 'open "Safari"':
+            # Safari comes up: done needs a change on screen (public #1297).
+            ring = sessions[0].ring
+            ring.push(Frame(b"\xff\xd8safari", 1280, 831, sessions[0].clock.now()))
         return {"ok": False, "error": "open_not_found"} if line == 'open "Missing"' else {"ok": True}
 
     async def run():
         async with client("background", platform="macos") as (_, s):
+            sessions.append(s)
             s.cfg.provider = "openrouter:test/planner"
             s.cfg.app_response_timeout_s = 0.01
             monkeypatch.setattr(s, "request", request)

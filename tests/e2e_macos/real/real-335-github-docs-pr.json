@@ -1,0 +1,57 @@
+{
+  "id": "real-335-github-docs-pr",
+  "goal": "on GitHub Docs, find the page that explains how to create a pull request",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "multi-step"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://docs.github.com/en"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "chrome_page": {
+      "url_re": [
+        "docs\\.github\\.com/[a-z-]+/.*creating-a-pull-request"
+      ]
+    }
+  },
+  "oracle": [
+    {
+      "chrome_act": {
+        "op": "open",
+        "url": "https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/creating-a-pull-request"
+      }
+    }
+  ],
+  "timeout_s": 240,
+  "confirm": null,
+  "harness_yes": [
+    {
+      "reason": "presses Return"
+    },
+    {
+      "reason": "where Return may send",
+      "line": "return"
+    }
+  ]
+}

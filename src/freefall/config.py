@@ -38,6 +38,7 @@ DEFAULT_KEY_ENVS: dict[str, list[str]] = {
     "ollama": ["OLLAMA_API_KEY"],
     "deepgram": ["DEEPGRAM_API_KEY"],
     "typesafe": ["TYPESAFE_API_KEY"],
+    "liquid": ["LIQUID_API_KEY"],
     "dashscope": ["DASHSCOPE_API_KEY"],
     # Bearer key of a dexter-server started with DEXTER_SERVER_KEY (optional).
     "dexter": ["FREEFALL_DEXTER_KEY"],
@@ -59,12 +60,65 @@ DEFAULT_BASE_URLS: dict[str, str] = {
     "whisper-local": "http://127.0.0.1:8178/v1",
 }
 
+# The safety gate's profiles (Config.gate_profile; safety/gate.py).
+GATE_PROFILES = ("main", "floor")
+
+
+def gate_profile_notice(cfg) -> str | None:
+    """The line every entry point prints when the gate is not on "main":
+    serve, run and the MCP local session. None on main, whose output
+    stays as it was."""
+    profile = getattr(cfg, "gate_profile", "main")
+    if profile == "main":
+        return None
+    return f"gate profile: {profile} (asks only for sends, deletes, purchases, payments and credentials)"
+
+
 FREEFALL_ENVS = {
     "FREEFALL_POINTER": "pointer",
     "FREEFALL_DEXTER_URL": "dexter_url",
     "FREEFALL_POINTER_GUARD_BOX": "pointer_guard_box",
     "FREEFALL_DEXTER_ALLOW_CLEARTEXT": "dexter_allow_cleartext",
+    "FREEFALL_GATE_PROFILE": "gate_profile",
 }
+
+# Where Windows keeps the environment variables new processes get: the
+# user's (Settings > Environment variables, setx) and the system's. The
+# user's value wins, as it does for a new process.
+WINDOWS_ENV_KEYS = (
+    ("HKEY_CURRENT_USER", "Environment"),
+    ("HKEY_LOCAL_MACHINE", r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+)
+
+
+def windows_env_value(name: str) -> str | None:
+    """The value a process started now would get for `name` from the user's
+    or the system's environment variables on Windows; None elsewhere, or
+    when neither sets it."""
+    if sys.platform != "win32":
+        return None
+    import winreg
+
+    return read_windows_env(winreg, name)
+
+
+def read_windows_env(winreg, name: str) -> str | None:
+    """[windows_env_value] with the registry module passed in (tests pass a
+    stand-in)."""
+    for root, path in WINDOWS_ENV_KEYS:
+        try:
+            with winreg.OpenKey(getattr(winreg, root), path) as key:
+                value, kind = winreg.QueryValueEx(key, name)
+        except OSError:
+            continue
+        if not isinstance(value, str):
+            continue
+        if kind == winreg.REG_EXPAND_SZ:
+            value = winreg.ExpandEnvironmentStrings(value)
+        if value.strip():
+            return value
+    return None
+
 
 # A config file is a page of settings, not a data file: cap what is read so a
 # path that is a device or a runaway file cannot be pulled into memory.
@@ -125,6 +179,7 @@ _CWD_CONFIG_REFUSED = frozenset(
         "codex_effort",
         "ollama",
         "partial_every_s",
+        "voice_hangover",
         "base_urls",
         "keys",
         "key_envs",
@@ -138,6 +193,9 @@ _CWD_CONFIG_REFUSED = frozenset(
         "risk_timeout_s",
         "risk_fast_path",
         "confirmations",
+        # "floor" drops every ask but sends, deletes, purchases, payments
+        # and credentials.
+        "gate_profile",
         "drive_allowed",
         "pointer",
         "dexter_url",
@@ -256,7 +314,7 @@ DRIVE_MAX_TURNS = 10
 
 @dataclass
 class Config:
-    provider: str = "openrouter:anthropic/claude-haiku-5.5"  # model_picks.json best overall
+    provider: str = "openrouter:openai/gpt-6.1-terra"  # default v0.4.0 planner (first_model.default_spec)
     decider: str = "openai:gpt-6-luna"
     dry_run: bool = True
 
@@ -280,6 +338,17 @@ class Config:
     frames_per_turn: int = 1
     app_response_timeout_s: float = 1.5
     coordinate_space: str = "auto"  # how the planner writes X Y: auto (per provider) | pixels | norm1000
+    # press "Name" (docs/named-press.md): a control the planner names, pressed
+    # when it appears after an earlier line of the same reply. Gated as press #N.
+    named_press: bool = True
+    # Per-step verify (see the brain/readback.py docstring): read each
+    # planned line back after it runs, and end a reply at a click or press
+    # that did nothing. Unset (None): on for a macOS client, off for Windows
+    # and Linux (read_back_flags). FREEFALL_READ_BACK=1 or 0, or
+    # read_back = true or false in the file, sets it for every platform;
+    # FREEFALL_READ_BACK_STOP_ON_CHANGE likewise.
+    read_back: bool | None = None
+    read_back_stop_on_change: bool | None = None
 
     # safety
     risk_threshold: float = 0.6  # normalized 0..1; at or above needs confirmation
@@ -296,6 +365,14 @@ class Config:
     # that started this brain can turn it off per session (session.create
     # `confirmations: false`); other clients can only turn it on.
     confirmations: bool = True
+    # Which asks the safety gate keeps (docs/safety.md, "Gate profiles").
+    # "main": every ask as documented. "floor": only sends, deletes,
+    # purchases and payments, and credentials ask (the product rule of 15 Dec 2026); the
+    # blind-click, unknown-focus, line-break, Return-in-field, quit or close
+    # and risk-score asks are dropped and the risk decider is not called.
+    # Deny rules, system and permission refusals and every focus guard stay.
+    # A config file in the working directory cannot set it.
+    gate_profile: str = "main"
     # Providers and deciders an MCP caller (freefall_run_task) or the client's
     # live.start may choose besides `provider`, `decider` and `live_provider`
     # (safety/egress.py). Local ones are always allowed. An entry without a
@@ -333,6 +410,10 @@ class Config:
     # (audio/early.py). "auto": only when speech-to-text stays on this
     # computer; "on": any vendor (a cloud service may be called twice); "off".
     stt_early: str = "auto"
+    # Hands-free end of speech (run --voice, audio/vad.py): "adaptive" waits
+    # 500 ms plus 800 ms per second already spoken, up to 2.5 s; "fixed"
+    # ends after 500 ms of silence, as before.
+    voice_hangover: str = "adaptive"
 
     # live mode (README: Live mode)
     live_provider: str = "gemini-live:gemini-live-1"
@@ -394,6 +475,22 @@ class Config:
                 return name
         return None
 
+    def reload_windows_key(self, vendor: str) -> str | None:
+        """Windows: take a key for `vendor` that was set in the user's or the
+        system's environment variables after this brain started (Settings,
+        setx). Windows gives those only to processes started later, so a
+        brain the Start menu or a terminal started before kept reporting the
+        key missing after the user had set it. Reads only the key's own
+        variable names; returns the name it took, never the value."""
+        if self.api_key(vendor) is not None:
+            return None
+        for name in self.key_envs.get(vendor, []):
+            value = windows_env_value(name)
+            if value:
+                os.environ[name] = value
+                return name
+        return None
+
     def base_url(self, vendor: str) -> str:
         url = self.base_url_unchecked(vendor)
         if url:
@@ -438,6 +535,20 @@ class Config:
         return out
 
 
+# Booleans whose unset default (None) depends on the client platform.
+PLATFORM_BOOLS = frozenset({"read_back", "read_back_stop_on_change"})
+
+
+def read_back_flags(cfg: Any, platform: str | None) -> tuple[bool, bool]:
+    """(read_back, read_back_stop_on_change) for a client on `platform`:
+    a value the file or environment set wins, else on for macOS only (the
+    one platform per-step verify was measured on for v0.4.0)."""
+    mac = platform == "macos"
+    on = getattr(cfg, "read_back", None)
+    stop = getattr(cfg, "read_back_stop_on_change", None)
+    return (mac if on is None else bool(on)), (mac if stop is None else bool(stop))
+
+
 def _checked(key: str, current: Any, value: Any) -> Any:
     """Validate one TOML value against the field it sets.
 
@@ -447,7 +558,7 @@ def _checked(key: str, current: Any, value: Any) -> Any:
     risk >= threshold). Ints are allowed for float fields: TOML users write
     fps = 4, not 4.0.
     """
-    if isinstance(current, bool):
+    if isinstance(current, bool) or key in PLATFORM_BOOLS:
         expected, ok = "a boolean", isinstance(value, bool)
     elif isinstance(current, int):
         expected, ok = "an integer", isinstance(value, int) and not isinstance(value, bool)
@@ -733,7 +844,8 @@ def load_config(
         env = f"FREEFALL_{f.name.upper()}"
         raw = os.environ.get(env)
         if raw is not None and not isinstance(getattr(cfg, f.name), dict):
-            setattr(cfg, f.name, _coerce(getattr(cfg, f.name), raw, env))
+            current = False if f.name in PLATFORM_BOOLS else getattr(cfg, f.name)
+            setattr(cfg, f.name, _coerce(current, raw, env))
             named.add(f.name)
             if f.name == "risk_threshold":
                 threshold_from = env
@@ -754,6 +866,11 @@ def load_config(
     why = risk_threshold_error(cfg.risk_threshold)
     if why:
         raise ConfigError(f"{why} (set by {threshold_from})")
+    if cfg.gate_profile not in GATE_PROFILES:
+        raise ConfigError(
+            f"gate_profile must be one of {', '.join(GATE_PROFILES)}, not {cfg.gate_profile!r} "
+            "(check FREEFALL_GATE_PROFILE or the config file)"
+        )
     # Check the effective value so a valid override can replace a TOML nan or inf.
     for f in fields(cfg):
         value = getattr(cfg, f.name)
@@ -836,6 +953,13 @@ def load_config(
             f"stt_early must be auto, on or off, not {cfg.stt_early!r} (check FREEFALL_STT_EARLY or the config file)"
         )
     cfg.stt_early = early
+    hangover = str(cfg.voice_hangover or "adaptive").strip().lower()
+    if hangover not in ("adaptive", "fixed"):
+        raise ConfigError(
+            f"voice_hangover must be adaptive or fixed, not {cfg.voice_hangover!r} "
+            "(check FREEFALL_VOICE_HANGOVER or the config file)"
+        )
+    cfg.voice_hangover = hangover
     # public #1220: a planner on this computer keeps the safety check and
     # speech-to-text on it too, unless the user named a hosted one.
     from .safety.egress import keep_local

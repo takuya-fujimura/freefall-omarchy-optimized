@@ -1,5 +1,5 @@
-//! The real Linux backends against Xvfb, at-spi2-core and two GTK fixture
-//! windows (one the target, one another app stacked over it). Run by
+//! The real Linux backends against Xvfb, at-spi2-core, two GTK windows
+//! (one the target, one stacked over it) and an optional Qt entry. Run by
 //! `clients/linux/scripts/e2e.sh`, which starts all of that on a Linux
 //! machine (CI: ubuntu-latest). Skipped unless FREEFALL_LINUX_E2E=1, and
 //! compiled only on Linux.
@@ -41,10 +41,14 @@ fn status(var: &str) -> Value {
 }
 
 fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
+    wait_for_value(what, || ok().then_some(()));
+}
+
+fn wait_for_value<T>(what: &str, mut read: impl FnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
-        if ok() {
-            return;
+        if let Some(value) = read() {
+            return value;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -61,6 +65,37 @@ fn binding(var: &str) -> TargetBinding {
 
 fn is_red(p: &[u8]) -> bool {
     p[0] > 150 && p[1] < 100 && p[2] < 100
+}
+
+#[test]
+#[ignore = "run FREEFALL_QT_E2E=1 make e2e-linux with PyQt6 installed"]
+fn qt_insert_text() {
+    if !enabled() {
+        return;
+    }
+    let target = binding("FREEFALL_QT_STATUS");
+    let mut ax = AtspiAx::new(DbusSource::connect().unwrap(), Box::new(ProcProbe));
+    // Showing the window and registering it on the accessibility bus are asynchronous.
+    let entry = wait_for_value("Qt entry on AT-SPI", || {
+        let size = [1280, 800];
+        let tree = ax.tree(target, [0.0, 0.0, 1280.0, 800.0], size).unwrap();
+        let (table, _) = element_table(&tree, target, size);
+        table.into_iter().find(|e| e.title.as_deref() == Some("Name"))
+    });
+
+    // A byte count is too long for café; a scalar count drops the ! after the emoji.
+    // One more insert checks the caret after the surrogate pair.
+    let mut expected = String::new();
+    for text in ["café", " 🙂!", " 李明"] {
+        assert_eq!(ax.act(target, &entry, &AxAction::Insert(text.into())), Ok("ax-insert"));
+        let actual = wait_for_value("Qt text change", || {
+            let status = status("FREEFALL_QT_STATUS");
+            let name = status["name"].as_str().unwrap();
+            (name != expected).then(|| name.to_owned())
+        });
+        expected.push_str(text);
+        assert_eq!(actual, expected, "QLineEdit after inserting {text:?}");
+    }
 }
 
 #[test]
@@ -165,16 +200,20 @@ fn xvfb_end_to_end() {
     assert_eq!(ax.act(target, &el("Press me"), &AxAction::Press), Ok("ax-press"));
     wait_for("the press", || status("FREEFALL_FIXTURE_STATUS")["pressed"] == 1);
     assert_eq!(ax.act(target, &el("Name"), &AxAction::Focus), Ok("ax-focus"));
-    assert_eq!(
-        ax.act(target, &el("Name"), &AxAction::Insert("Ada".into())),
-        Ok("ax-insert")
-    );
-    wait_for("the text", || {
-        status("FREEFALL_FIXTURE_STATUS")["name"]
-            .as_str()
-            .unwrap_or("")
-            .contains("Ada")
-    });
+    // GTK can acknowledge InsertText after inserting only a UTF-8 prefix.
+    // Read back the entire field, including a further insert after the emoji.
+    let mut name = String::new();
+    for text in ["Ada", " 李明🙂", " é!"] {
+        assert_eq!(
+            ax.act(target, &el("Name"), &AxAction::Insert(text.into())),
+            Ok("ax-insert")
+        );
+        name.push_str(text);
+        wait_for(&format!("Name to contain exactly {name:?}"), || {
+            status("FREEFALL_FIXTURE_STATUS")["name"] == name.as_str()
+        });
+    }
+    assert_eq!(status("FREEFALL_OTHER_STATUS")["name"], "");
     assert_eq!(
         status("FREEFALL_OTHER_STATUS")["pressed"],
         0,

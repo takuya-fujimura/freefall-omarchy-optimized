@@ -169,7 +169,7 @@ def _receive(data, pointer_before=None):
         async def emit(kind, **d):
             events.append((kind, d))
 
-        async def start(text, user=False):
+        async def start(text, user=False, typed=False):
             started.append((text, user))
 
         async def stop(*args, **_k):

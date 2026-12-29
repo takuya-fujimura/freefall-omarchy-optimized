@@ -287,9 +287,10 @@ ci-swift-lint:
 	@if grep -rnE '@(SwiftUI\.)?State([^A-Za-z0-9_]|$$)' app/Sources app/Tests | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//'; then \
 		echo "bare @State found: use @ViewState instead (#386)"; exit 1; fi
 
+# Keep timing assertions and process-wide window state isolated between Swift tests.
 ci-swift: ci-swift-lint
 	@if [ "$$(uname -s)" = Darwin ]; then \
-		swift build --package-path app && app/scripts/test.sh; \
+		swift build --package-path app && app/scripts/test.sh --no-parallel; \
 	else echo "swift: macOS only, skipped on $$(uname -s)"; fi
 
 ci-security: ci-secrets ci-deps ci-workflows ci-leaks ci-conflicts

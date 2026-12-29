@@ -36,7 +36,7 @@ public enum ScreenTableFilter {
     /// One on-screen window that can be over an element, front to back:
     /// normal windows (layer 0) and those above them (floating panels,
     /// modal and system prompts, other apps' menus), but not the Dock, the
-    /// menu bar or its status items (`passThrough`).
+    /// menu bar, its status items or the pointer (`passThrough`).
     public struct Window: Sendable {
         public var pid: Int32
         public var rect: CGRect
@@ -48,6 +48,9 @@ public enum ScreenTableFilter {
         }
     }
 
+    /// The cursor window level (CGWindowLevelForKey(.cursorWindow)).
+    public static let cursorLevel = 2_147_483_630
+
     /// Window levels that never take an element's place in a table: the
     /// Dock (20), the menu bar (24) and its status items (25). The app's
     /// own menu bar items sit under them. Every other level above normal
@@ -58,6 +61,173 @@ public enum ScreenTableFilter {
     /// at or above normal, not `passThrough`, and drawn (alpha above 0).
     public static func covers(layer: Int, alpha: Double) -> Bool {
         layer >= 0 && !passThrough.contains(layer) && alpha > 0
+    }
+
+    /// The pointer itself: the Window Server draws it in a small window at
+    /// the cursor level, above everything, and a click goes through it to
+    /// what is under the pointer. Counted as covering, it dropped the
+    /// element under the pointer from every table. Only that window: any
+    /// other owner's window at the cursor level (a drawing tool, a click
+    /// visualiser, a screen-share overlay), or one larger than a pointer,
+    /// still covers.
+    public static func isPointer(layer: Int, owner: String?, rect: CGRect) -> Bool {
+        layer == cursorLevel && owner == "Window Server" && rect.width <= 256 && rect.height <= 256
+    }
+
+    /// System agents that keep one window over the whole display while they
+    /// draw only part of it: Notification Center (its banners and alerts,
+    /// and its panel when open). Counted whole, that window covered every
+    /// element of every app, so every whole-screen table went out empty
+    /// while a notification stayed on screen.
+    public static let overlayAgents: Set<String> = ["com.apple.notificationcenterui"]
+
+    /// Processes whose menu bar panels a whole-screen table reads instead of
+    /// the app in front: Control Center (its panel and its modules' panels,
+    /// such as Focus) and SystemUIServer (the older menu extras). Neither
+    /// ever becomes the app in front, so with a panel open the table read
+    /// the app behind it, and the panel's controls were never listed (a
+    /// Do Not Disturb row a run turned on could not be read).
+    public static let menuBarPanelOwners: Set<String> = ["com.apple.controlcenter", "com.apple.systemuiserver"]
+    /// The widest window counted as a menu bar panel (points): wider ones
+    /// are app windows or overlays, never a status item's panel. Control
+    /// Center's window is wider than the panel it draws: 656 pt on macOS
+    /// 26.6 (layer 22, from the top of the display, 964 pt tall).
+    public static let menuBarPanelMaxWidth: CGFloat = 800
+
+    /// A window on screen as `menuBarPanel` judges it.
+    public struct PanelWindow: Sendable {
+        public var pid: Int32
+        public var rect: CGRect
+        public var layer: Int
+        public var alpha: Double
+        public var bundle: String?
+        /// The owner is an accessory app (a menu bar extra with no Dock icon).
+        public var accessory: Bool
+        public init(pid: Int32, rect: CGRect, layer: Int, alpha: Double = 1, bundle: String?, accessory: Bool) {
+            self.pid = pid
+            self.rect = rect
+            self.layer = layer
+            self.alpha = alpha
+            self.bundle = bundle
+            self.accessory = accessory
+        }
+    }
+
+    /// The process of an open menu bar panel, or nil: the frontmost of
+    /// `windows` (front to back) that can cover an element (`covers`), or
+    /// that sits on the menu bar's or status items' level (24, 25) and is
+    /// taller than the menu bar (a panel a status item opens may share its
+    /// level; the bar and its items never are that tall), whose top edge
+    /// lies within `menuBarHeight` + 8 points of the top of the display it
+    /// is on (`displays`), at most `menuBarPanelMaxWidth` wide, owned by a
+    /// process that is neither `front` nor `own`, and that is Control
+    /// Center or SystemUIServer (`menuBarPanelOwners`) or an accessory app.
+    /// Notification Center keeps its own handling (`overlayAgents`).
+    public static func menuBarPanel(_ windows: [PanelWindow], displays: [CGRect], menuBarHeight: CGFloat,
+                                    front: Int32?, own: Int32) -> Int32? {
+        for w in windows {
+            let barLevelPanel = (w.layer == 24 || w.layer == 25) && w.alpha > 0 && w.rect.height > menuBarHeight + 8
+            guard covers(layer: w.layer, alpha: w.alpha) || barLevelPanel, w.pid != own, w.pid != front,
+                  w.rect.width > 0, w.rect.height > 0, w.rect.width <= menuBarPanelMaxWidth else { continue }
+            if let b = w.bundle, overlayAgents.contains(b) { continue }
+            guard w.accessory || w.bundle.map(menuBarPanelOwners.contains) == true else { continue }
+            guard let display = displays.first(where: { $0.contains(CGPoint(x: w.rect.midX, y: w.rect.minY + 1)) })
+            else { continue }
+            if w.rect.minY - display.minY <= menuBarHeight + 8 { return w.pid }
+        }
+        return nil
+    }
+
+    /// What `w` covers. Any window: itself. A window of an overlay agent
+    /// (`bundle`, read only for a window that spans a display) that spans
+    /// one of `displays`: only the parts it draws, `drawn` (the frames of
+    /// its accessibility windows and their contents, in global points),
+    /// clipped to `w`, so a banner still covers the rows under it, also
+    /// partly. `drawn` nil (its windows could not be read): the whole
+    /// window, as before, so the table stays empty (fails closed).
+    public static func coverParts(_ w: Window, displays: [CGRect], bundle: () -> String?, drawn: () -> [CGRect]?) -> [Window] {
+        guard displays.contains(where: { !$0.isEmpty && w.rect.contains($0) }),
+              let b = bundle(), overlayAgents.contains(b) else { return [w] }
+        guard let parts = drawn() else { return [w] }
+        return parts.map { $0.intersection(w.rect) }
+            .filter { !$0.isNull && $0.width > 0 && $0.height > 0 }
+            .map { Window(pid: w.pid, rect: $0, layer: w.layer) }
+    }
+
+    /// The process whose window is first in front at `p` (`windows`: the
+    /// cover filter's windows, front to back, so the pointer, the Dock and
+    /// the menu bar are already left out and Notification Center counts only
+    /// where it draws), or nil when no such window holds the point. A hit
+    /// test names a click's point only when this is the app it reads.
+    public static func frontPID(at p: CGPoint, windows: [Window]) -> Int32? {
+        windows.first { $0.rect.contains(p) }?.pid
+    }
+
+    /// One node of an overlay agent's accessibility tree, as read.
+    /// `children` nil: not read (a failed read, or past the read limit).
+    public struct OverlayNode: Sendable {
+        public var role: String
+        public var subrole: String
+        /// A title or description of its own.
+        public var named: Bool
+        public var frame: CGRect?
+        public var children: [OverlayNode]?
+        public init(role: String, subrole: String = "", named: Bool = false, frame: CGRect?, children: [OverlayNode]? = []) {
+            self.role = role
+            self.subrole = subrole
+            self.named = named
+            self.frame = frame
+            self.children = children
+        }
+    }
+
+    /// Roles walked through to what they hold when they have no name.
+    static let overlayContainers: Set<String> = ["AXGroup", "AXScrollArea", "AXSplitGroup", "AXLayoutArea"]
+
+    /// The only things Notification Center may draw for its window to cover
+    /// just them: an alert or banner, or a stack of them. Anything else
+    /// drawn (a widget, the open panel, a button) means the window may take
+    /// a click anywhere (a click outside the open panel only closes it).
+    public static let notificationSubroles: Set<String> = [
+        "AXNotificationCenterAlertStack", "AXNotificationCenterAlert", "AXNotificationCenterBanner",
+    ]
+
+    /// Points around each drawn alert that cover too: its hover close
+    /// button, its shadow and the edges of stacked cards stick out past
+    /// its frame, so the error falls on the covering side.
+    public static let alertMargin: CGFloat = 8
+
+    /// Where an overlay agent draws (`coverParts` `drawn`), from its
+    /// accessibility windows: the frames of its alerts and banners
+    /// (`notificationSubroles`), each grown by `alertMargin`. A window, an
+    /// unnamed container (the hosting view, the scroll area of the
+    /// notification stack) and a zero-size node (SwiftUI groups often
+    /// report one while their children have real frames) are walked into;
+    /// an empty scroll area or zero-size node draws nothing. nil, unknown,
+    /// so the whole window covers: no window, a node with no frame, a walked
+    /// node whose children were not read, or anything drawn that is not an
+    /// alert or banner (the open panel, a widget, a button, an empty window
+    /// or container).
+    public static func drawnFrames(_ windows: [OverlayNode]) -> [CGRect]? {
+        guard !windows.isEmpty else { return nil }
+        var out: [CGRect] = []
+        var stack = windows
+        while let n = stack.popLast() {
+            guard let f = n.frame else { return nil }
+            let zero = f.width <= 0 || f.height <= 0
+            let alert = notificationSubroles.contains(n.subrole)
+            if !alert && (zero || n.role == "AXWindow" || (!n.named && overlayContainers.contains(n.role))) {
+                guard let kids = n.children else { return nil }
+                if !kids.isEmpty {
+                    stack += kids
+                    continue
+                }
+                if zero || n.role == "AXScrollArea" { continue }  // nothing in it: nothing drawn
+            }
+            guard alert else { return nil }  // something else drawn: it may take any click
+            out.append(f.insetBy(dx: -alertMargin, dy: -alertMargin))
+        }
+        return out
     }
 
     /// No window of another app in front of the element's own window (the

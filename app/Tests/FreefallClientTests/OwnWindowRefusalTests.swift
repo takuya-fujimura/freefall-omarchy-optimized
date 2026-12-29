@@ -16,6 +16,9 @@ import Testing
         let e = Executor(mode: .drive, poster: poster)
         e.frontmostPID = { 501 }
         e.ownWindowAt = { _ in false }
+        e.ownWindowKindAt = { _ in nil }  // never the test Mac's real windows
+        e.ownOverlayOnlyAt = { _ in false }
+        e.yieldOverlay = {}
         e.pointerLocation = { (5, 5) }
         e.typesIntoSecureField = { false }  // not a password field (no real app is read)
         return (e, poster)
@@ -33,6 +36,197 @@ import Testing
             #expect(out.observed["detail"] == Executor.ownWindowPoint)
         }
         #expect(poster.log.isEmpty && e.postedCount == 0)
+    }
+
+    /// real-402: the companion pill sat over a Reminders time suggestion and
+    /// each press there was refused. The pill now moves clear once per
+    /// command; the press goes out once nothing of Freefall's is at the point.
+    @Test func thePillMovesClearOnceAndThePressGoesOut() {
+        let (e, poster) = drive()
+        var moves: [CGPoint] = []
+        var pillThere = true
+        e.ownWindowAt = { _ in pillThere }  // the press point maps to global points: no exact match
+        e.ownPillAt = { _ in pillThere }
+        e.moveOwnPill = { p in moves.append(p); pillThere = false; return true }
+        let out = e.execute(.click(x: 674, y: 393, button: .left, count: 1), mapping: m)
+        #expect(out.ok && moves.count == 1 && poster.log.contains { $0.0.kind == .mouseDown })
+        #expect(out.observed["pill_moved"] == "true")
+    }
+
+    /// A pill that may not move (a confirmation is up, the companion is off)
+    /// or is still there after the wait: refused, nothing posted, and it is
+    /// moved at most once per command.
+    @Test func aPillThatStaysIsRefusedAndMovedAtMostOncePerCommand() {
+        let (e, poster) = drive()
+        e.pillMoveWait = 0.03
+        var moves = 0
+        e.ownWindowAt = { _ in true }
+        e.ownPillAt = { _ in true }
+        e.moveOwnPill = { _ in moves += 1; return true }
+        let drag = e.execute(.drag(x1: 300, y1: 300, x2: 400, y2: 400), mapping: m)
+        #expect(!drag.ok && drag.error == "stale_target" && drag.observed["detail"] == Executor.ownPillPoint)
+        #expect(moves == 1 && poster.log.isEmpty)
+        // The next command may move it again; one that may not move is refused.
+        e.moveOwnPill = { _ in moves += 1; return false }
+        let click = e.execute(.click(x: 300, y: 300, button: .left, count: 1), mapping: m)
+        #expect(!click.ok && click.observed["detail"] == Executor.ownPillPoint && moves == 2 && poster.log.isEmpty)
+    }
+
+    /// real-402 on set g C: the pill had flown next to the real pointer, so
+    /// the full-screen overlay took clicks, and `press #31` beside the pill
+    /// met "a Freefall window" with no pill move. Outside the pill the
+    /// overlay yields, the point is checked again, and the press goes out.
+    @Test func theOverlayBesideThePillYieldsAndThePressGoesOut() {
+        let (e, poster) = drive()
+        var overlayOn = true
+        var yields = 0
+        var moves = 0
+        e.ownWindowAt = { _ in overlayOn }
+        e.ownPillAt = { _ in false }
+        e.ownOverlayOnlyAt = { _ in overlayOn }
+        e.yieldOverlay = { yields += 1; overlayOn = false }
+        e.moveOwnPill = { _ in moves += 1; return true }
+        let out = e.execute(.click(x: 560, y: 410, button: .left, count: 1), mapping: m)
+        #expect(out.ok && yields == 1 && moves == 0, "\(out)")
+        #expect(poster.log.contains { $0.0.kind == .mouseDown })
+    }
+
+    /// Before the fix, and still when the overlay does not yield (a
+    /// confirmation is up): refused, nothing posted.
+    @Test func anOverlayThatStaysIsRefused() {
+        let (e, poster) = drive()
+        e.pillMoveWait = 0.03
+        e.ownWindowAt = { _ in true }
+        e.ownPillAt = { _ in false }
+        e.ownOverlayOnlyAt = { _ in true }
+        var yields = 0
+        e.yieldOverlay = { yields += 1 }
+        let out = e.execute(.click(x: 560, y: 410, button: .left, count: 1), mapping: m)
+        #expect(!out.ok && out.error == "stale_target" && out.observed["detail"] == Executor.ownWindowPoint)
+        #expect(yields == 1 && poster.log.isEmpty)
+    }
+
+    /// After the overlay yields, the point is checked again: another Freefall
+    /// window there (the command box under the overlay) is refused as before,
+    /// and named.
+    @Test func aFreefallWindowUnderTheYieldedOverlayIsStillRefused() {
+        let (e, poster) = drive()
+        e.pillMoveWait = 0.03
+        var overlayOn = true
+        let commandBox = true
+        e.ownWindowAt = { _ in overlayOn || commandBox }
+        e.ownPillAt = { _ in false }
+        e.ownOverlayOnlyAt = { _ in overlayOn }
+        e.yieldOverlay = { overlayOn = false }
+        e.ownWindowKindAt = { _ in overlayOn ? "overlay" : "command box" }
+        let out = e.execute(.click(x: 300, y: 277, button: .left, count: 1), mapping: m)
+        #expect(!out.ok && out.error == "stale_target")
+        #expect(out.observed["detail"] == Executor.ownWindowPointNaming("command box"))
+        #expect(poster.log.isEmpty)
+    }
+
+    /// The command box and any other Freefall window never move.
+    @Test func otherFreefallWindowsNeverMove() {
+        let (e, poster) = drive()
+        var moves = 0
+        e.ownWindowAt = { _ in true }
+        e.ownPillAt = { _ in false }
+        e.moveOwnPill = { _ in moves += 1; return true }
+        let out = e.execute(.click(x: 300, y: 277, button: .left, count: 1), mapping: m)
+        #expect(!out.ok && out.observed["detail"] == Executor.ownWindowPoint && moves == 0 && poster.log.isEmpty)
+    }
+
+    /// The pill goes to the screen corner farthest from the target window.
+    @Test func thePillGoesToTheCornerFarthestFromTheTargetWindow() {
+        let display = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let reminders = CGRect(x: 140, y: 150, width: 660, height: 535)  // left half, the real-402 layout
+        #expect(Executor.farthestCorner(display: display, from: reminders) == CGPoint(x: 1350, y: 810))
+        let right = CGRect(x: 900, y: 100, width: 500, height: 400)
+        #expect(Executor.farthestCorner(display: display, from: right) == CGPoint(x: 90, y: 810))
+        // A second display at a negative origin keeps its own corners.
+        let left = CGRect(x: -1280, y: 0, width: 1280, height: 800)
+        #expect(Executor.farthestCorner(display: left, from: CGRect(x: -1200, y: 600, width: 100, height: 100))
+            == CGPoint(x: -90, y: 90))
+    }
+
+    /// A stop or takeover drops the command's finish (the generation
+    /// changes), so halt itself lets a parked pill follow again, once.
+    @Test func aStopDuringAParkedCommandEndsThePark() {
+        var cfg = SessionConfig()
+        cfg.captureEnabled = false
+        cfg.inputTap = false
+        let s = ClientSession(config: cfg)
+        var ended = 0
+        s.endPillPark = { ended += 1 }
+        s.pillParked = true
+        s.halt(nack: nil)
+        #expect(ended == 1 && !s.pillParked)
+        s.halt(nack: nil)  // nothing parked: nothing to end
+        #expect(ended == 1)
+        s.pillParked = true
+        s.releasePillPark()  // what finish() calls
+        #expect(ended == 2 && !s.pillParked)
+    }
+
+    /// T8 mail-005: nine refusals said only "a Freefall window". The detail
+    /// and the client log now name the window that does not move.
+    @Test func aRefusalNamesTheFreefallWindowAtThePoint() {
+        let (e, poster) = drive()
+        var logged: [String] = []
+        e.ownWindowAt = { _ in true }
+        e.ownPillAt = { _ in false }
+        e.ownWindowKindAt = { _ in "command box" }
+        e.onOwnWindowRefusal = { logged.append($0) }
+        let out = e.execute(.click(x: 499, y: 91, button: .left, count: 1), mapping: m)
+        #expect(!out.ok && out.error == "stale_target" && poster.log.isEmpty)
+        #expect(out.observed["detail"] == "a Freefall window (command box) is at that point; nothing was posted")
+        #expect(logged == ["command box"])
+        // A pill that may not move keeps its own text; no window kind is logged for it.
+        e.ownPillAt = { _ in true }
+        e.moveOwnPill = { _ in false }
+        let pill = e.execute(.click(x: 499, y: 91, button: .left, count: 1), mapping: m)
+        #expect(pill.observed["detail"] == Executor.ownPillPoint && logged == ["command box"])
+    }
+
+    @Test func anUnknownWindowKeepsThePlainText() {
+        #expect(Executor.ownWindowPointNaming(nil) == Executor.ownWindowPoint)
+        #expect(Executor.ownWindowPointNaming("") == Executor.ownWindowPoint)
+        #expect(Executor.ownWindowPointNaming("answer card").contains("(answer card)"))
+    }
+
+    /// The window on top at the point, skipping alpha 0, the pointer and
+    /// Freefall's click-through windows; another app's window on top is not ours.
+    @Test func theTopOwnWindowIsFoundInTheWindowList() {
+        func row(_ n: Int, pid: Int32, _ r: CGRect, alpha: Double = 1, layer: Int32 = 0) -> [String: Any] {
+            [kCGWindowNumber as String: NSNumber(value: n), kCGWindowOwnerPID as String: NSNumber(value: pid),
+             kCGWindowAlpha as String: NSNumber(value: alpha), kCGWindowLayer as String: NSNumber(value: layer),
+             kCGWindowBounds as String: ["X": r.minX, "Y": r.minY, "Width": r.width, "Height": r.height] as [String: CGFloat]]
+        }
+        let box = CGRect(x: 400, y: 60, width: 300, height: 80)
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let p = CGPoint(x: 499, y: 91)
+        let info = [row(9, pid: 7, screen, alpha: 0), row(8, pid: 7, screen), row(5, pid: 7, box), row(3, pid: 42, screen)]
+        // Window 8 is Freefall's click-through overlay: the command box under it is the one on top.
+        #expect(Executor.topOwnWindow(info, at: p, own: 7, ownClickThrough: [8]) == 5)
+        #expect(Executor.topOwnWindow(info, at: CGPoint(x: 10, y: 10), own: 7, ownClickThrough: [8]) == nil)  // Mail's
+        #expect(Executor.topOwnWindow([row(3, pid: 42, screen), row(5, pid: 7, box)], at: p, own: 7, ownClickThrough: []) == nil)
+    }
+
+    @Test func clickTakingPartsCarryTheirKind() {
+        let r = CGRect(x: -90_000, y: -90_000, width: 40, height: 20)
+        OwnWindows.setTakingClicks([r], source: "kind-test", kind: "confirmation pill")
+        defer { OwnWindows.setTakingClicks([], source: "kind-test") }
+        #expect(OwnWindows.takingClicksKind(at: CGPoint(x: -89_990, y: -89_990)) == "confirmation pill")
+        #expect(OwnWindows.takingClicksKind(at: CGPoint(x: 10, y: 10)) == nil)
+        OwnWindows.setKind(123_456, "command box")
+        #expect(OwnWindows.kind(of: 123_456) == "command box")
+    }
+
+    /// A confirmation's pill (Approve and Cancel) never moves, nor a hidden companion.
+    @Test func onlyAShownCompanionWithNoConfirmationMoves() {
+        #expect(Executor.pillMayMove(companionVisible: true, confirmPending: false))
+        #expect(!Executor.pillMayMove(companionVisible: true, confirmPending: true))
+        #expect(!Executor.pillMayMove(companionVisible: false, confirmPending: false))
     }
 
     @Test func aClickBesideFreefallsWindowsGoesThrough() {

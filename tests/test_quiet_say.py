@@ -184,29 +184,34 @@ def test_the_planner_is_told_nothing_about_held_lines(monkeypatch):
     run(go)
 
 
-def test_a_say_only_narration_still_ends_the_run_as_asked(monkeypatch):
-    # As on main: a turn that only says something ends the run as a question
-    # to the user, whatever it says. The display shows it at the end.
+def test_a_say_only_narration_gets_one_more_turn(monkeypatch):
+    # A turn that only reports a plan is not a question to the user: it gets
+    # one more turn (brain/say_turn.py), which acts and finishes. Like any
+    # narration in a run that acts, the display holds it.
     calls = replies(monkeypatch, 'say "I\'ll check the mailbox first."\n', 'click 4 6\ndone "ok"\n')
 
     async def go():
         async with client() as (ws, s):
             seen = await run_task(ws, "Forward the invoice to Dana")
-            assert len(calls) == 1
-            assert says(seen) == ["I'll check the mailbox first."]
-            assert s.asked
+            assert len(calls) == 2
+            assert says(seen) == []
+            assert not s.asked
 
     run(go)
 
 
-def test_a_done_that_says_it_failed_still_ends_as_done(monkeypatch):
-    # The run's end is the planner's, as on main; only the display changes.
+def test_a_done_that_says_it_failed_does_not_end_as_done(monkeypatch):
+    # It used to end as done, with only the display marking the failure. A
+    # screen that looks finished scored such a done 1.00, so the task was
+    # reported done; now the summary's own words end it not done, with the
+    # model's reason shown (test_done_admits_failure.py).
     replies(monkeypatch, 'click 4 6\ndone "Not completed: could not duplicate budget.csv in Downloads."\n')
 
     async def go():
         async with client() as (ws, s):
             seen = await run_task(ws, "Duplicate budget.csv")
-            assert not [d for k, d in seen if k == "error"]
-            assert [d for k, d in seen if k == "task.updated"][-1]["state"] == "done"
+            assert [d for k, d in seen if k == "task.updated"][-1]["state"] != "done"
+            errors = [d.get("message", "") for k, d in seen if k == "error"]
+            assert "Not done: Not completed: could not duplicate budget.csv in Downloads." in errors, errors
 
     run(go)

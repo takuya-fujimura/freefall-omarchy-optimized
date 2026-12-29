@@ -401,6 +401,41 @@ def test_deepseek_stt_mocked(monkeypatch):
     assert b'name="file"' in seen[0].content and b"RIFF" in seen[0].content
 
 
+@pytest.mark.parametrize(
+    ("base", "expected"),
+    [
+        ("https://api.deepseek.com", "https://api.deepseek.com/v1/tools/asr"),
+        ("https://api.deepseek.com/v1", "https://api.deepseek.com/v1/tools/asr"),
+        ("https://api.deepseek.com/v1/", "https://api.deepseek.com/v1/tools/asr"),
+        ("https://gateway.example/deepseek/v1", "https://gateway.example/deepseek/v1/tools/asr"),
+    ],
+)
+def test_deepseek_stt_uses_the_version_segment_once(monkeypatch, base, expected):
+    from unittest.mock import patch
+
+    import httpx
+
+    from freefall.audio import stt as stt_mod
+    from freefall.config import Config
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.setenv("FREEFALL_DEEPSEEK_BASE_URL", base)
+    seen = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(req)
+        return httpx.Response(200, json={"text": "ok"})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            with patch.object(stt_mod, "client", return_value=c):
+                rec = stt_mod.make_stt("deepseek:asr", Config())
+                return await rec.transcribe(tone(0.1), RATE)
+
+    assert asyncio.run(run()) == "ok"
+    assert [str(req.url) for req in seen] == [expected]
+
+
 def test_deepseek_stt_refuses_audio_over_its_cap_before_sending(monkeypatch):
     from unittest.mock import patch
 

@@ -42,6 +42,35 @@ import Testing
         #expect(resolve("Notes") == .app(path: "/System/Applications/Notes.app"))  // never Notes.txt
     }
 
+    /// Case real-404: open "Music" showed ~/Music in Finder. A name that is
+    /// both an app and a home folder opens the app; the folder opens when
+    /// the line says "folder" or gives a path. "home" keeps opening the home
+    /// folder; Home.app opens with "Home app" or "Home.app".
+    @Test func anAppWinsOverAHomeFolderOfTheSameName() {
+        let folders = self.folders.union(["/Homes/me/Music"])
+        var apps = self.apps
+        apps["/System/Applications", default: []] += ["Music.app", "Home.app"]
+        func resolve(_ name: String) -> OpenTarget? {
+            OpenTarget.resolve(name, home: home, isFolder: { folders.contains($0) }, list: { apps[$0] ?? [] })
+        }
+        #expect(resolve("Music") == .app(path: "/System/Applications/Music.app"))
+        #expect(resolve("music") == .app(path: "/System/Applications/Music.app"))
+        #expect(resolve("Home") == .folder(path: "/Homes/me"))
+        #expect(resolve("home") == .folder(path: "/Homes/me"))
+        #expect(resolve("Home app") == .app(path: "/System/Applications/Home.app"))
+        #expect(resolve("Home.app") == .app(path: "/System/Applications/Home.app"))
+        #expect(resolve("Music app") == .app(path: "/System/Applications/Music.app"))
+        #expect(resolve("Safari app") == .app(path: "/Applications/Safari.app"))
+        #expect(resolve("Music folder") == .folder(path: "/Homes/me/Music"))
+        #expect(resolve("home folder") == .folder(path: "/Homes/me"))
+        #expect(resolve("~/Music") == .folder(path: "/Homes/me/Music"))
+        #expect(resolve("~") == .folder(path: "/Homes/me"))
+        #expect(resolve("Downloads") == .folder(path: "/Homes/me/Downloads"))  // a folder-only name
+        #expect(resolve("Downloads folder") == .folder(path: "/Homes/me/Downloads"))
+        // Without the app installed, the name still opens the folder.
+        #expect(self.resolve("home") == .folder(path: "/Homes/me"))
+    }
+
     @Test func refusesFilesMissingThingsAndTraversal() {
         #expect(resolve("Nonexistent") == nil)
         #expect(resolve("") == nil)

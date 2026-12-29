@@ -52,6 +52,8 @@ public struct CompanionNotice: Equatable, Sendable {
             short = "Ran out of steps before finishing"
         case "unverified":
             short = "Done, but I could not confirm it"
+        case "no_effect":
+            short = "Nothing changed, so it is not done"
         case "instant":
             short = "That command did not run"
         case "insert":

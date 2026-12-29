@@ -225,7 +225,10 @@ final class DrawPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
     override var ignoresMouseEvents: Bool {
-        didSet { OwnWindows.set(windowNumber, ignoresMouseEvents: ignoresMouseEvents) }
+        didSet {
+            OwnWindows.set(windowNumber, ignoresMouseEvents: ignoresMouseEvents)
+            OwnWindows.setKind(windowNumber, "draw layer")
+        }
     }
 
     override func sendEvent(_ event: NSEvent) {
@@ -276,6 +279,7 @@ public final class DrawOverlayController {
     public func hide() {
         panels.forEach { $0.orderOut(nil) }
         OwnWindows.setTakingClicks([], source: "drawings")
+        OwnWindows.setTakingClicks([], source: "cards")
     }
 
     func rebuild() {
@@ -316,12 +320,13 @@ public final class DrawOverlayController {
             if p.ignoresMouseEvents == on { p.ignoresMouseEvents = !on }
         }
         // Drive mode treats these as windows on top (OwnWindows).
-        var rects = Array(store.cardFrames.values)
+        var rects: [CGRect] = []
         if let h = store.hover, let it = items.first(where: { $0.id == h }) {
             rects.append(DrawMetrics.closeRect(for: it))
             rects += DrawHitTest.solids(it, bounds: bounds(for: it.place.anchor))
         }
-        OwnWindows.setTakingClicks(rects, source: "drawings")
+        OwnWindows.setTakingClicks(Array(store.cardFrames.values), source: "cards", kind: "answer card")
+        OwnWindows.setTakingClicks(rects, source: "drawings", kind: "drawing")
         if t - lastTrack > 0.125, items.contains(where: { $0.window != nil || $0.onElement }) {
             lastTrack = t
             track()

@@ -1,0 +1,52 @@
+{
+  "id": "real-355-d2-copy-to-textedit",
+  "goal": "copy how tall Mount Everest is from the page on my second screen into a new TextEdit document",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "multi-display",
+    "cross-app"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network",
+    "second display"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://en.wikipedia.org/wiki/Mount_Everest"
+            ]
+          ],
+          "display": 2
+        }
+      }
+    ]
+  },
+  "check": {
+    "doc_text": {
+      "app": "TextEdit",
+      "re": [
+        "(8,?8[0-9]{2}|29,?0[0-9]{2})"
+      ]
+    }
+  },
+  "oracle": [
+    {
+      "doc_set": {
+        "app": "TextEdit",
+        "text": "Mount Everest: 8,849 m"
+      }
+    }
+  ],
+  "timeout_s": 240,
+  "confirm": null
+}

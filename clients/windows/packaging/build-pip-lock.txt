@@ -1,0 +1,6 @@
+# The pip build-msi.ps1 installs into its build venv (--require-hashes) before
+# make_launcher.py writes bin\freefall.exe and bin\freefall-brain.exe with it:
+# those launchers are pip's vendored distlib t64.exe, so a pip from the host
+# Python's ensurepip would ship whatever launcher that Python came with.
+# scripts\ci\check_msi.py pins the SHA-256 of this pip's t64.exe; bump both together.
+pip==26.3.1 --hash=sha256:5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb

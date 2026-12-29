@@ -280,6 +280,23 @@ def act_denied(status: str) -> bool:
     return (_trailing_group(text) or "").startswith("denied")
 
 
+def act_unverified(status: str) -> bool:
+    """True when one `act` result says a typed line was sent but its text could
+    not be read back (the brain's `(sent, not verified (code))`): it ran, and
+    nobody knows whether the text arrived."""
+    return (_trailing_group((status or "").strip()) or "").startswith("sent, not verified (")
+
+
+# What Live's model is told when a batch stops on a typed line that could not
+# be read back: it ran (never "failed", or the model types it again and leaves
+# the text twice), but what follows it waits until the screen shows the text.
+ACT_UNVERIFIED_NOTE = (
+    "The last line was sent, but the app's text could not be read back, so it is not known that the text arrived. "
+    "The lines after it did not run. Check the field on the screen before typing again: type it again only if it "
+    "is missing, then send the rest."
+)
+
+
 def act_failed(status: str) -> bool:
     """True when one `act` result says that line did not run.
 
@@ -738,6 +755,8 @@ class LiveAgent:
             self.metrics.interrupts += 1
             await s.emit("live.activity", who="agent", active=False, interrupted=True)
         elif ev.kind == "turn_complete":
+            if ev.text and not self.heard_stop:
+                self.agent_text = ev.text
             if self.agent_text.strip():
                 self.echo.note(self.agent_text, s.clock.now(), played=self._reply_played)
                 self.trace.append({"t": round(s.clock.now(), 3), "agent": self.agent_text[-200:]})
@@ -1025,13 +1044,28 @@ class LiveAgent:
                 for line in batch:
                     if self.closed:
                         return {"ok": False, "done": done, "error": "stopped: Live is off"}
-                    resolved, err = await self._resolve_line(line.strip())
+                    try:
+                        resolved, err = await self._resolve_line(line.strip())
+                    except Exception as exc:
+                        # Keep the lines that already ran: a retry of the
+                        # rest must not type them again (public #3551).
+                        return {"ok": False, "done": done, "error": describe_error(exc, 200)}
                     if err:
                         return {"ok": False, "done": done, "error": err}
                     out = await self.s.live_act([resolved])
                     status = out[-1] if out else "no result"
                     done.append(status)
                     self.last_act_t = self.s.clock.now()
+                    if act_unverified(status):
+                        # Stop here: a Return or Send after it must not run on
+                        # text nobody saw arrive. Not a failure: the line ran.
+                        return {
+                            "ok": True,
+                            "verified": False,
+                            "done": done,
+                            "not_run": list(batch[len(done) :]),
+                            "note": ACT_UNVERIFIED_NOTE,
+                        }
                     if act_failed(status):
                         if act_denied(status):
                             self.denials += 1
@@ -1125,7 +1159,7 @@ class LiveAgent:
             await s.publish_tasks()
             return {"ok": True, "task_id": t.id}
         if op == "stop":
-            await s.stop()
+            await s.stop(reason="The live conversation stopped the task")
             return {"ok": True}
         return {"ok": True, "tasks": [s.describe(t) for t in s.tasks.recent(8)]}
 

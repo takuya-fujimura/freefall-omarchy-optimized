@@ -59,15 +59,15 @@ def test_model_error_reaches_the_user_history_and_log(monkeypatch, capsys):
         ),
         (
             RunResult("unverified", summary="opened Mail", error="model said done but step_done p=0.20 < 0.5"),
-            "Task ended without verification: model said done but step_done p=0.20 < 0.5",
+            "Not finished: the screen did not show the task done",
         ),
     ],
 )
 def test_each_status_has_its_own_message(result, message):
     errors, notes, _ = finish(result)
     assert errors == [{"code": result.status, "message": message}]
-    # An unverified run keeps the model's claim in History, marked as unverified.
-    assert notes == (["Not verified: opened Mail"] if result.status == "unverified" else [message])
+    # History shows the failure message: never the claim of a done that was not accepted.
+    assert notes == [message]
 
 
 def test_unexpected_exception_is_named_not_hidden(capsys):
@@ -150,3 +150,98 @@ def test_timeout_is_logged(capsys):
     errors, notes, _ = finish(raises=TimeoutError())
     assert errors == [{"code": "timeout", "message": "Task exceeded its time limit"}]
     assert "timeout: Task exceeded its time limit" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("reason", ["User stopped the task", "Drive consent was withdrawn", "The session closed"])
+def test_explicit_stop_records_fixed_reason_not_request(reason, capsys):
+    async def run():
+        session = Session(Config())
+        session.emit = AsyncMock()
+        task = session.tasks.add("private request text", activate=True)
+        session.current = task.id
+        session.job = asyncio.create_task(asyncio.sleep(5))
+        try:
+            await session.stop(False, reason=reason)
+            assert session.current is None and session.job.cancelled()
+            assert session.describe(session.tasks.get(task.id))["state"] == "stopped"
+            assert session.tasks.notes(task.id) == [reason]
+        finally:
+            await session.close()
+
+    asyncio.run(run())
+    logged = capsys.readouterr().err
+    assert f"stopped: {reason}" in logged and "private request text" not in logged
+
+
+def _client_event(session, kind, **data):
+    import json
+
+    return session.receive(json.dumps({"type": kind, "id": "evt_c1", "session": session.id, "ts": 0.1, "data": data}))
+
+
+@pytest.mark.parametrize(
+    ("scope", "reason"),
+    [
+        ("user-input", "User input interrupted the task"),
+        ("escape", "User stopped the task"),
+        ("permission", "The app stopped the task"),  # not the user's stop (public #2980)
+    ],
+)
+def test_an_input_nack_names_who_stopped_the_task(scope, reason, capsys):
+    """Public #2980: a nack stops the task with a fixed reason in History."""
+
+    async def run():
+        session = Session(Config())
+        session.emit = AsyncMock()
+        session.live_stop = AsyncMock()
+        task = session.tasks.add("private request text", activate=True)
+        session.current = task.id
+        session.job = asyncio.create_task(asyncio.sleep(5))
+        try:
+            await _client_event(session, "computer.input.nack", scope=scope, cmd_ids=[], released=[])
+            assert session.current is None and session.tasks.notes(task.id) == [reason]
+        finally:
+            await session.close()
+
+    asyncio.run(run())
+    logged = capsys.readouterr().err
+    assert f"stopped: {reason}" in logged and "private request text" not in logged
+
+
+def test_a_connected_agent_stop_is_not_called_the_users():
+    """Public #2980: an MCP client's stop says so in History."""
+
+    async def run():
+        session = Session(Config())
+        session.emit = AsyncMock()
+        task = session.tasks.add("open my mail", activate=True)
+        session.current = task.id
+        session.job = asyncio.create_task(asyncio.sleep(5))
+        try:
+            assert await session.call("stop") == {"stopped": True}
+            assert session.tasks.notes(task.id) == ["A connected agent stopped the task"]
+        finally:
+            await session.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("running", [True, False])
+def test_a_dismissed_task_says_the_user_dismissed_it(running):
+    """Public #2980: dismissing a task, running or not, notes why once."""
+
+    async def run():
+        session = Session(Config())
+        session.emit = AsyncMock()
+        task = session.tasks.add("open my mail", activate=True)
+        if running:
+            session.current = task.id
+            session.job = asyncio.create_task(asyncio.sleep(5))
+        try:
+            await _client_event(session, "task.dismiss", task_id=task.id)
+            assert session.tasks.notes(task.id) == ["User dismissed the task"]
+            assert session.describe(session.tasks.get(task.id))["state"] == "stopped"
+        finally:
+            await session.close()
+
+    asyncio.run(run())

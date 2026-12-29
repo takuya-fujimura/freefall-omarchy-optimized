@@ -35,6 +35,20 @@ WHATSAPP = "Open WhatsApp, look for Sam, and send him a message that this has be
 UNNAMED_FIELD = {"role": "AXTextField", "title": ""}
 
 
+class Reacting(DryRunBackend):
+    """The app reacts to each click and Return: a changed frame follows, so a
+    done after a send is not refused as changing nothing (public #1297)."""
+
+    def __init__(self, ring, clock):
+        super().__init__()
+        self.ring, self.clock = ring, clock
+
+    def post(self, e):
+        super().post(e)
+        if e.kind == "mouse_up" or (e.kind == "key_up" and e.key == "return"):
+            self.ring.push(Frame(b"\xff\xd8jpeg", 1280, 831, self.clock.now() + 0.001, display=DISPLAY))
+
+
 def _brain(script, answers=(), confirmations=False, step_done=0.1, **cfg):
     """A live brain whose gate asks through a recorded callback. Confirmations
     off by default, as many users run: the gate's usual asks become allows, so
@@ -42,7 +56,7 @@ def _brain(script, answers=(), confirmations=False, step_done=0.1, **cfg):
     clock = SessionClock()
     ring = FrameRing()
     ring.push(Frame(b"\xff\xd8jpeg", 1280, 831, clock.now(), display=DISPLAY))
-    backend = DryRunBackend()
+    backend = Reacting(ring, clock)
     ks = KillSwitch()
     decider = FakeDecider({"risk": 0, "step_done": step_done})
     asked: list[tuple[str, str]] = []
@@ -1069,3 +1083,54 @@ def test_a_chat_app_the_model_opened_keeps_a_field_named_to_counting():
     brain._focused = lambda: [{"role": "AXTextField", "title": "To"}]
     asyncio.run(brain.run(EMAIL))
     assert len(asked) == 1 and "already sent in turn 1" in asked[0][1], asked
+
+
+def test_notes_then_calendar_return_does_not_trigger_sends_again():
+    """Multi-app chain mentioning 'Send' in a reminder title: plain Return in
+    Notes followed by plain Return in Calendar sends nothing."""
+    task = (
+        "Open Notes and create a note titled Team Sync with body Agenda: v0.4.0, "
+        "then open Calendar and add an event called Team Sync for tomorrow at 3:00 PM, "
+        "then open Reminders and add a reminder called Send Team Sync notes"
+    )
+    brain, backend, asked, _ = _brain(
+        ['open "Notes"\ntype "Team Sync"\npress return\n', 'open "Calendar"\ntype "Team Sync"\npress return\n'],
+        max_turns=2,
+    )
+    brain.frontmost_app = lambda: "Notes"
+    brain.notes_app = lambda: "Notes"
+    brain._focused = lambda: [{"role": "AXTextField", "title": "Title"}]
+    asyncio.run(brain.run(task))
+    assert not any("sends again" in why for _, why in asked), asked
+    assert _returns(backend) == 2
+
+
+def test_finder_then_textedit_save_plain_text_does_not_trigger_sends_again():
+    """'plain text' is not SMS texting, and Finder/TextEdit Returns are not sends."""
+    task = (
+        "Create a folder named ChainTest on Desktop, open TextEdit, write Release v0.4.0 "
+        "verified and save it as plain text at Desktop/ChainTest/status.txt, then open Notes"
+    )
+    brain, backend, asked, _ = _brain(
+        ['type "ChainTest"\npress return\n', 'open "TextEdit"\ntype "status.txt"\npress return\n'],
+        max_turns=2,
+    )
+    brain.frontmost_app = lambda: "Finder"
+    brain.notes_app = lambda: "Finder"
+    brain._focused = lambda: [{"role": "AXTextField", "title": "Save As"}]
+    asyncio.run(brain.run(task))
+    assert not any("sends again" in why for _, why in asked), asked
+    assert _returns(backend) == 2
+
+
+def test_messages_or_mail_duplicate_send_still_triggers_sends_again():
+    """Real duplicate sends in Messages and Mail still trigger sends again."""
+    for app, script in [
+        ("Messages", ['type "hi"\npress return\n', 'type "hi again"\npress return\n']),
+        ("Mail", ["press cmd+shift+d\n", "press cmd+shift+d\n"]),
+    ]:
+        brain, _, asked, _ = _brain(script, max_turns=2)
+        brain.frontmost_app = lambda a=app: a
+        brain.notes_app = lambda a=app: a
+        asyncio.run(brain.run("send hello to Sam"))
+        assert len(asked) == 1 and "sends again" in asked[0][1], (app, asked)

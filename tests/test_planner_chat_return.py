@@ -41,11 +41,13 @@ SEARCH = el(5, "AXSearchField", "Search", 4, 40)
 ADDRESS = el(6, "AXTextField", "Address and search bar", 4, 10)
 
 
-async def replay(monkeypatch, elements, script, *, task, decider, risk=None, states=(), after=None, step_done=1.0):
+async def replay(
+    monkeypatch, elements, script, *, task, decider, risk=None, states=(), after=None, step_done=1.0, color="white"
+):
     """`states`: client.state reports sent before the task, in order.
     `after`: {line: report or None}, sent once that line's result is in,
     with its focus read after it (`after_cmd`), then a new frame for the next
-    turn."""
+    turn, in `color` (another color than white: the line changed the screen)."""
     after = after or {}
     seq = [17]
     for key in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"):
@@ -57,6 +59,9 @@ async def replay(monkeypatch, elements, script, *, task, decider, risk=None, sta
     ran, asked = [], []
     as_brain_host(monkeypatch, "macos")
     async with client(decider=decider, platform="macos") as (ws, s):
+        # This fake client never answers ax.query: read-back would wait out
+        # each reply; these tests are about when Return asks.
+        s.cfg.read_back = False
         await send(ws, "ax.elements", **payload(*elements))
         for state in states:
             await send(ws, "client.state", **state)
@@ -78,7 +83,7 @@ async def replay(monkeypatch, elements, script, *, task, decider, risk=None, sta
                                 await send(ws, "client.state", **fresh)
                             # A new frame and its table, so the next turn can plan.
                             seq[0] += 1
-                            await ws.send(frame(seq=seq[0]))
+                            await ws.send(frame(seq=seq[0], color=color))
                             await send(ws, "media.frame.meta", seq=seq[0], display=7)
                             await send(ws, "ax.elements", **payload(*elements, seq=seq[0]))
                 elif kind == "confirm.request":
@@ -599,6 +604,8 @@ def test_a_scroll_over_the_note_itself_keeps_the_exemption(monkeypatch):
         decider="fake",
         risk=0.1,
         states=[state("com.apple.Notes")],
+        after={"press return": None},
+        color="black",  # the item was added: done needs a change (public #1297)
     )
     assert asked == [] and "press return" in ran
 

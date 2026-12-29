@@ -76,7 +76,8 @@ from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connect
         ("open Safari", "open", dict(text="Safari")),
         ("open\tSafari", "open", dict(text="Safari")),
         ("open\u00a0Safari", "open", dict(text="Safari")),
-        ("open the Downloads folder", "open", dict(text="Downloads")),
+        ("open the Downloads folder", "open", dict(text="Downloads folder")),  # the Mac client's folder name
+        ("open Music", "open", dict(text="Music")),  # the app (real-404)
         ("open System Settings", "open", dict(text="System Settings")),
         ("open ~/Projects", "open", dict(text="~/Projects")),
     ],
@@ -112,10 +113,98 @@ def test_everything_else_goes_to_the_model(text):
     assert instant.match(text) is None
 
 
+@pytest.mark.parametrize("text", ["rıght click", "zoom ın", "scroll up fıve pages", "ſcroll down"])
+def test_unicode_command_lookalikes_fall_through(text):
+    assert instant.match(text) is None
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("right click", instant.Intent("click", button="right")),
+        ("RIGHT CLICK", instant.Intent("click", button="right")),
+        ("right\u00a0click", instant.Intent("click", button="right")),
+        ("right\tclick", instant.Intent("click", button="right")),
+        ("zoom in", instant.Intent("press", keys=("cmd", "="))),
+        ("Zoom In", instant.Intent("press", keys=("cmd", "="))),
+        ("scroll up five pages", instant.Intent("scroll", pages=-5.0)),
+    ],
+)
+def test_command_case_and_spacing(text, expected):
+    assert instant.match(text, platform="macos") == expected
+
+
+# Python's re.I folds four non-ASCII letters onto ASCII ones: dotless i
+# (U+0131), dotted capital I (U+0130), long s (U+017F) and the Kelvin sign
+# (U+212A). The patterns below see lowered text only, so they match it
+# without folding it again (public #3447).
+@pytest.mark.parametrize(
+    "text",
+    [
+        "r\u0131ght click",  # a left click on main
+        "double cl\u0131ck",
+        "zoom \u0131n",  # zoom out on main
+        "scroll up f\u0131ve pages",  # ValueError on main
+        "\u017fcroll down",
+        "\u017fcroll down 3",
+        "\u017fcroll up a bit",
+        "move down f\u0131ve pages",
+        "prev\u0131ous tab",
+    ],
+)
+def test_dotless_i_and_long_s_fall_through(text):
+    for platform in ("macos", "windows", "linux"):
+        assert instant.match(text, platform=platform) is None
+
+
+@pytest.mark.parametrize("text", ["R\u0130GHT CLICK", "ZOOM \u0130N", "R\u0130ght click", "double cl\u0130ck"])
+def test_dotted_capital_i_falls_through(text):
+    # "\u0130".lower() is "i" plus a combining dot, which no command spells.
+    assert instant.match(text, platform="macos") is None
+
+
+@pytest.mark.parametrize(
+    "text, ascii_text",
+    [("clic\u212a", "click"), ("right clic\u212a", "right click"), ("\u212aeep scrolling", "keep scrolling")],
+)
+def test_kelvin_sign_reads_as_the_ascii_k_it_lowers_to(text, ascii_text):
+    # str.lower() turns U+212A into an ASCII "k" before any pattern runs, so
+    # it can only ever ask for the same action as the plain spelling.
+    last = (100.0, 0, 360)
+    got = instant.match(text, last_scroll=last, now=101, platform="macos")
+    assert got is not None
+    assert got == instant.match(ascii_text, last_scroll=last, now=101, platform="macos")
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("click", instant.Intent("click")),
+        ("Double-Click", instant.Intent("click", count=2)),
+        ("RIGHT CLICK HERE", instant.Intent("click", button="right")),
+        ("Zoom Out", instant.Intent("press", keys=("control", "-"))),
+        ("SCROLL DOWN 3", instant.Intent("scroll", dy=3 * instant.NOTCH_PX)),
+        ("Scroll Up A Lot", instant.Intent("scroll", dy=-8 * instant.NOTCH_PX)),
+        ("Go Down Half A Page", instant.Intent("scroll", pages=0.5)),
+        ("MOVE UP 12 PAGES", None),  # over MAX_PAGES, as before
+        ("Scroll Down Two Screens", instant.Intent("scroll", pages=2.0)),
+        ("Page Up", instant.Intent("scroll", pages=-1.0)),
+        ("Next Page", instant.Intent("scroll", pages=1.0)),
+        ("Switch To The Previous Tab", instant.Intent("press", keys=("control", "shift", "tab"))),
+        ("NEXT TAB", instant.Intent("press", keys=("control", "tab"))),
+        ("Undo That", instant.Intent("press", keys=("control", "z"))),
+    ],
+)
+def test_ascii_commands_in_any_case_are_unchanged(text, expected):
+    assert instant.match(text, platform="linux") == expected
+
+
 @pytest.mark.parametrize("gap", [" \t\u00a0", " " * 600], ids=["mixed", "padded"])
 def test_strip_only_the_separators_of_trailing_words(gap):
     assert instant.match(f"open my Rain  Notes{gap}APP,{gap}Please.!") == instant.Intent("open", text="Rain  Notes")
-    assert instant.match(f"open the Downloads{gap}folder{gap}application") == instant.Intent("open", text="Downloads")
+    assert instant.match(f"open the Downloads{gap}folder{gap}application", platform="linux") == instant.Intent(
+        "open", text="Downloads"
+    )
     assert instant.match(f"press the ctrl+t{gap}keys{gap}please") == instant.Intent("press", keys=("control", "t"))
     assert instant.match(f'type "hello  there"{gap}please') == instant.Intent("type", text="hello  there")
     assert instant.match(f"scroll down,,{gap}please!") is None
@@ -130,11 +219,17 @@ def test_padded_requests_match_or_fall_through_promptly():
         start = time.perf_counter()
         assert instant.match(f'type "A{gap}B"') == instant.Intent("type", text=f"A{gap}B")
         assert instant.match(f"press ctrl{gap}t") == instant.Intent("press", keys=("control", "t"))
-        assert instant.match(f"open Downloads{gap}folder") == instant.Intent("open", text="Downloads")
+        assert instant.match(f"open Downloads{gap}folder", platform="linux") == instant.Intent("open", text="Downloads")
         assert instant.match(f"open Notes{gap}and type hello") is None
         assert instant.match(f"scroll down,{gap}please continue") is None
         elapsed.append(time.perf_counter() - start)
     assert min(elapsed) < 0.05, elapsed
+
+
+def test_repeat_lookalike_falls_through_after_a_scroll():
+    last = (100.0, 0, 360)
+    assert instant.match("again", last_scroll=last, now=101).kind == "repeat"
+    assert instant.match("agaın", last_scroll=last, now=101) is None
 
 
 def test_again_and_a_little_more_only_within_15_s_of_a_scroll():
@@ -344,10 +439,12 @@ async def page_moved(ws, s, color):
     await send(ws, "media.frame.meta", seq=seq, display=7)
 
 
-async def ack(ws, c, ok=True, error=None):
+async def ack(ws, c, ok=True, error=None, observed=None):
     r = dict(cmd_id=c["cmd_id"], at=1, ok=ok)
     if error:
         r["error"] = error
+    if observed is not None:
+        r["observed"] = observed
     await send(ws, "computer.command.results", results=[r])
 
 
@@ -467,6 +564,24 @@ def test_scroll_down_is_done_only_when_the_screen_moves(monkeypatch, mode):
             await asyncio.wait_for(s.job, 2)
             assert s.stopped
 
+
+def test_background_type_that_never_arrived_is_reported_not_done(monkeypatch):
+    """Public #214: a Background `type` whose text did not reach the field
+    comes back type_not_delivered; the instant task ends with a plain reason
+    instead of a done check."""
+    NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("background") as (ws, s):
+            await send(ws, "input.text.append", text="type hello")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == 'type "hello"' and c["mode"] == "background"
+            await ack(ws, c, ok=False, error="type_not_delivered")
+            err = await until(ws, "error", code="instant")
+            assert "did not reach a text field" in err["message"], err
+            await asyncio.wait_for(s.job, 1)
+            assert s.tasks.list()[-1].id in s.stopped
+
     asyncio.run(run())
 
 
@@ -480,6 +595,26 @@ def test_dry_run_scroll_does_not_wait_for_the_screen(monkeypatch):
             await until(ws, "task.updated", title="scroll down", state="done")
             await asyncio.wait_for(s.job, 1)
             assert not s.stopped
+
+
+def test_background_type_the_client_could_not_confirm_is_unconfirmed_not_ok_or_failed(monkeypatch):
+    """#259: a chat box empty before and after `type "...\\n"` may have sent
+    the text or never got it. The client acks ok with observed.confirm
+    "unconfirmed": the line is recorded as unconfirmed (never plain ok), and
+    the task is not failed."""
+    NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("background") as (ws, s):
+            await send(ws, "input.text.append", text="type hello")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            observed = {"via": "pid-events", "confirm": "unconfirmed", "value": ""}
+            await ack(ws, c, observed=observed)
+            await asyncio.wait_for(s.job, 1)
+            t = s.tasks.list()[-1]
+            assert t.id not in s.stopped
+            notes = " ".join(s.tasks.notes(t.id))
+            assert 'type "hello" (unconfirmed:' in notes and 'type "hello" (ok)' not in notes, notes
 
     asyncio.run(run())
 
@@ -679,9 +814,17 @@ def mac_home(tmp_path):
         ("open my Invoices folder", "Invoices"),
         ("open my notes folder", "notes"),
         ("open my elsewhere folder", "elsewhere"),
-        # The client's own folder names keep their meaning.
-        ("open my Downloads folder", "Downloads"),
-        ("open the Applications folder", "Applications"),
+        # The client's own folder names keep the word "folder": the Mac client
+        # opens the app for a bare name that is both ("Music", "Home"), the
+        # folder for "<name> folder" (OpenTarget.resolve, real-404).
+        ("open my Downloads folder", "Downloads folder"),
+        ("open the Applications folder", "Applications folder"),
+        ("open the Music folder", "Music folder"),
+        ("open my home folder", "home folder"),
+        ("open Music", "Music"),
+        # "home" opens the home folder on the Mac; Home.app needs "app".
+        ("open the Home app", "Home app"),
+        ("open Home", "Home"),
         # No "folder": an app (or whatever the client finds by that name).
         ("open my Safari", "Safari"),
         ("open my Projects", "Projects"),
@@ -693,7 +836,14 @@ def mac_home(tmp_path):
     ],
 )
 def test_open_folder_phrase_names_a_folder_of_home(mac_home, said, opens):
-    assert instant.match(said, home=mac_home) == instant.Intent("open", text=opens)
+    assert instant.match(said, home=mac_home, platform="macos") == instant.Intent("open", text=opens)
+
+
+@pytest.mark.parametrize("platform", ["windows", "linux"])
+def test_other_clients_get_the_folder_name_as_before(mac_home, platform):
+    assert instant.match("open the Music folder", home=mac_home, platform=platform) == instant.Intent(
+        "open", text="Music"
+    )
 
 
 def test_open_folder_phrase_without_a_home_is_unchanged():

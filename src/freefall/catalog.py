@@ -90,13 +90,24 @@ def _context(value: Any) -> int:
     return size
 
 
+def _names(value: object) -> list[str]:
+    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+
+def _supports_text(outputs: object) -> bool:
+    if outputs is None:
+        return True
+    if not isinstance(outputs, list):
+        raise ValueError("expected a list of output modalities")
+    return not outputs or "text" in _names(outputs)
+
+
 def _openrouter(entry: dict[str, Any]) -> Model | None:
     arch = _object(entry.get("architecture"))
-    inputs = arch.get("input_modalities") or []
-    outputs = arch.get("output_modalities") or ["text"]
-    if "text" not in outputs:
+    inputs = _names(arch.get("input_modalities"))
+    if not _supports_text(arch.get("output_modalities")):
         return None
-    params = entry.get("supported_parameters") or []
+    params = _names(entry.get("supported_parameters"))
     return Model(
         id=str(entry["id"]),
         name=str(entry.get("name") or entry["id"]),
@@ -109,15 +120,15 @@ def _openrouter(entry: dict[str, Any]) -> Model | None:
 def _vercel(entry: dict[str, Any]) -> Model | None:
     if entry.get("type", "language") != "language":
         return None
-    tags = entry.get("tags") or []
+    tags = _names(entry.get("tags"))
     mods = _object(entry.get("modalities"))
-    if "text" not in (mods.get("output") or ["text"]):
+    if not _supports_text(mods.get("output")):
         return None
     return Model(
         id=str(entry["id"]),
         name=str(entry.get("name") or entry["id"]),
-        vision="vision" in tags or "image" in (mods.get("input") or []),
-        tools="tool-use" in tags or "tools" in (entry.get("supported_parameters") or []),
+        vision="vision" in tags or "image" in _names(mods.get("input")),
+        tools="tool-use" in tags or "tools" in _names(entry.get("supported_parameters")),
         context=_context(entry.get("context_window")),
     )
 

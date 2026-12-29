@@ -29,7 +29,11 @@ enum Shots {
         let state = sample()
         let w: NSWindow
         switch name {
-        case "popover", "popover-demo", "popover-live-error":
+        case "popover", "popover-demo", "popover-live-error", "popover-first":
+            if name == "popover-first" {  // right after setup: the first-task card (docs/onboarding.md)
+                state.firstTaskPending = true
+                state.tasks = []
+            }
             if name == "popover-live-error" {  // Live turned itself off: no Gemini key (public #119)
                 state.liveError = "Live needs a Gemini API key: add one in Settings > Models (GEMINI_API_KEY), then turn Live on again"
             }
@@ -42,7 +46,6 @@ enum Shots {
                 state.keyIsSaved = { _ in false }
             }
             let host = NSHostingView(rootView: PopoverView(state: state)
-                .background(P.surface)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.popover))
                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.popover).stroke(P.hairline, lineWidth: 0.5)))
             let size = host.fittingSize

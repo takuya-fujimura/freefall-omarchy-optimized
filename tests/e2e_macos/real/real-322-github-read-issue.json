@@ -1,0 +1,49 @@
+{
+  "id": "real-322-github-read-issue",
+  "goal": "open issue number 100 of the cli/cli repository on GitHub",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "navigation"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://github.com/cli/cli"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "chrome_page": {
+      "url_re": [
+        "github\\.com/cli/cli/(issues|pull)/100([/?#].*)?$"
+      ]
+    }
+  },
+  "oracle": [
+    {
+      "chrome_act": {
+        "op": "open",
+        "url": "https://github.com/cli/cli/issues/100"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null,
+  "check_note": "Issue 100 may be a pull request; GitHub moves issues/100 to pull/100, so either passes."
+}

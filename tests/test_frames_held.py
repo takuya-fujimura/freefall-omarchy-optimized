@@ -180,3 +180,136 @@ def test_an_instant_command_does_nothing_and_names_a_hold_that_lasts():
             assert not s.acted
 
     asyncio.run(run())
+
+
+def test_initial_hold_never_calls_a_model_or_posts_input():
+    from unittest.mock import AsyncMock
+    from test_brain import make
+
+    brain, provider, backend, decider = make('done "saved"\n', frames_held_max_s=0)
+    brain.ring.wait_first = AsyncMock(return_value=None)
+    brain.frames_held = lambda: (HELD, brain.clock.now())
+    result = asyncio.run(brain.run("what is this?"))
+    assert result.status == "error" and result.error == f"Screen withheld before planning: {HELD}"
+    assert not provider.calls and not decider.calls and not backend.posted
+
+
+def test_missing_first_frame_is_not_diagnosed_as_missing_accessibility():
+    from unittest.mock import AsyncMock
+    from test_brain import make
+
+    brain, provider, backend, decider = make('done "saved"\n')
+    brain.ring.wait_first = AsyncMock(return_value=None)
+    result = asyncio.run(brain.run("what is this?"))
+    assert result.status == "error"
+    assert result.error == "No screen frame arrived before planning; no active capture hold was reported"
+    assert not provider.calls and not decider.calls and not backend.posted
+
+
+def test_initial_hold_recovers_on_first_safe_frame():
+    from test_brain import DISPLAY, make
+    from freefall.capture.ring import FrameRing
+    from freefall.types import Frame
+
+    async def run():
+        brain, provider, backend, _ = make('done "verified"\n', frames_held_max_s=1)
+        brain.ring = FrameRing()
+        held = (HELD, brain.clock.now())
+        brain.frames_held = lambda: held
+
+        async def first_wait_timeout(timeout):
+            assert timeout == 5.0
+            return None
+
+        brain.ring.wait_first = first_wait_timeout
+        task = asyncio.create_task(brain.run("test"))
+        await asyncio.sleep(0.12)
+        assert not task.done() and not provider.calls and not backend.posted
+        held = None
+        brain.ring.push(Frame(b"synthetic safe frame", 1280, 831, brain.clock.now(), display=DISPLAY))
+        result = await asyncio.wait_for(task, 2.0)
+        assert result.status == "done" and len(provider.calls) == 1
+
+    asyncio.run(run())
+
+
+def test_target_grounding_never_sees_a_frame_from_before_the_hold():
+    """Public #2980: grounding may call a model, so it waits for the hold too."""
+    from test_brain import DISPLAY, make
+    from freefall.capture.ring import FrameRing
+    from freefall.types import Frame
+
+    async def run():
+        brain, provider, backend, _ = make('done "verified"\n', frames_held_max_s=1)
+        brain.ring = FrameRing()
+        held = (HELD, brain.clock.now())
+        brain.frames_held = lambda: held
+        grounded = []
+
+        async def ground(utterance, frame):
+            grounded.append(frame.jpeg)
+
+        brain.ground_target = ground
+
+        async def first_wait_timeout(timeout):
+            return None
+
+        brain.ring.wait_first = first_wait_timeout
+        task = asyncio.create_task(brain.run("test"))
+        await asyncio.sleep(0.12)
+        assert not grounded and not provider.calls
+        held = None
+        brain.ring.push(Frame(b"after the hold", 1280, 831, brain.clock.now(), display=DISPLAY))
+        result = await asyncio.wait_for(task, 2.0)
+        assert result.status == "done" and grounded == [b"after the hold"]
+
+    asyncio.run(run())
+
+
+def test_a_hold_that_starts_after_the_first_frame_delays_grounding():
+    """The first frame came, then a hold began: grounding waits for a newer one."""
+    from test_brain import DISPLAY, make
+    from freefall.capture.ring import FrameRing
+    from freefall.types import Frame
+
+    async def run():
+        brain, provider, backend, _ = make('done "verified"\n', frames_held_max_s=1)
+        brain.ring = FrameRing()
+        brain.ring.push(Frame(b"before the hold", 1280, 831, brain.clock.now(), display=DISPLAY))
+        held = (HELD, brain.clock.now())
+        brain.frames_held = lambda: held
+        grounded = []
+
+        async def ground(utterance, frame):
+            grounded.append(frame.jpeg)
+
+        brain.ground_target = ground
+        task = asyncio.create_task(brain.run("test"))
+        await asyncio.sleep(0.12)
+        assert not grounded and not provider.calls
+        held = None
+        await asyncio.sleep(0.01)
+        brain.ring.push(Frame(b"after the hold", 1280, 831, brain.clock.now() + 0.01, display=DISPLAY))
+        result = await asyncio.wait_for(task, 2.0)
+        assert result.status == "done" and grounded == [b"after the hold"]
+
+    asyncio.run(run())
+
+
+def test_grounding_never_sees_a_frame_from_before_a_hold():
+    # Grounding sends a picture to a model of its own, before the first turn.
+    from unittest.mock import AsyncMock
+    from test_brain import make
+
+    brain, provider, _, _ = make('done "saved"\n', frames_held_max_s=0)  # the ring already has a frame
+    brain.ground_target = AsyncMock()
+    brain.frames_held = lambda: (HELD, brain.clock.now())
+    assert asyncio.run(brain.run("what is this?")).status == "error"
+    brain.ground_target.assert_not_awaited()
+    assert not provider.calls
+
+    brain, provider, _, _ = make(["click 10 10\n", 'done "saved"\n'])
+    brain.ground_target = AsyncMock()
+    assert asyncio.run(brain.run("what is this?")).status == "done"
+    brain.ground_target.assert_awaited_once()  # once per task, not once per turn
+    assert len(provider.calls) == 2

@@ -93,6 +93,14 @@ import Testing
                              elements: [AXElementInfo(role: "AXButton", title: "Search", x: 1, y: 2, w: 3, h: 4, n: 1)])
         let json = try Envelope(type: EventType.axElements, ts: 0, data: JSONValue.from(msg)).encoded()
         #expect(json.contains(#""n":1"#) && json.contains(#""frame_seq":9"#) && !json.contains("enabled") && !json.contains("unchanged"))
+        #expect(!json.contains("read_t"))
+        // The time the read behind the elements finished goes with them; an
+        // unchanged note carries none (the brain keeps the first read's).
+        let stamped = AXElements(table: "e2", frameSeq: 10, frame: [872, 576], elements: [], readT: 12.25)
+        let stampedJSON = try Envelope(type: EventType.axElements, ts: 0, data: JSONValue.from(stamped)).encoded()
+        #expect(stampedJSON.contains(#""read_t":12.25"#))
+        let same = AXElements(table: "e2", frameSeq: 11, frame: [872, 576], elements: nil, unchanged: true)
+        #expect(try !Envelope(type: EventType.axElements, ts: 0, data: JSONValue.from(same)).encoded().contains("read_t"))
         #expect(Freefall.capabilities.contains("ax.elements"))
     }
 }

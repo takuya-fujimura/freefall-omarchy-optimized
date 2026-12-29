@@ -233,6 +233,43 @@ class AdapterTests(IsolatedAsyncioTestCase):
             with self.assertRaises(RuntimeError):
                 await anext(stream)
 
+    async def test_responses_messages_do_not_run_together(self):
+        """A commentary message, then the message with the commands: the first
+        command starts on a line of its own. Deltas of one message stay joined,
+        as do deltas from a server that does not say which message they are in."""
+
+        def reply(*deltas):
+            events = [{"type": "response.output_text.delta", **d} for d in deltas]
+            events.append({"type": "response.completed", "response": {}})
+            return "".join(f"data: {json.dumps(e)}\n\n" for e in events)
+
+        def message(n, *texts):
+            return [{"item_id": f"msg_{n}", "output_index": n, "content_index": 0, "delta": t} for t in texts]
+
+        commands = message(1, "press cmd", '+t\ntype "hello"')
+        for deltas, expected in (
+            (message(0, "Opening ", "a tab.") + commands, 'Opening a tab.\npress cmd+t\ntype "hello"'),
+            (message(0, "Opening a tab.\n") + commands, 'Opening a tab.\npress cmd+t\ntype "hello"'),
+            (message(0, "") + commands, 'press cmd+t\ntype "hello"'),
+            ([{"delta": "press cmd"}, {"delta": "+t"}], "press cmd+t"),
+            # No output_index: the item_id tells the messages apart.
+            ([{"item_id": "a", "delta": "Hi."}, {"item_id": "b", "delta": "wait 1"}], "Hi.\nwait 1"),
+            # A compatible server that changes or drops item_id within one message.
+            (
+                [
+                    {"item_id": i, "output_index": 0, "delta": t}
+                    for i, t in (("x", "press"), ("y", " cmd"), (None, "+t"))
+                ],
+                "press cmd+t",
+            ),
+        ):
+            with self.subTest(expected=expected, first=deltas[0]):
+                body = reply(*deltas)
+                headers = {"content-type": "text/event-stream"}
+                with mock_http(lambda _, body=body, headers=headers: httpx.Response(200, text=body, headers=headers)):
+                    stream = OpenAIResponses(api_key="test").stream([Message("user", "Hi")])
+                    self.assertEqual("".join([d async for d in stream]), expected)
+
     async def test_realtime(self):
         async def audio():
             yield b"abcd"

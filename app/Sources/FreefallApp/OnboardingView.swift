@@ -27,6 +27,12 @@ struct OnboardingView: View {
     @ViewState var guideTask: Task<Void, Never>?
     @ViewState var launchAtLogin = false
     @ViewState var launchNote: String?
+    /// The permission whose button was clicked last: its row says what to do
+    /// if Freefall is not in the list, and its grant brings setup back.
+    @ViewState var awaiting: OnboardingPermission?
+    /// A macOS alert was already open when this row's button was clicked: it
+    /// was brought forward, and the row says to answer it first (PermissionAsk).
+    @ViewState var answerAlertFirst: OnboardingPermission?
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.colorScheme) var scheme
     @Environment(\.onboardingStatic) var isStatic
@@ -85,6 +91,22 @@ struct OnboardingView: View {
             mic.refresh()
             perms.refresh()
         }
+        // The switch the user went to System Settings for is on: setup comes
+        // back to the front by itself (they got lost there before).
+        .onChange(of: grants) { before, after in
+            guard !isStatic, PermissionReturn.bringBack(awaiting: awaiting, before: before, after: after,
+                                                         freefallActive: NSApp.isActive) else { return }
+            awaiting = nil
+            Self.bringFront()
+        }
+    }
+
+    /// The setup window above System Settings, and Freefall active.
+    static func bringFront() {
+        guard let w = NSApp.windows.first(where: { $0.identifier == AppWindows.onboardingID }) else { return }
+        w.orderFrontRegardless()
+        w.makeKey()
+        NSApp.activate()  // macOS 14 cooperative activation; the window is in front either way
     }
 
     /// A first run resumes here after a relaunch (Run onboarding again starts over).
@@ -119,6 +141,7 @@ struct OnboardingView: View {
     func complete() {
         guideTask?.cancel()
         state.testVoice?.stop()
+        if !state.onboarded { state.firstTaskPending = true }  // a first setup, not Run onboarding again
         state.onboarded = true
         state.onboardingResumeStep = nil
         finish()
@@ -337,6 +360,10 @@ struct OnboardingView: View {
                     RoundedRectangle(cornerRadius: 2).fill(OB.action).frame(width: 4).padding(.vertical, 14)
                         .accessibilityHidden(true)
                 }
+            Text(state.disclosureModelLine)
+                .font(.system(.callout, weight: .medium)).foregroundStyle(OB.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .obLabel(state.disclosureModelLine)
             Text(Disclosure.onDeviceSpeech)
                 .font(.callout).foregroundStyle(OB.ink2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -466,6 +493,26 @@ struct OnboardingView: View {
                 if i == 0, let note = ControlPermission.note() {
                     Text(note).font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
                 }
+                if current, let perm = OnboardingPermission(rawValue: i) {
+                    // What macOS shows next, before the click: no surprise alert, password sheet or relaunch.
+                    Text(PermissionPrompt.steps(perm)).font(.callout).foregroundStyle(OB.ink)
+                        .fixedSize(horizontal: false, vertical: true).padding(.top, 2)
+                    if answerAlertFirst == perm {
+                        Label(PermissionPrompt.answerOpenAlert, systemImage: "exclamationmark.bubble.fill")
+                            .font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if awaiting == perm, !isMic {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(PermissionPrompt.notListed).font(.callout).foregroundStyle(OB.ink2)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button("Show in Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                            }
+                            .buttonStyle(OBTextButton(accent: true))
+                            .obControl("Show Freefall in Finder", hint: "Opens Finder with Freefall selected, to drag it into the list")
+                        }
+                    }
+                }
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
@@ -473,14 +520,19 @@ struct OnboardingView: View {
                 .accessibilityElement(children: .ignore)
                 .obLabel("\(p.name): not allowed yet")
             Button(button) {
+                let perm = OnboardingPermission(rawValue: i)
+                awaiting = perm
+                answerAlertFirst = nil
+                let done: @MainActor (PermissionAsk.Outcome) -> Void = { if $0 == .answerOpenAlertFirst { answerAlertFirst = perm } }
                 if isMic {
                     Task { await mic.resolve { PermissionsModel.open(p.pane) } }
                 } else if isListen {
-                    // macOS lists Freefall under Input Monitoring only once it asked.
-                    UserInputTap.ensureListenAccess()
-                    PermissionsModel.open(p.pane)
+                    // macOS lists Freefall under Input Monitoring only once it asked;
+                    // its alert opens the page (PermissionAsk), never both at once.
+                    PermissionsModel.ask(p.pane, allowed: CGPreflightListenEventAccess(),
+                                         request: { _ = UserInputTap.ensureListenAccess() }, done: done)
                 } else {
-                    PermissionsModel.open(p.pane)
+                    PermissionsModel.open(p.pane, done: done)
                 }
             }
             .buttonStyle(current ? AnyButtonStyle(OBPrimaryButton()) : AnyButtonStyle(OBSecondaryButton()))

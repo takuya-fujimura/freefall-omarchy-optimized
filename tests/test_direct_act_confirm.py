@@ -93,7 +93,17 @@ EVERY_DECIDER = sorted(set(DECIDERS.values()))
 
 def test_every_decider_kind_is_covered():
     # A decider added later must be added here too (and checked below).
-    assert EVERY_DECIDER == ["fake", "gemini_decisions", "jev", "local", "nemotron", "openai_decisions", "structured"]
+    assert EVERY_DECIDER == [
+        "fake",
+        "gemini_decisions",
+        "jev",
+        "liquid",
+        "local",
+        "nemotron",
+        "openai_decisions",
+        "split",
+        "structured",
+    ]
 
 
 @asynccontextmanager

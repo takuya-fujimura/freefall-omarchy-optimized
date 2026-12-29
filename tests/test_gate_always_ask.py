@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
+from freefall import typed_text
 from freefall.commands import parse_line
 from freefall.config import Config
 from freefall.decide.fake import FakeDecider
@@ -358,6 +359,9 @@ def test_nothing_that_asked_before_now_passes(monkeypatch, platform, confirmatio
     targets = [[], [dict(role="AXSecureTextField", title="")], [el(p, 2, "button", "Delete selected")]]
 
     def all_verdicts():
+        # Each pass starts from the same memory: a value one pass typed into
+        # a password field would make the next one ask for it (KNOWN_SECRET).
+        typed_text.forget_all()
         out = []
         for text, context, t in itertools.product(lines, contexts, targets):
             g = SafetyGate(FakeDecider({"risk": score}), confirmations=confirmations, platform=p)

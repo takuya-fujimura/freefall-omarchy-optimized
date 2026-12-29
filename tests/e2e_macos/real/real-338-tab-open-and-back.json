@@ -1,0 +1,76 @@
+{
+  "id": "real-338-tab-open-and-back",
+  "goal": "open the link about Guido van Rossum in a new tab, then come back to this page",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web",
+    "multi-tab",
+    "multi-step"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://en.wikipedia.org/wiki/Python_(programming_language)"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "all": [
+      {
+        "chrome_page": {
+          "url_re": [
+            "wiki/Python_\\(programming_language\\)|wiki/Python_%28programming_language%29"
+          ]
+        }
+      },
+      {
+        "chrome_page": {
+          "tab": "any",
+          "url_re": [
+            "wiki/Guido_van_Rossum"
+          ],
+          "count": 1
+        }
+      }
+    ]
+  },
+  "oracle": [
+    {
+      "chrome_act": {
+        "op": "new_tab",
+        "url": "https://en.wikipedia.org/wiki/Guido_van_Rossum"
+      }
+    },
+    {
+      "chrome_act": {
+        "op": "select",
+        "pattern": "Python_"
+      }
+    }
+  ],
+  "timeout_s": 180,
+  "confirm": null,
+  "wrong": [
+    {
+      "chrome_act": {
+        "op": "open",
+        "url": "https://en.wikipedia.org/wiki/Guido_van_Rossum"
+      }
+    }
+  ]
+}

@@ -65,6 +65,28 @@ import Testing
         #expect(!plain.isSecure && plain.subrole.isEmpty)
     }
 
+    /// When we cannot tell, a text field is a password field: its subrole read
+    /// failed, so it may be one. No subrole, or none supported, is a plain field.
+    @Test func aTextFieldWhoseSubroleReadFailsIsAPasswordField() throws {
+        for e in [AXError.cannotComplete, .failure, .illegalArgument, .notImplemented] {
+            let values: [AnyObject] = ["AXTextField" as NSString, axError(e), point(10, 20), size(200, 24)]
+            let batch = try #require(AXNode.batchReads(err: .success, values: values, count: 4))
+            #expect(batch.failed == [false, true, false, false])
+            let r = NodeRead(first: batch.values, failed: batch.failed)
+            #expect(r.isSecure, "subrole read failed with \(e.rawValue)")
+            #expect(r.frame == CGRect(x: 10, y: 20, width: 200, height: 24))
+        }
+        for e in [AXError.noValue, .attributeUnsupported] {
+            let batch = try #require(AXNode.batchReads(err: .success, values: ["AXTextField" as NSString, axError(e), point(0, 0), size(1, 1)],
+                                                       count: 4))
+            #expect(!NodeRead(first: batch.values, failed: batch.failed).isSecure)
+        }
+        let unread = NodeRead(first: ["AXButton" as NSString, nil, point(0, 0), size(1, 1)], failed: [false, true, false, false])
+        #expect(!unread.isSecure)  // only a text field can take a password
+        let stuck = try #require(AXNode.batchReads(err: .cannotComplete, values: nil, count: 4))
+        #expect(stuck.failed.allSatisfy { $0 })
+    }
+
     @Test func theSecondReadFillsWhatTheWalkUses() {
         var r = NodeRead(first: ["AXButton" as NSString, nil, point(1, 2), size(3, 4)])
         r.fill(second: ["Save" as NSString, "save it" as NSString, "save-button" as NSString, nil, "Saves" as NSString,

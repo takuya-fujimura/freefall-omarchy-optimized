@@ -276,6 +276,34 @@ def installed(spec: str) -> bool:
     return True
 
 
+def _verified_file(path: Path, size: int, sha: str) -> bool:
+    """A previous install may already have the right file, even after a cancellation."""
+    try:
+        if not path.is_file() or path.stat().st_size != size:
+            return False
+        with path.open("rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest() == sha
+    except OSError as exc:
+        raise LocalSpeechError(f"Cannot read the speech model: {exc.strerror or exc}") from exc
+
+
+# Windows: another installer or a virus scan can briefly hold the destination
+# open; retry only the rename, never the download (same pattern as catalog.py).
+SHARING_RETRY_S = (0.001, 0.004, 0.016, 0.032, 0.064)
+
+
+def _replace_file(src: Path, dst: Path) -> None:
+    for delay in SHARING_RETRY_S:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32):
+                raise
+            time.sleep(delay)
+    os.replace(src, dst)
+
+
 def ca_problem() -> str | None:
     """httpx loads SSL_CERT_FILE, or else SSL_CERT_DIR, when it builds a
     client, so a path that is not there fails every download. One line that
@@ -355,7 +383,7 @@ def install(
                             progress(min(1.0, (done + got) / total))
                     if digest.hexdigest() != sha:
                         return False
-                    part.replace(target)
+                    _replace_file(part, target)
                     return True
                 finally:
                     part.unlink(missing_ok=True)
@@ -365,7 +393,14 @@ def install(
                     while chunk := f.read(CHUNK):
                         yield chunk
 
-            sources = [target, *(d / model.folder / remote for d in (other_copies() if copies is None else copies))]
+            # Do not copy a verified file onto itself. It may be open in a
+            # running recognizer and a second copy can need hundreds of MB.
+            if _verified_file(target, size, sha):
+                done += size
+                progress(done / total)
+                continue
+
+            sources = (d / model.folder / remote for d in (other_copies() if copies is None else copies))
             gone = 0
             revisions = (model.revision, *model.older)
             try:
@@ -469,6 +504,26 @@ _model: Model | SpeechWorker | None = None
 _lock = threading.Lock()  # one load, and one utterance at a time
 _isolate = False  # set by preload: only the long-lived server needs the helper
 WORKER_FAILED = "On-device speech stopped. Please repeat."
+
+
+def language_fallback(spec: str, hint: str) -> str | None:
+    """The language Canary-style models use instead of an unsupported or
+    automatic hint: a code, "" when the speech helper holds it, or None when
+    the hint is used as given or the model detects the language itself."""
+    from .languages import normalize_language
+
+    model = MODELS.get(spec)
+    if model is None or not model.languages:
+        return None
+    if normalize_language(hint) in model.languages:
+        return None
+    # A warm model keeps the default it picked at load time, even after the
+    # user's language preferences change.
+    loaded = _model
+    if loaded is not None and loaded.spec == spec:
+        # The helper process keeps its decoder options; this one cannot read them.
+        return loaded.options["language"] if isinstance(loaded, Model) else ""
+    return language(model.languages)
 
 
 def wants_worker() -> bool:

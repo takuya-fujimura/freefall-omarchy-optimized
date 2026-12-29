@@ -85,6 +85,54 @@ pub fn find_target(name: &str) -> Result<TargetBinding, String> {
     )
 }
 
+/// File Explorer for `--private explorer` in Background and Drive: the
+/// explorer.exe process that owns the topmost folder window, which is not the
+/// shell's process when folder windows run in a separate process.
+pub fn find_folder_target() -> Option<TargetBinding> {
+    let pid = crate::launch::folder_owner(&probe::raw_windows(), &probe::image_path)?;
+    Some(TargetBinding {
+        pid,
+        start_time: probe::start_time(pid)?,
+    })
+}
+
+/// Spawn `cmd` without handing it this process's own standard handles.
+/// Rust's `Command` lets the child inherit every inheritable handle, so an
+/// app Background opened (Notepad) held the pipe a script reads this client's
+/// output from, and the script waited until the user closed Notepad (real-set
+/// run, e2e host backend). They are made non-inheritable for the spawn only.
+pub fn spawn_alone(cmd: &mut std::process::Command) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::{
+        GetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation,
+    };
+    let raws = [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ];
+    let mut cleared = Vec::new();
+    for raw in raws {
+        let h = HANDLE(raw);
+        if raw.is_null() || h.is_invalid() {
+            continue;
+        }
+        let mut flags = 0u32;
+        // SAFETY: this process's own standard handles; only their inherit
+        // flag changes, and it is put back below.
+        let inherits = unsafe { GetHandleInformation(h, &mut flags) }.is_ok() && flags & HANDLE_FLAG_INHERIT.0 != 0;
+        if inherits && unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0)) }.is_ok() {
+            cleared.push(h);
+        }
+    }
+    let spawned = cmd.spawn().map(drop);
+    for h in cleared {
+        // SAFETY: as above.
+        let _ = unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT) };
+    }
+    spawned
+}
+
 /// Capture, UI Automation, input and the process probe. `target` is the
 /// bound instance in Private mode; None for full screen.
 pub fn backends(target: Option<TargetBinding>, background: bool) -> Result<Backends, String> {

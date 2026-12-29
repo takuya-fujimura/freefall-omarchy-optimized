@@ -14,7 +14,7 @@ from freefall.server.dispatch import MAX_RECOVERIES, recoverable
 from brain_host import as_brain_host
 from test_background_recovery import planner, refuse
 from test_elements import client, payload
-from test_server import ack, send
+from test_server import ack, frame, send
 
 SLIDER = dict(n=1, role="slider", title="Volume", x=4, y=10, w=80, h=16)
 TOTAL = dict(n=1, role="field", title="Total", x=4, y=10, w=80, h=16)
@@ -31,11 +31,12 @@ STEPS = [
 ]
 
 
-def task(monkeypatch, turns, error, times=1):
+def task(monkeypatch, turns, error, times=1, moves=False):
     """The app takes every line, but it refuses the last line of the first turn, `times` times.
+    With `moves`, a changed frame follows each line the app takes (done needs a change, public #1297).
     Returns how the task ended and what the model read on each turn."""
     as_brain_host(monkeypatch, "windows")
-    seen, left = [], [times]
+    seen, left, seq = [], [times], [17]
     planner(monkeypatch, turns, seen)
 
     async def run():
@@ -53,6 +54,9 @@ def task(monkeypatch, turns, error, times=1):
                         await refuse(ws, line, error)
                     else:
                         await ack(ws, line)
+                        if moves:
+                            seq[0] += 1
+                            await ws.send(frame(seq=seq[0], color="black" if seq[0] % 2 else "white"))
                 elif e["type"] == "task.updated" and e["data"]["state"] in ("done", "stopped"):
                     return e["data"]["state"], [context for _, context in seen]
 
@@ -91,5 +95,5 @@ def test_control_drive_mode_is_unchanged():
 
 
 def test_control_nothing_refused(monkeypatch):
-    end, read = task(monkeypatch, [["press #1"], ['done "the volume is eight"']], NO_PRESS, times=0)
+    end, read = task(monkeypatch, [["press #1"], ['done "the volume is eight"']], NO_PRESS, times=0, moves=True)
     assert end == "done" and len(read) == 2 and "did not run" not in read[1]

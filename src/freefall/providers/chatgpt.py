@@ -158,10 +158,10 @@ def codex_error(prefix: str, err: Any, model: str | None) -> str:
         elif model == "":
             out += (
                 ' Freefall asked for no model, so Codex used the model in its own settings (the "model" line in'
-                " ~/.codex/config.toml). Remove that line or set a model your ChatGPT plan includes."
+                " config.toml). Remove that line or set a model your ChatGPT plan includes."
             )
         else:
-            out += ' Set the model to "default", and check the "model" line in ~/.codex/config.toml.'
+            out += ' Set the model to "default", and check the "model" line in the Codex config.toml file.'
     return out
 
 
@@ -720,7 +720,7 @@ def launch_argv(codex: str, run: Callable[..., Any] = _run) -> list[str]:
         if not _BARE_KEY.match(name):
             raise ProviderError(
                 f"cannot turn off the Codex MCP server {name!r} for Freefall; rename or disable "
-                "it in ~/.codex/config.toml"
+                "it in the Codex config.toml file"
             )
         argv += ["-c", f"mcp_servers.{name}.enabled=false"]
     return argv
@@ -758,7 +758,7 @@ async def verify_no_mcp(client: "CodexClient", disabled: set[str]) -> None:
             if name not in disabled or server.get("tools"):
                 raise ProviderError(
                     f"the Codex MCP server {name!r} is still on, so Freefall will not use this Codex. "
-                    "Disable it in ~/.codex/config.toml"
+                    "Disable it in the Codex config.toml file"
                 )
         cursor = page.get("nextCursor")
         if not cursor:
@@ -1100,6 +1100,11 @@ def build_input(messages: Sequence[Message], images: Sequence[Frame]) -> tuple[s
     return TOOL_PREAMBLE + system, items
 
 
+def _consume_interrupt_result(task: asyncio.Future) -> None:
+    if not task.cancelled():
+        task.exception()
+
+
 class ChatGPTProvider:
     """Plans with the user's ChatGPT plan through their own Codex CLI."""
 
@@ -1186,6 +1191,7 @@ class ChatGPTProvider:
         finished = False
         sent_lines = 0
         text: list[str] = []
+        message = None  # the agentMessage the last chat text belongs to
         # Each tool call runs once: Codex can deliver a call again (the same
         # callId), also after a retry (an `error` with willRetry), which
         # continues the reply rather than writing it again. The lines go out
@@ -1258,6 +1264,12 @@ class ChatGPTProvider:
                             f"Codex started a {kind} step, which Freefall does not allow; the step was stopped"
                         )
                 elif method == "item/agentMessage/delta":
+                    # Each message starts on a new line: joined to the one
+                    # before it, its first command would be lost.
+                    item = params.get("itemId")
+                    if text and None not in (item, message) and item != message:
+                        text.append("\n")
+                    message = item
                     text.append(str(params.get("delta") or ""))
                 elif method == "thread/tokenUsage/updated":
                     last = (params.get("tokenUsage") or {}).get("last") or {}
@@ -1298,7 +1310,7 @@ class ChatGPTProvider:
                     task = asyncio.ensure_future(
                         client.request("turn/interrupt", {"threadId": thread_id, "turnId": turn_id}, timeout=5)
                     )
-                    task.add_done_callback(lambda t: t.cancelled() or t.exception())
+                    task.add_done_callback(_consume_interrupt_result)
                 except RuntimeError:
                     pass  # the event loop is already shutting down
             self.timing.mark_done()

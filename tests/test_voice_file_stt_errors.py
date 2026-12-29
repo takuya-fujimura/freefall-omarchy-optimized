@@ -133,7 +133,7 @@ def test_failure_reasons_are_short_and_never_the_response_text(exc, reason):
 
 # ------------------------------------------------ more cases from public #251
 SPEECH = silence(0.3) + tone(1.0) + silence(0.8)
-TWO_UTTERANCES = silence(0.3) + tone(1.0) + silence(1.2) + tone(1.0) + silence(0.8)
+TWO_UTTERANCES = silence(0.3) + tone(1.0) + silence(2.0) + tone(1.0) + silence(0.8)  # past the adaptive end of speech
 
 
 def test_an_http_error_never_carries_the_key_or_the_response_body():

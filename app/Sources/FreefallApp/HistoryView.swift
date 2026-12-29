@@ -116,13 +116,13 @@ struct HistoryView: View {
     }
 
     /// What Copy log puts on the clipboard: one line per step and its time,
-    /// as history.json keeps them: a typed value only as its length
+    /// with the client's reason after a failed one (public #1297), as
+    /// history.json keeps them: a typed value only as its length
     /// (`type [typed 12 chars]`), also where a `done` or `say` line quotes
     /// it. Copied text is meant to be pasted into an issue or a chat, so it
     /// never carries what the task typed (public #2595).
     static func copyLog(_ t: TaskRecord) -> String {
-        t.persisted.steps.map { "\($0.line)\t\(String(format: "%.2f s", $0.totalMs / 1000))" }
-            .joined(separator: "\n")
+        Step.copyLog(t.persisted.steps)
     }
 
     func meta(_ t: TaskRecord, waited: Double) -> String {
@@ -160,7 +160,8 @@ struct HistoryView: View {
             Text("\(n)").font(T.mono).foregroundStyle(P.ink3).frame(width: 16, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
                 Text(s.line).font(T.mono).foregroundStyle(P.ink).lineLimit(1)
-                Text(s.text).font(T.caption).foregroundStyle(P.ink3).lineLimit(1)
+                Text(s.text).font(T.caption).foregroundStyle(s.ok ? P.ink3 : P.cutaway).lineLimit(1)
+                    .help(s.error ?? s.text)  // the client's whole reason for a failed step
             }
             .frame(width: 170, alignment: .leading)
             Image(systemName: s.ok ? "checkmark" : "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(s.ok ? P.canopy : P.cutaway)

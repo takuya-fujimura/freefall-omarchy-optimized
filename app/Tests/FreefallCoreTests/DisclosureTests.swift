@@ -360,6 +360,89 @@ import Testing
             == ["the Ollama server at gpu-box.lan"])
     }
 
+    /// What the app shows for a connected brain's planner and safety check,
+    /// as AppState passes them (screenSpecs with the brain's screen_local).
+    private func connected(_ provider: String, _ decider: String = "local", screenLocal: Bool?,
+                           appProvider: String = "Local", model: String? = nil,
+                           baseURL: @escaping (String) -> String? = { _ in nil }) -> [String] {
+        Disclosure.recipients(provider: appProvider, model: model, liveProvider: nil, openAIKey: false,
+                              localBaseURL: baseURL("ollama"),
+                              brainSpecs: [provider, decider], baseURL: baseURL,
+                              screenSpecs: [provider, decider], screenLocal: screenLocal)
+    }
+
+    /// The brain was started with FREEFALL_OLLAMA_BASE_URL set to a
+    /// remote https host the app does not see: it reports screen_local false.
+    @Test func aRemoteOllamaOnlyTheBrainKnowsIsNotThisMac() {
+        let r = connected("ollama:qwen2.5vl:7b", screenLocal: false)
+        #expect(r == ["the Ollama server set in the brain's config"])
+        #expect(!Disclosure.firstRun(recipients: r).contains("this Mac only"))
+        // The app reads a loopback address, the brain another one.
+        #expect(connected("ollama:qwen2.5vl:7b", screenLocal: false, baseURL: { _ in "http://127.0.0.1:11434" })
+            == ["the Ollama server set in the brain's config"])
+        // The app sees the remote address too: named by its host.
+        #expect(connected("ollama:qwen2.5vl:7b", screenLocal: false, baseURL: { _ in "https://ollama.example.com" })
+            == ["the Ollama server at ollama.example.com"])
+    }
+
+    /// `base_urls.vllm` in the brain's config file points the safety check
+    /// at a remote host.
+    @Test func aRemoteBaseURLsEntryForTheSafetyCheckIsNamed() {
+        #expect(connected("ollama:qwen2.5vl:7b", "structured:vllm:qwen", screenLocal: false)
+            == ["the Ollama server set in the brain's config", "the vLLM server set in the brain's config"])
+    }
+
+    @Test func anOllamaCloudTagLeavesTheMacWhateverTheAddress() {
+        let lo: (String) -> String? = { _ in "http://127.0.0.1:11434" }
+        // Even a brain that says the screen stays (an older or wrong one).
+        #expect(connected("ollama:gemma4:cloud", screenLocal: true, baseURL: lo) == ["Ollama's cloud (gemma4:cloud)"])
+        for spec in ["ollama:qwen3-vl:235b-cloud", "ollama:Qwen3-VL:235B-Cloud", "openai-compatible:gemma4:cloud",
+                     "structured:ollama:gemma4:cloud"] {
+            #expect(Disclosure.screenRecipient(spec: spec, baseURL: lo, screenLocal: true)?.hasPrefix("Ollama's cloud (") == true,
+                    "\(spec)")
+        }
+        #expect(Disclosure.screenRecipient(spec: "ollama:cloud-vl:7b", baseURL: lo, screenLocal: true) == nil)
+        // The app's own Local model set to a cloud tag, before any brain reports.
+        let local = Disclosure.recipients(provider: "Local", model: "gemma4:cloud", liveProvider: nil, openAIKey: false,
+                                          localBaseURL: "http://127.0.0.1:11434")
+        #expect(local == ["Ollama's cloud (gemma4:cloud)"])
+        #expect(Disclosure.notesRecipient(provider: "Local", model: "gpt-oss:120b-cloud", localBaseURL: nil)
+            == "Ollama's cloud (gpt-oss:120b-cloud)")
+    }
+
+    @Test func aMissingOrGarbledScreenLocalIsNotThisMac() throws {
+        #expect(connected("ollama:qwen2.5vl:7b", screenLocal: nil) == ["the Ollama server set in the brain's config"])
+        let old = try JSONDecoder().decode(SessionCreated.self, from: Data(#"{"session":"s","provider":"ollama:x"}"#.utf8))
+        #expect(old.screen_local == nil)
+        // A garbled value fails the whole message: no session, nothing labelled "this Mac".
+        #expect(throws: (any Error).self) {
+            try JSONDecoder().decode(SessionCreated.self, from: Data(#"{"session":"s","screen_local":"true"}"#.utf8))
+        }
+    }
+
+    @Test func aRealLocalOllamaStillStaysOnThisMac() {
+        for url in [nil, "http://127.0.0.1:11434", "http://[::1]:11434", "http://localhost:11434/v1"] {
+            let r = connected("ollama:qwen2.5vl:7b", "structured:ollama:qwen2.5vl:7b", screenLocal: true,
+                              baseURL: { _ in url })
+            #expect(r.isEmpty, "\(String(describing: url))")
+        }
+    }
+
+    /// Accepting while everything stayed on this Mac does not cover a brain
+    /// whose screen now goes elsewhere: the disclosure asks again.
+    @Test func aLocalAcceptanceDoesNotCoverARemoteDestination() {
+        var consent = Disclosure.Consent()
+        let local = connected("ollama:qwen2.5vl:7b", screenLocal: true)
+        #expect(local.isEmpty)
+        consent.accept(local)
+        #expect(consent.covers(local))
+        for r in [connected("ollama:qwen2.5vl:7b", screenLocal: false), connected("ollama:qwen2.5vl:7b", screenLocal: nil),
+                  connected("ollama:gemma4:cloud", screenLocal: true)] {
+            #expect(!consent.covers(r), "\(r)")
+            #expect(Disclosure.newRecipientsLine(consent.unaccepted(r)) != nil)
+        }
+    }
+
     @Test func geminiDeciderNamesGoogle() {
         // A Gemini Decision safety check gets the action, the task and the newest frame.
         #expect(Disclosure.recipients(provider: "Anthropic", liveProvider: nil, openAIKey: false,
@@ -384,6 +467,60 @@ import Testing
                                                       decider: "gemini-decision")))
     }
 
+    @Test func aSplitDeciderNamesBothHalvesAndLiquid() {
+        // split:<done check>|<other>: both halves get the screen, so both companies are named.
+        let split = "split:liquid:d1.3-ultra|structured:openrouter:openai/gpt-6-luna"
+        #expect(Disclosure.halves(split) == ["liquid:d1.3-ultra", "structured:openrouter:openai/gpt-6-luna"])
+        #expect(Disclosure.halves("structured:openrouter:openai/gpt-6-luna") == ["structured:openrouter:openai/gpt-6-luna"])
+        #expect(Disclosure.halves(nil) == [])
+        #expect(Disclosure.deciderCompany("liquid:d1.3-ultra") == "Liquid AI")
+        #expect(Disclosure.recipient(spec: "liquid:d1.3-ultra") == "Liquid AI")
+        // As the brain reports it (session.created.decider) and as the config file names it.
+        #expect(Disclosure.recipients(provider: "OpenRouter", liveProvider: nil, openAIKey: false,
+                                      brainSpecs: ["openrouter:anthropic/claude-haiku-5.5", split])
+            == ["OpenRouter", "OpenRouter (Anthropic model)", "Liquid AI", "OpenRouter (OpenAI model)"])
+        #expect(Disclosure.recipients(provider: "OpenRouter", liveProvider: nil, openAIKey: false, decider: split)
+            == ["OpenRouter", "Liquid AI"])
+        // A half this list does not know is named by its own id, never left out.
+        #expect(Disclosure.recipients(provider: "OpenRouter", liveProvider: nil, openAIKey: false,
+                                      brainSpecs: ["split:liquid:d1.3-ultra|mystery:m1"]) == ["OpenRouter", "Liquid AI", "mystery"])
+        // The disclosure text names every recipient.
+        #expect(Disclosure.firstRun(provider: "OpenRouter", model: nil, liveProvider: "gemini-live:gemini-4-live", liveOn: false,
+                                    openAIKey: false, decider: split).contains("to OpenRouter and Liquid AI"))
+        // Never a made-up "split" company: the session start waits on these names.
+        #expect(!Disclosure.recipients(provider: "OpenRouter", liveProvider: nil, openAIKey: false, brainSpecs: [split])
+            .contains("split"))
+        // Accepted every name the split reports (the routed half is named with its model's company):
+        // the brain's session is covered; without Liquid AI it asks first.
+        let both = Disclosure.Consent(accepted: ["OpenRouter", "OpenRouter (OpenAI model)", "Liquid AI"])
+        #expect(both.covers(Disclosure.recipients(provider: "OpenRouter", liveProvider: nil, openAIKey: false,
+                                                  brainSpecs: [split])))
+        #expect(!Disclosure.Consent(accepted: ["OpenRouter", "OpenRouter (OpenAI model)"]).covers(
+            Disclosure.recipients(provider: "OpenRouter", liveProvider: nil, openAIKey: false, brainSpecs: [split])))
+    }
+
+    @Test func aSplitScreenSpecNamesBothHalvesAndNeverSplit() {
+        // The jobs that get the screen, as session.created reports them: the split
+        // decider there is its two halves, each named once. The consent sheet read
+        // "New since you last agreed: split." and the session never started.
+        let planner = "openrouter:anthropic/claude-haiku-5.5"
+        let split = "split:liquid:d1.3-ultra|structured:openrouter:openai/gpt-6-luna"
+        let both = Disclosure.recipients(provider: "OpenRouter", liveProvider: nil, openAIKey: false,
+                                         brainSpecs: [planner, split], screenSpecs: [planner, split], screenLocal: false)
+        #expect(both == ["OpenRouter", "OpenRouter (Anthropic model)", "Liquid AI", "OpenRouter (OpenAI model)"])
+        #expect(!both.contains("split"))
+        #expect(Set(both).count == both.count)
+        // The screen specs alone name both providers too.
+        let screenOnly = Disclosure.recipients(provider: "OpenRouter", liveProvider: nil, openAIKey: false,
+                                               screenSpecs: [split], screenLocal: false)
+        #expect(screenOnly == ["OpenRouter", "Liquid AI", "OpenRouter (OpenAI model)"])
+        #expect(!screenOnly.contains("split"))
+        // Accepted those names: the session is covered, nothing new to agree to.
+        let consent = Disclosure.Consent(accepted: ["OpenRouter", "OpenRouter (Anthropic model)", "Liquid AI",
+                                                    "OpenRouter (OpenAI model)"])
+        #expect(consent.covers(both))
+    }
+
     @Test func deciderSpecComesFromTheEnvironmentThenTheConfigFile() {
         let toml = """
             provider = "anthropic:claude-haiku-5-5"
@@ -400,5 +537,18 @@ import Testing
             == "http://gpu:11434/v1")
         #expect(Disclosure.baseURL(vendor: "ollama", env: [:], configText: "base_urls.ollama = \"http://a/v1\"\n")
             == "http://a/v1")
+    }
+
+    @Test func consentSheetNamesDefaultGPT61TerraAndScreenSharingDefaults() {
+        #expect(Disclosure.plannerModelLine(provider: "OpenRouter", model: nil)
+            == "Model: GPT-6.1 Terra (openai/gpt-6.1-terra) via OpenRouter.")
+        #expect(Disclosure.plannerModelLine(provider: "OpenAI", model: nil)
+            == "Model: GPT-6.1 Terra (gpt-6.1-terra) via OpenAI.")
+        #expect(Disclosure.plannerModelLine(provider: "Anthropic", model: "claude-opus-5-6")
+            == "Model: claude-opus-5-6 via Anthropic.")
+        #expect(Disclosure.plannerModelLine(provider: "Demo", model: "demo").contains("no frames are sent"))
+        #expect(Disclosure.privateModeHint.contains("Full screen is shared by default"))
+        #expect(Disclosure.privateModeHint.contains("live menu-bar indicator"))
+        #expect(Disclosure.privateModeHint.contains("Private mode (opt-in)"))
     }
 }

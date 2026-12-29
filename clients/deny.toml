@@ -19,6 +19,13 @@ ignore = [
   { id = "RUSTSEC-2026-0370", reason = "zvariant: folded into zbus 6; we pin zbus =5.13.2 until the move" },
   { id = "RUSTSEC-2026-0371", reason = "zbus_names: folded into zbus 6; we pin zbus =5.13.2 until the move" },
   { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: folded into zbus 6; we pin zbus =5.13.2 until the move" },
+  # A message with an unknown header field stops zbus < 6.9.0 reading the
+  # connection. Fixed only in 6.9.0, and zbus 6 removed the blocking API the
+  # Linux client is written against, so the fix is the zbus 6 move.
+  # Risk here: only a process running as the same user, on the session bus or
+  # the AT-SPI bus, can drop the client's connection; the client never uses the
+  # system bus. Delete with the zbus 6 move.
+  { id = "RUSTSEC-2026-0724", reason = "zbus <6.9.0 unknown header field: only a same-user process on the session or AT-SPI bus can drop the connection, never the system bus; remove with the zbus 6 move" },
 ]
 
 [licenses]

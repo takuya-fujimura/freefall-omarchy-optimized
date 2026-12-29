@@ -2,8 +2,9 @@
 
     python3 scripts/ci/check_msi.py tables <Freefall-x.y.z-x64.msi>
     python3 scripts/ci/check_msi.py imports <freefall-windows.exe>
+    python3 scripts/ci/check_msi.py launchers <freefall.exe> [<freefall-brain.exe> ...]
 
-The v0.2.0 MSI installed no launcher (no freefall.cmd, no bin\\freefall-brain.cmd),
+The v0.2.0 MSI installed no launcher (no freefall.cmd, no freefall-brain on PATH),
 no Start menu entry, and showed no setup pages: a progress bar that closed
 with no last page, so to a new user the install looked like it had stopped
 (public #1440, #1462). Its client also needed the Visual C++ runtime, which a
@@ -23,10 +24,18 @@ On Windows it reads the MSI through msi.dll; elsewhere through msiinfo
 `imports` reads the client's PE import tables and fails when it needs a
 Visual C++ runtime DLL (vcruntime, msvcp, ...), which only ships with
 Windows as a separately installed redistributable.
+
+`launchers` checks that bin\\freefall.exe and bin\\freefall-brain.exe are pip's
+console-script launcher from the pip pinned in
+clients/windows/packaging/build-pip-lock.txt: the distlib t64.exe that pip
+vendors, byte for byte (its SHA-256 below), then a `#!` line naming the
+bundled Python relative to the launcher, then the zip. A launcher from another
+pip, or a changed one, fails the build.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 import shutil
 import struct
@@ -38,13 +47,17 @@ UPGRADE_CODE = "{8CE23E8A-4ACA-422D-93C7-FC73103F1D20}"
 # Paths under the install folder, compared without case.
 REQUIRED_FILES = (
     "freefall.cmd",
-    "freefall-brain.cmd",
     "bin\\freefall.exe",
-    "bin\\freefall-brain.cmd",
+    "bin\\freefall-brain.exe",
     "bin\\freefall-windows.exe",
     "brain\\python\\python.exe",
     "LICENSE.txt",
 )
+# pip 26.3.1's pip/_vendor/distlib/t64.exe (build-pip-lock.txt): its size and
+# SHA-256. Bump with the pip pin.
+LAUNCHER_STUB_SIZE = 108032
+LAUNCHER_STUB_SHA256 = "81a618f21cb87db9076134e70388b6e9cb7c2106739011b6a51772d22cae06b7"
+LAUNCHER_SHEBANG = b'#!"<launcher_dir>\\..\\brain\\python\\python.exe" -I -B\n'
 # WixUI_Minimal: the license page first, then progress, then the last page.
 REQUIRED_DIALOGS = ("WelcomeEulaDlg", "ProgressDlg", "ExitDialog")
 # The tables the check reads. Only these are read: others, such as WixUI's
@@ -288,7 +301,31 @@ def runtime_imports(data: bytes) -> list[str]:
     return [n for n in pe_imports(data) if VC_RUNTIME.match(n)]
 
 
+def launcher_problems(data: bytes) -> list[str]:
+    """Why `data` is not the pinned pip's launcher for the bundled Python, or []."""
+    stub = data[:LAUNCHER_STUB_SIZE]
+    if hashlib.sha256(stub).hexdigest() != LAUNCHER_STUB_SHA256:
+        return ["its launcher part is not the t64.exe of the pip pinned in build-pip-lock.txt"]
+    rest = data[LAUNCHER_STUB_SIZE:]
+    if not rest.startswith(LAUNCHER_SHEBANG):
+        return [f"its #! line is not {LAUNCHER_SHEBANG!r}: {rest[:80]!r}"]
+    if not rest[len(LAUNCHER_SHEBANG) :].startswith(b"PK\x03\x04"):
+        return ["no zip right after its #! line"]
+    return []
+
+
 def main(argv: list[str]) -> int:
+    if len(argv) >= 3 and argv[1] == "launchers":
+        bad = 0
+        for name in argv[2:]:
+            target = Path(name)
+            found = launcher_problems(target.read_bytes())
+            for p in found:
+                print(f"{target.name}: {p}", file=sys.stderr)
+            if not found:
+                print(f"{target.name}: the pinned pip's launcher for the bundled Python")
+            bad += bool(found)
+        return 1 if bad else 0
     if len(argv) != 3 or argv[1] not in ("tables", "imports"):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2

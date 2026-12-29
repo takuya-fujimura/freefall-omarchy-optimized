@@ -180,6 +180,28 @@ import Testing
         #expect(fieldFocus(item, field, window: [ObjectIdentifier(item): win2, ObjectIdentifier(field): win]) == .blocked)
     }
 
+    /// Case mail-005: the body of a draft behind another draft. Only two
+    /// standard windows that both read and differ count as behind.
+    @Test func aFieldInAStandardWindowBehindTheFocusedOneIsBehind() {
+        func behind(_ fw: Node?, _ kw: Node?) -> Bool {
+            FocusGuard<Int>.inWindowBehind(fieldWindow: fw, focusedWindow: kw, role: { $0.role }, subrole: { $0.subrole },
+                                           same: { $0 === $1 })
+        }
+        let app = Node("AXApplication")
+        let front = Node("AXWindow", subrole: "AXStandardWindow", parent: app)
+        let back = Node("AXWindow", subrole: "AXStandardWindow", parent: app)
+        #expect(behind(back, front))
+        #expect(!behind(front, front))
+        // Unread: no evidence.
+        #expect(!behind(nil, front) && !behind(back, nil))
+        // A dialog, floating panel or sheet is not judged here.
+        let dialog = Node("AXWindow", subrole: "AXDialog", parent: app)
+        let panel = Node("AXWindow", subrole: "AXFloatingWindow", parent: app)
+        let sheet = Node("AXSheet", parent: front)
+        #expect(!behind(dialog, front) && !behind(front, dialog))
+        #expect(!behind(panel, front) && !behind(sheet, front))
+    }
+
     /// A web field deeper than the walk goes: its window stands in.
     @Test func aFieldTooDeepForTheWalkUsesItsWindow() {
         let app = Node("AXApplication")

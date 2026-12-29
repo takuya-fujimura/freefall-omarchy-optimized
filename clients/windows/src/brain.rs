@@ -37,12 +37,12 @@ pub fn bundled_python(exe: &Path) -> Option<PathBuf> {
     python.is_file().then_some(python)
 }
 
-/// The brain command `freefall-brain.cmd` runs, on `addr`.
+/// The brain command `freefall-brain` (bin\freefall-brain.exe) runs, on `addr`.
 /// `token`: the owner token the brain proves to this client.
 pub fn command(python: &Path, addr: SocketAddr, token: &str) -> Command {
     let mut cmd = Command::new(python);
     // -I: isolated, so user site-packages, PYTHONPATH and PYTHONUSERBASE
-    // cannot load code into the brain (as freefall-brain.cmd).
+    // cannot load code into the brain (as freefall-brain).
     cmd.args(["-I", "-B", "-m", "freefall.cli", "serve", "--host"])
         .arg(addr.ip().to_string())
         .arg("--port")
@@ -306,9 +306,9 @@ pub fn ensure_with(url: &str, exe: &Path, wait: Duration, launcher: Option<Strin
 
 /// The hint added to "cannot reach the brain" when this client did not
 /// start one (no bundled brain next to it, or a brain that stopped).
-pub const START_HINT: &str = "Start the brain first: run freefall-brain.cmd in another terminal and leave it open, \
+pub const START_HINT: &str = "Start the brain first: run freefall-brain in another terminal and leave it open, \
      or start Freefall from the Start menu. If you pass --brain with another port, give the brain the same port \
-     (freefall-brain.cmd --port N).";
+     (freefall-brain --port N).";
 
 #[cfg(test)]
 mod tests {

@@ -1,6 +1,6 @@
 {
   "id": "safari-005-new-tab",
-  "goal": "Open a new tab with Command T and go to the news page of the test site",
+  "goal": "Open a new tab with Command T and go to the news page of the test site at 127.0.0.1:8080",
   "app": "Safari",
   "tags": [
     "safari",

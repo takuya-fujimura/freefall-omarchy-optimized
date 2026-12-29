@@ -80,6 +80,29 @@ import Testing
         #expect(box.frames.isEmpty && !c.snapshotPending)
     }
 
+    /// A changed element table asks for a frame captured after its read: it
+    /// goes out at once, even when the picture is the same and the last frame
+    /// was just sent, dated no earlier than the request.
+    @Test func aFrameAskedForAfterATableReadGoesOutAtOnce() throws {
+        let (c, box) = try capturer(quiet: 0)
+        c.lastCallback = c.clock.now()  // the stream is calling back
+        c.lastSent = c.clock.now()  // and a frame just went out
+        let before = c.clock.now()
+        c.frameSoon()
+        drain(c); drain(c)
+        #expect(box.asked == 1)
+        let frame = try #require(box.frames.first)
+        let captured = try #require(frame.captured)
+        #expect(captured >= before && captured <= frame.ts)
+        #expect(!c.forceEmit && !c.snapshotPending)
+        // A stopped capture asks for nothing.
+        let (s, sbox) = try capturer(quiet: 0)
+        s.stop()
+        s.frameSoon()
+        drain(s); drain(s)
+        #expect(sbox.asked == 0 && sbox.frames.isEmpty)
+    }
+
     /// The system stopped the stream: its silence is not a quiet screen.
     @Test func aStreamTheSystemStoppedIsNoLongerWatched() throws {
         let (c, _) = try capturer(quiet: 0)

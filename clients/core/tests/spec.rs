@@ -203,6 +203,7 @@ fn client_payloads_fit_the_spec() {
                 n: None,
                 ..els[0].clone()
             }]),
+            read_t: Some(3.5),
         },
     );
     keys_fit(
@@ -210,8 +211,9 @@ fn client_payloads_fit_the_spec() {
         "AXResult",
         &AxResult {
             query_id: "q".into(),
-            app: None,
+            app: Some("FixtureApp".into()),
             elements: els,
+            windows: Some(vec![[0, 0, 10, 10]]),
             frame: Some([10, 10]),
         },
     );

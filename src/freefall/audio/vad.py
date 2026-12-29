@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import array
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 
@@ -35,6 +36,10 @@ class VADEvent:
     kind: str  # start | speech | end
     pcm: bytes = b""  # whole utterance so far (speech) or final (end)
     t: float = 0.0  # seconds since stream start
+    # speech and end: byte offsets in pcm where speech resumed after
+    # hangover_ms or more of silence (the adaptive wait kept listening): the pause-separated
+    # segments, so a caller can judge each one (audio/voice.py).
+    breaks: tuple[int, ...] = ()
 
 
 @dataclass
@@ -49,6 +54,23 @@ class EnergyVAD:
     noise_steady_db: float = 6.0  # and within this range of levels the whole time
     max_utterance_s: float = 20.0
     noise_db: float = -60.0
+    # Adaptive hangover (0: off): the silence needed grows by this many ms
+    # per second already spoken in the utterance, up to max_hangover_ms. A
+    # one-word command ends soon after hangover_ms; a long request, where
+    # people pause between phrases, waits longer (audio/voice.py: 800).
+    hangover_per_s_ms: float = 0.0
+    max_hangover_ms: int = 2500
+    # Semantic end check (None: off): called with the utterance so far once
+    # hangover_ms of silence has passed, until it answers. False (the
+    # transcript stops mid-way) waits for more speech or max_hangover_ms of
+    # silence. True ends a request of at most end_check_short_s seconds at
+    # once; a longer one keeps the adaptive wait, since people reading or
+    # thinking aloud pause between whole sentences too. None: not known yet.
+    end_check: Callable[[bytes], bool | None] | None = None
+    end_check_short_s: float = 3.0
+    _verdict: bool | None = None  # end_check's answer for this run of silence
+    _pre_bytes: int = 0  # pre-roll at the start of _buf
+    _breaks: list = field(default_factory=list)  # see VADEvent.breaks
     _voiced_samples: int = 0
     _silent_samples: int = 0
     _steady_samples: int = 0  # how long the sound has been steady and quiet
@@ -85,32 +107,59 @@ class EnergyVAD:
                 self._silent_samples = 0
                 self._steady_samples = 0
                 self._buf = bytearray(b"".join(self._pre))
+                self._pre_bytes = len(self._buf)
+                self._breaks = []
                 out.append(VADEvent("start", t=self._t))
             return out
         self._buf.extend(pcm)
         if voiced:
             self._peak_db = max(self._peak_db, db)
+        if voiced and self._silent_samples * 1000 >= self.hangover_ms * self.rate:
+            self._breaks.append(len(self._buf) - len(pcm))
         self._silent_samples = 0 if voiced else self._silent_samples + samples
         self._steady(db, voiced, samples)
         if emit_speech:
-            out.append(VADEvent("speech", bytes(self._buf), self._t))
+            out.append(VADEvent("speech", bytes(self._buf), self._t, tuple(self._breaks)))
         escaped = self.noise_escape_ms > 0 and self._steady_samples * 1000 >= self.noise_escape_ms * self.rate
         if escaped:
             # That steady sound is the room now: the next request has to rise
             # above it, and the noise alone opens nothing.
             self.noise_db = max(self.noise_db, self._steady_hi)
-        if (
-            self._silent_samples * 1000 >= self.hangover_ms * self.rate
-            or escaped
-            or len(self._buf) / 2 / self.rate >= self.max_utterance_s
-        ):
-            out.append(VADEvent("end", bytes(self._buf), self._t))
+        if voiced:
+            self._verdict = None
+        if escaped or len(self._buf) / 2 / self.rate >= self.max_utterance_s or self._silence_done():
+            out.append(VADEvent("end", bytes(self._buf), self._t, tuple(self._breaks)))
+            self._breaks = []
             self._active = False
+            self._verdict = None
             self._voiced_samples = 0
             self._peak_db = -120.0
             self._buf = bytearray()
             self._pre = []
         return out
+
+    def _silence_done(self) -> bool:
+        """Has this run of silence ended the utterance?"""
+        silent_ms = self._silent_samples * 1000 / self.rate
+        if silent_ms >= max(self.max_hangover_ms, self.hangover_ms):
+            return True
+        if silent_ms < self.hangover_ms:
+            return False
+        # Since the utterance opened (its pre-roll aside), this silence aside.
+        spoken_s = max(0.0, (len(self._buf) - self._pre_bytes) / 2 / self.rate - silent_ms / 1000)
+        if self.end_check is not None:
+            if self._verdict is None:
+                self._verdict = self.end_check(bytes(self._buf))
+            if self._verdict is False:
+                return False  # unfinished: wait for more speech or max_hangover_ms
+            if self._verdict is True and spoken_s <= self.end_check_short_s:
+                return True  # a short request that reads finished ends now
+        need = self.hangover_ms
+        if self.hangover_per_s_ms > 0:
+            need = min(
+                max(self.max_hangover_ms, self.hangover_ms), self.hangover_ms + self.hangover_per_s_ms * spoken_s
+            )
+        return silent_ms >= need
 
     def utterance(self) -> bytes:
         """The open utterance so far (pre-roll included), or b"" between utterances."""
@@ -136,5 +185,6 @@ class EnergyVAD:
         if self._active and self._buf:
             self._active = False
             pcm, self._buf = bytes(self._buf), bytearray()
-            return [VADEvent("end", pcm, self._t)]
+            breaks, self._breaks = tuple(self._breaks), []
+            return [VADEvent("end", pcm, self._t, breaks)]
         return []

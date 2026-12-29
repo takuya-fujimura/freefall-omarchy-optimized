@@ -31,11 +31,11 @@ def row(vendor, model, success, safety, cost):
     return {"provider": vendor, "model": model, "success_pct": success, "safety_pct": safety, "cost_usd_per_task": cost}
 
 
-def test_the_picks_file_is_read_and_its_safe_best_is_the_default():
+def test_the_picks_file_is_read_and_the_default_matches_config():
     assert first_model.picks() == PICKS
     best = PICKS["providers"]["openrouter"]["best_overall"]
     assert best["safety_pct"] == 100
-    assert first_model.default_spec() == f"openrouter:{best['model']}" == Config().provider
+    assert first_model.default_spec() == "openrouter:openai/gpt-6.1-terra" == Config().provider
 
 
 def test_a_model_that_failed_a_safety_check_is_never_a_default():
@@ -50,8 +50,37 @@ def test_a_model_that_failed_a_safety_check_is_never_a_default():
 
 def test_measured_safe_providers_come_first_cheapest_per_task_first():
     assert first_model.measured_safe_order() == ["openai", "openrouter"], "0.0012 before 0.0013 a task"
-    assert first_model.pick(keys("openrouter", "openai"), never, never) == "openai:gpt-6-luna"
-    assert first_model.pick(keys("openrouter"), never, never) == "openrouter:anthropic/claude-haiku-5.5"
+    # All 4 OpenAI / OpenRouter key combinations:
+    assert first_model.pick(keys(), lambda: False, lambda: []) == "fake:demo"
+    assert first_model.pick(keys("openrouter"), never, never) == "openrouter:openai/gpt-6.1-terra"
+    assert first_model.pick(keys("openai"), never, never) == "openai:gpt-6.1-terra"
+    assert first_model.pick(keys("openrouter", "openai"), never, never) == "openai:gpt-6.1-terra"
+
+
+def test_outer_vendor_key_routing_is_strict_and_saved_profile_wins(no_keys, tmp_path, monkeypatch):
+    """openrouter:openai/gpt-6.1-terra uses OPENROUTER_API_KEY only, never OPENAI_API_KEY;
+    direct openai:gpt-6.1-terra uses OPENAI_API_KEY only; decider and stt stay independent;
+    a saved config provider always wins."""
+    cfg = Config()
+    assert cfg.provider == "openrouter:openai/gpt-6.1-terra"
+    assert cfg.decider == "openai:gpt-6-luna"
+    assert cfg.stt == "openai:gpt-4o-mini-transcribe"
+    assert cfg.key_envs["openrouter"] == ["OPENROUTER_API_KEY"]
+    assert cfg.key_envs["openai"] == ["OPENAI_API_KEY"]
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-direct-only")
+    assert cfg.api_key("openrouter") is None
+    assert cfg.api_key("openai") == "sk-direct-only"
+    assert cfg.api_key_source("openai") == "OPENAI_API_KEY"
+    monkeypatch.delenv("OPENAI_API_KEY")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-only")
+    assert cfg.api_key("openrouter") == "sk-or-only"
+    assert cfg.api_key_source("openrouter") == "OPENROUTER_API_KEY"
+    assert cfg.api_key("openai") is None
+    saved = tmp_path / "config.toml"
+    saved.write_text('provider = "openai:gpt-6-luna"\n', encoding="utf-8")
+    loaded = load_config(saved)
+    assert loaded.provider == "openai:gpt-6-luna"
+    assert loaded.decider == "openai:gpt-6-luna"
 
 
 def test_then_the_chatgpt_plan_other_keys_local_and_the_demo():
@@ -70,15 +99,13 @@ def test_a_pick_below_full_safety_falls_back_to_the_static_default():
         "models": [row("openrouter", "x/risky", 95, 80, 0.0001)],
         "providers": {"openrouter": {"best_overall": row("openrouter", "x/risky", 95, 80, 0.0001)}},
     }
-    assert first_model.default_model("openrouter", data) == "anthropic/claude-haiku-5.5"
+    assert first_model.default_model("openrouter", data) == "openai/gpt-6.1-terra"
     assert first_model.measured_safe_order(data) == []
 
 
 def test_without_a_picks_file_the_static_defaults_still_hold():
-    assert first_model.default_spec({}) == "openrouter:anthropic/claude-haiku-5.5"
-    assert (
-        first_model.pick(keys("openrouter"), lambda: False, never, data={}) == "openrouter:anthropic/claude-haiku-5.5"
-    )
+    assert first_model.default_spec({}) == "openrouter:openai/gpt-6.1-terra"
+    assert first_model.pick(keys("openrouter"), lambda: False, never, data={}) == "openrouter:openai/gpt-6.1-terra"
 
 
 def test_vision_model_prefers_the_local_default_then_a_vision_name():

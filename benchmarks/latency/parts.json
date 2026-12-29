@@ -5,7 +5,7 @@
   {
    "part": "hotkey-overlay",
    "metric": "hotkey press to overlay shown",
-   "command": "no host harness: suite macOS VM (app window and key press)",
+   "command": "no host harness: suite macOS VM (app window and key press); test Mac run in docs/hotkey-overlay-run.md",
    "baseline": {},
    "approaches": [
     {
@@ -13,29 +13,81 @@
      "source": "ours",
      "commit": "c1aa77411d52274ff4480726682ba4e5be69cb35",
      "ref": "v0.3.1",
-     "p50_ms": null,
-     "p95_ms": null,
-     "accuracy": null,
-     "numbers": {},
-     "command": "python3 scripts/latency_bench.py --baseline v0.3.1 (part hotkey-overlay)"
+     "measured_at": "a056227f953a713cc46cc1d1979bcb56b6219de0 (main; same press path as v0.3.1: microphone start, then Listening)",
+     "p50_ms": 3000.0,
+     "p95_ms": 3000.0,
+     "p50_is": "a lower bound, not a measured p50: the probe's 3000 ms timeout. Nothing was drawn in the pill area within 3 s of any press, 0/20 in both legs",
+     "accuracy": "shown 0/20 and 0/20 (within 3 s); Esc twice changed 2/20",
+     "run_on": "test Mac",
+     "hardware": "test Mac: macOS 26.6.2 VM, no audio input",
+     "test_mac": {
+      "legs": "main-1, drawn-first-1, drawn-first-2, main-2; 20 presses each",
+      "main-1": {"shown": "0/20", "p50_ms": null, "p95_ms": null},
+      "main-2": {"shown": "0/20", "p50_ms": null, "p95_ms": null},
+      "esc_twice_changed": "2/20",
+      "results": "per-run files kept on the test Mac"
+     },
+     "numbers": {
+      "host_code_timing": {
+       "kind": "unit test code timing on the host, stub microphone that takes 40 ms to start; no window, no key press, not press to overlay shown",
+       "press_to_drawn_p50_ms": 51.32,
+       "press_to_drawn_p95_ms": 59.77,
+       "runs": 20,
+       "note": "the frame is drawn when the handler returns, after the microphone starts"
+      }
+     },
+     "command": "swift app/scripts/hotkey_overlay_probe.swift --runs 20 --label main --out .scratch/hotkey-overlay-main.json (test Mac, docs/hotkey-overlay-run.md); host code timing: app/scripts/test.sh --filter talkKeyPressToDrawn with AppState.swift from this commit"
     },
     {
      "name": "overlay panel created at launch and kept ordered in, only its content changes on the press",
      "source": "ours",
-     "p50_ms": null,
-     "p95_ms": null,
-     "accuracy": null
+     "p50_ms": 3000.0,
+     "p95_ms": 3000.0,
+     "p50_is": "approach 1's numbers: the same build (a056227f), so the same lower bound",
+     "accuracy": "shown 0/20 and 0/20 (within 3 s); Esc twice changed 2/20",
+     "run_on": "test Mac",
+     "hardware": "test Mac: macOS 26.6.2 VM, no audio input",
+     "same_as": 1,
+     "note": "already today's code: OverlayController.show() at launch orders every panel in once and the press only changes BuddyModel.state, so there is nothing to build or measure apart from approach 1"
     },
     {
      "name": "key-down handled on the event tap thread, UI update posted at once",
      "source": "ours",
-     "p50_ms": null,
-     "p95_ms": null,
-     "accuracy": null
+     "built_as": "UI update posted at once: Listening set and drawn (OverlayController.drawNow) before the microphone lookup, start and status file; the handler stays on the main thread, where the Carbon hotkey already calls it with no hop (a tap-thread handler would still hop to the main thread to change the overlay)",
+     "commit": "2766e445a28ed9d751a7bebd1df0e0c8c05aa620",
+     "ref": "branch hotkey-overlay-at-once",
+     "measured_at": "00e3a64270765bd10383ee4a02dea489f0cf17a9",
+     "p50_ms": 96.6,
+     "p95_ms": 100.4,
+     "p50_is": "the slower of the two legs (drawn-first-2); drawn-first-1 was 93.2 / 97.1",
+     "accuracy": "shown 20/20 and 20/20; Esc twice changed 20/20",
+     "run_on": "test Mac",
+     "hardware": "test Mac: macOS 26.6.2 VM, no audio input",
+     "test_mac": {
+      "legs": "main-1, drawn-first-1, drawn-first-2, main-2; 20 presses each",
+      "drawn-first-1": {"shown": "20/20", "p50_ms": 93.2, "p95_ms": 97.1},
+      "drawn-first-2": {"shown": "20/20", "p50_ms": 96.6, "p95_ms": 100.4},
+      "range_ms": [63, 101],
+      "esc_twice_changed": "20/20",
+      "esc_twice_p50_ms": 216,
+      "results": "per-run files kept on the test Mac"
+     },
+     "numbers": {
+      "host_code_timing": {
+       "kind": "unit test code timing on the host, stub microphone that takes 40 ms to start; no window, no key press, not press to overlay shown",
+       "press_to_drawn_p50_ms": 0.74,
+       "press_to_drawn_p95_ms": 2.34,
+       "runs": 20,
+       "unit_tests": "5/5 TalkKey tests pass: Listening drawn before the microphone starts, a denied microphone never shows Listening, a failed start ends in Microphone unavailable"
+      }
+     },
+     "command": "swift app/scripts/hotkey_overlay_probe.swift --runs 20 --label drawn-first --out .scratch/hotkey-overlay-drawn-first.json (test Mac, docs/hotkey-overlay-run.md); host code timing: app/scripts/test.sh --filter talkKeyPressToDrawn"
     }
    ],
-   "winner": null,
-   "pr": null,
+   "winner": "draw at once (00e3a642)",
+   "winner_note": "test Mac run (docs/hotkey-overlay-run.md), macOS 26.6.2 VM with no audio input: approach 3 shown 20/20 in both legs at p50 93.2 / 96.6 ms (p95 97.1 / 100.4), Esc twice 20/20; main shown 0/20 within 3 s in both legs, Esc twice 2/20",
+   "no_microphone_note": "The test Mac has no audio input, so both builds ran the path where starting the microphone fails and the pill ends on Microphone unavailable. Main draws nothing until the handler returns after mic.start(), and nothing was drawn within 3 s, so on this path the failing start most likely held the main thread past the timeout (read from the code and the 0/20; not timed on its own). The branch draws Listening before the start, which is the 63 to 101 ms measured. On a Mac with a working microphone the gain is however long it takes to open; that was not measured here. After the first press the pill area never returns to its frame from before it on either build: the probe's own Esc twice leaves Stopped on the pill (ClientSession.userStop, state paused, no reset timer, by design), not the microphone error, which resets to idle after 4 s",
+   "pr": 659,
    "spec": "part-hotkey-overlay.md"
   },
   {
@@ -519,6 +571,13 @@
       }
      },
      "command": "python3 scripts/latency_bench.py --baseline v0.3.1 (part perception)",
+     "test_mac": {
+      "run_on": "test Mac (macOS 26.6.2 VM)",
+      "measured_at": "79fca345641c18ef87839520c096c75792472e17 (main before #626: per-attribute AX reads)",
+      "command": "scripts/e2e/ax_table_diff.py --base 79fca345641c18ef87839520c096c75792472e17 --head a1098c0a671c9779ba494e03e20019c8e675e71a",
+      "runs": "2 runs per build, 10 reads per run",
+      "table_read_p50_ms": {"fixture-main": 6.6, "popover-password": 8.4, "textedit-save-sheet": 31.6, "calculator": 13.5, "finder-window": 181.5, "system-settings": 72.8}
+     },
      "same_day": {
       "commit": "0068ebdd6e7eff0d55b1a8bc69a9ef3fbb5ca78a",
       "command": "python3 scripts/latency_bench.py --part perception",
@@ -543,7 +602,17 @@
      },
      "command": "python3 scripts/latency_bench.py --part perception",
      "ax_calls": "per listed element 2 instead of about 11 (role, subrole, title, description, position, size, identifier, placeholder, help, value, children), per container 2 instead of 5, per snapshot and re-read before acting 1 instead of 8; counted from the code, not timed",
-     "note": "Swift client only: the host harness simulates the AX read at a fixed 100 ms, so it cannot see this change and measures the same as approach 1 (within 1 ms). The real read time needs the suite macOS VM. Password fields: only role, subrole and frame are asked for, as before."
+     "note": "Swift client only: the host harness simulates the AX read at a fixed 100 ms, so it cannot see this change and measures the same as approach 1 (within 1 ms). The real read time needs the suite macOS VM. Password fields: only role, subrole and frame are asked for, as before.",
+     "merged_as": "#626, a1098c0a671c9779ba494e03e20019c8e675e71a",
+     "test_mac": {
+      "run_on": "test Mac (macOS 26.6.2 VM)",
+      "command": "scripts/e2e/ax_table_diff.py --base 79fca345641c18ef87839520c096c75792472e17 --head a1098c0a671c9779ba494e03e20019c8e675e71a",
+      "runs": "2 runs per build, 10 reads per run",
+      "table_read_p50_ms": {"fixture-main": 3.4, "popover-password": 4.2, "textedit-save-sheet": 17.4, "calculator": 7.2, "finder-window": 69.0, "system-settings": 41.4},
+      "base_table_read_p50_ms": {"fixture-main": 6.6, "popover-password": 8.4, "textedit-save-sheet": 31.6, "calculator": 13.5, "finder-window": 181.5, "system-settings": 72.8},
+      "same_bytes": "5 of 6 screens read the same bytes as base, with their password and coverage checks passing; finder-window was unstable (the screen changed between runs), so its bytes were not compared",
+      "snapshot_passes": "2.2x to 3.3x faster than base"
+     }
     },
     {
      "name": "element table deltas; actionable rows first under a byte budget (top 10 #5)",
@@ -576,9 +645,9 @@
      "note": "Lower frame age because the frame reaches the brain after the AX read, not because the wait went away. Step 1 is about 100 ms faster (no table wait at the start), the step that ends a task is about 100 ms slower (its changed frame arrives 100 ms later), per step p95 is worse (1151.8 vs 1072.2 ms), which fails the release gate. Some of its middle-step gain is a simulator artifact: the simulated client sends no capture time, so the brain counts an earlier frame that arrives late as the action's change. Measured only, not built in Swift."
     }
    ],
-   "winner": "pending VM run",
-   "winner_why": "The host harness cannot pick one: approaches 1, 2 and 3 measure the same there (within 1 ms, 60/60), because it simulates the AX read at a fixed 100 ms. Approach 4 has the lowest frame age but makes per step p95 worse (gate 2), so it cannot ship. Candidate: approach 2, the only one that shortens the read itself on a real Mac. It wins only if the suite VM run shows the same tables byte for byte and a faster read: scripts/e2e/ax_table_diff.py --base origin/main --head <this PR>.",
-   "pr": null,
+   "winner": "batched AX reads, one call per node with scalar fallback (#626, merged)",
+   "winner_why": "The host harness cannot pick one: approaches 1, 2 and 3 measure the same there (within 1 ms, 60/60), because it simulates the AX read at a fixed 100 ms. Approach 4 has the lowest frame age but makes per step p95 worse (gate 2), so it cannot ship. Approach 2 is the only one that shortens the read itself, and the test Mac run confirms it (ax_table_diff.py, 79fca345 against a1098c0a, 2 runs per build, 10 reads per run): the same table bytes on the 5 stable screens with password and coverage checks passing, and a table read p50 about half of base on every screen (fixture-main 6.6 to 3.4 ms, popover-password 8.4 to 4.2, textedit-save-sheet 31.6 to 17.4, calculator 13.5 to 7.2, finder-window 181.5 to 69.0, system-settings 72.8 to 41.4); snapshot passes 2.2x to 3.3x faster. finder-window changed between runs, so its bytes were not compared. Approaches 3 and 4 were not in that run. The row's p50_ms stay the host frame-age numbers; the test Mac read times are under test_mac.",
+   "pr": 626,
    "spec": "part-perception.md"
   },
   {

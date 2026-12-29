@@ -38,6 +38,7 @@ import Testing
         "LiveStart": { _ = try JSONDecoder().decode(LiveStart.self, from: $0) },
         "AXElementInfo": { _ = try JSONDecoder().decode(AXElementInfo.self, from: $0) },
         "AXResult": { _ = try JSONDecoder().decode(AXResult.self, from: $0) },
+        "AXFocusRead": { _ = try JSONDecoder().decode(AXFocusRead.self, from: $0) },
         "AXElements": { _ = try JSONDecoder().decode(AXElements.self, from: $0) },
         "SessionCreated": { _ = try JSONDecoder().decode(SessionCreated.self, from: $0) },
         "LabelUpdated": { _ = try JSONDecoder().decode(LabelUpdated.self, from: $0) },
@@ -99,8 +100,12 @@ import Testing
         #expect(try keys(meta).isSubset(of: known("FrameMeta")))
         let el = AXElementInfo(role: "AXButton", title: "Go", x: 1, y: 2, w: 3, h: 4, n: 1, enabled: false,
                                help: "Go there", ancestor: "Toolbar", dialog: "Delete it?")
-        #expect(try keys(AXElements(table: "t", frameSeq: 1, frame: [2, 3], elements: [el], truncated: true, app: "Notes", covered: [1])).isSubset(of: known("AXElements")))
+        #expect(try keys(AXElements(table: "t", frameSeq: 1, frame: [2, 3], elements: [el], truncated: true, app: "Notes", covered: [1], readT: 2.5)).isSubset(of: known("AXElements")))
         #expect(try keys(el).isSubset(of: known("AXElement")))
+        let read = AXFocusRead(role: "AXTextField", title: "Search", context: "Find", after_cmd: "c_000000000002",
+                               bundle: "com.example.fixture", keys_bundle: "com.example.fixture", secure: true)
+        #expect(try keys(read) == known("AXFocusRead"))
+        #expect(try keys(AXResult(queryID: "q", app: nil, elements: [], focus: read)).isSubset(of: known("AXResult")))
         #expect(try keys(CommandResult(cmdID: "c", ok: true, at: 1, error: "x", observed: [:])).isSubset(of: known("CommandResult")))
         #expect(try keys(InputNack(scope: .escape, cmdIDs: [], released: [])).isSubset(of: known("InputNack")))
         #expect(try keys(DriveReply(requestID: "d_0001", approved: true)) == known("DriveReply"))

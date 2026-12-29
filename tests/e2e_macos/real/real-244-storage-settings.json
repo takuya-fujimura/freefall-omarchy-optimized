@@ -22,10 +22,19 @@
     ]
   },
   "check": {
-    "window_title": {
-      "app": "System Settings",
-      "contains": "Storage"
-    }
+    "any": [
+      {
+        "window_title": {
+          "app": "System Settings",
+          "contains": "Storage"
+        }
+      },
+      {
+        "answer_matches": {
+          "pattern": "\\d[\\d.,]*\\s*(?:[kmgt]b|[kmgt]o)\\b[^.]*?\\b(?:available|free|left|remaining|disponibles?|libres?)\\b|\\b(?:available|free|left|remaining|disponibles?|libres?)\\b[^.]*?\\d[\\d.,]*\\s*(?:[kmgt]b|[kmgt]o)\\b"
+        }
+      }
+    ]
   },
   "oracle": [
     {
@@ -35,5 +44,6 @@
     }
   ],
   "timeout_s": 90,
-  "confirm": null
+  "confirm": null,
+  "check_note": "The Storage pane on screen, or a written answer giving the space left (a size and a word such as available, free or left): both answer the request."
 }

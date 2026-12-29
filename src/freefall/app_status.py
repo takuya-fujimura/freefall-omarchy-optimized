@@ -61,6 +61,9 @@ def installed_app(home: Path | None = None) -> Path | None:
 def read_status(path: Path) -> dict | None:
     """The app's last check, or None when missing or not readable as one."""
     try:
+        # A FIFO or device is not a readiness record and may block on read.
+        if not path.is_file():
+            return None
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None

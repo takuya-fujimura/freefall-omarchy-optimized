@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::backend::{AxAction, Backends};
+use crate::backend::{AxAction, Backends, TypedCheck};
 use crate::lines::{self, Line};
 use crate::media::{self, MediaKind};
 use crate::owner;
@@ -91,6 +91,46 @@ fn another_freefall(error: String) -> String {
 /// Drains the user's input since the last call (the OS monitor).
 pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
 
+/// Names the planner and users give the apps the real set shares, by the
+/// process name a session binds (`--private`): the planner writes
+/// `open "Calculator"` for the `CalculatorApp` it sees. Only decides whether
+/// an `open` names the app already shared; it never widens what is shared.
+const APP_NAMES: [(&str, &[&str]); 7] = [
+    ("calculatorapp", &["calculator", "calc", "calculatrice"]),
+    (
+        "systemsettings",
+        &["settings", "windows settings", "paramètres", "parametres"],
+    ),
+    (
+        "explorer",
+        &[
+            "file explorer",
+            "windows explorer",
+            "explorateur de fichiers",
+            "explorateur",
+        ],
+    ),
+    ("notepad", &["bloc-notes", "bloc notes"]),
+    ("gnome-calculator", &["calculator"]),
+    ("gnome-text-editor", &["text editor"]),
+    ("nautilus", &["files"]),
+];
+
+/// Whether `open "name"` names the app bound as `target`.
+fn names_app(name: &str, target: &str) -> bool {
+    let norm = |s: &str| {
+        // `--private C:\Windows\System32\notepad.exe` is the app `notepad`.
+        let s = s.trim().rsplit(['\\', '/']).next().unwrap_or_default().to_lowercase();
+        let s = s.strip_suffix(".exe").unwrap_or(&s).to_string();
+        s.strip_prefix("the ").unwrap_or(&s).trim().to_string()
+    };
+    let (name, target) = (norm(name), norm(target));
+    name == target
+        || APP_NAMES
+            .iter()
+            .any(|(process, names)| *process == target && names.contains(&name.as_str()))
+}
+
 /// A key name as the planner reads it: Return or Space, under any alias.
 fn submit_key(key: &str) -> Option<&'static str> {
     match key {
@@ -151,6 +191,22 @@ struct InputRefusal {
     hint: &'static str,
 }
 
+/// A posted line's `observed` with its typed-text read-back (public #3454):
+/// `verified: true` when a fresh read showed the text, `verified: false` and
+/// `unverified: <reason>` when the text went out but nothing showed that it
+/// arrived. Absent when the line typed nothing the backend reads back.
+fn typed_observed(mut observed: Value, check: Option<TypedCheck>) -> Value {
+    match check {
+        Some(TypedCheck::Verified) => observed["verified"] = json!(true),
+        Some(TypedCheck::Unverified(why)) => {
+            observed["verified"] = json!(false);
+            observed["unverified"] = json!(why);
+        }
+        None => {}
+    }
+    observed
+}
+
 /// Only attribute refusals when the plan identifies exactly one input family.
 fn refusal_hint(events: &[plan::PlannedEvent]) -> Option<&'static str> {
     let (mut pointer, mut keys) = (false, false);
@@ -182,6 +238,8 @@ pub struct Client<T: Transport> {
     pub session: Option<String>,
     seq: u32,
     frames: VecDeque<(u32, Mapping)>,
+    /// Only ax.query needs the mask, and it always uses the newest frame.
+    last_keep: Option<Vec<[f64; 4]>>,
     guard: FrameGuard,
     tables: VecDeque<(String, Vec<AxElement>)>,
     /// The last table sent, its gate-only rows (`privacy::gate_table`), and
@@ -252,6 +310,7 @@ impl<T: Transport> Client<T> {
             session: None,
             seq: 0,
             frames: VecDeque::new(),
+            last_keep: None,
             guard,
             tables: VecDeque::new(),
             last_table: None,
@@ -494,6 +553,7 @@ impl<T: Transport> Client<T> {
                 frame: size,
             },
         ));
+        self.last_keep = plan.keep;
         while self.frames.len() > KEEP_FRAMES {
             self.frames.pop_front();
         }
@@ -524,6 +584,7 @@ impl<T: Transport> Client<T> {
                     truncated: None,
                     unchanged: Some(true),
                     offscreen: None,
+                    read_t: None,
                 },
             );
         }
@@ -546,6 +607,8 @@ impl<T: Transport> Client<T> {
                 truncated: truncated.then_some(true),
                 unchanged: None,
                 offscreen: (!offscreen.is_empty()).then_some(offscreen),
+                // Not stamped here: the brain then pairs as before.
+                read_t: None,
             },
         )
     }
@@ -607,12 +670,16 @@ impl<T: Transport> Client<T> {
             }
             BrainEvent::AxQuery(q) => {
                 // Only the bound target's elements; without one, nothing (no other app is read).
-                let (elements, frame) = match (self.binding(), self.frames.back().map(|(_, m)| *m)) {
-                    (Some(target), Some(m)) => {
+                let (elements, frame, windows) = match (self.binding(), self.frames.back()) {
+                    (Some(target), Some((_, m))) => {
                         let tree = self.b.ax.tree(target, m.region, m.frame)?;
-                        (privacy::element_table(&tree, target, m.frame).0, Some(m.frame))
+                        let windows = self
+                            .last_keep
+                            .as_ref()
+                            .map(|rects| rects.iter().map(|&r| m.mask_rect(r)).collect());
+                        (privacy::element_table(&tree, target, m.frame).0, Some(m.frame), windows)
                     }
-                    _ => (Vec::new(), None),
+                    _ => (Vec::new(), None, None),
                 };
                 let app = match &self.cfg.scope {
                     CaptureScope::Private { name, .. } => Some(name.clone()),
@@ -625,6 +692,7 @@ impl<T: Transport> Client<T> {
                         app,
                         elements,
                         frame,
+                        windows,
                     },
                 )?;
             }
@@ -775,7 +843,7 @@ impl<T: Transport> Client<T> {
             }
             _ => {}
         }
-        Ok(json!({ "via": via }))
+        Ok(typed_observed(json!({ "via": via }), self.b.input.take_typed_check()))
     }
 
     fn post(
@@ -885,14 +953,38 @@ impl<T: Transport> Client<T> {
     }
 
     /// `open "name"`: no input events. A session with a target app opens only
-    /// that app (`Notepad` is `notepad.exe`). Dry-run plans it; the clients
-    /// have no launcher yet, so acting says so instead of acknowledging it.
+    /// that app (`Notepad` is `notepad.exe`, `Calculator` is the
+    /// `CalculatorApp` it is shared as). Dry-run plans it. The shared app is
+    /// open while its bound process runs (the Windows client opens it at the
+    /// start when it was not), so that answers `already-open` instead
+    /// of a refusal the planner kept working around. Anything else: the
+    /// clients have no launcher, so acting says so instead of acknowledging it.
     fn open(&self, name: &str) -> Result<Value, String> {
-        let app = |s: &str| s.trim().to_lowercase().trim_end_matches(".exe").to_string();
-        if let CaptureScope::Private { name: target, .. } = &self.cfg.scope
-            && app(name) != app(target)
+        if let CaptureScope::Private {
+            name: target, binding, ..
+        } = &self.cfg.scope
         {
-            return Err("off_target_app".into());
+            if !names_app(name, target) {
+                return Err("off_target_app".into());
+            }
+            if self.cfg.mode == Mode::DryRun {
+                return Ok(json!({ "via": "dry-run", "planned": ["open"] }));
+            }
+            if self.b.probe.start_time(binding.pid) != Some(binding.start_time) {
+                return Err("target_exited: target exited or its pid was reused".into());
+            }
+            // A live process is not enough: a Store app can stay suspended
+            // with no window after it was closed (second opinion).
+            let shown = self
+                .b
+                .capture
+                .windows()
+                .iter()
+                .any(|w| w.owner == *binding && w.on_screen);
+            if !shown {
+                return Err("target_not_shown: the shared app has no window on screen".into());
+            }
+            return Ok(json!({ "via": "already-open" }));
         }
         if self.cfg.mode == Mode::DryRun {
             return Ok(json!({ "via": "dry-run", "planned": ["open"] }));
@@ -1107,6 +1199,41 @@ impl<T: Transport> Drop for Client<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typed_lines_read_back_is_named_in_observed() {
+        let base = || json!({ "via": "pid-events" });
+        assert_eq!(typed_observed(base(), None), base());
+        assert_eq!(
+            typed_observed(base(), Some(TypedCheck::Verified)),
+            json!({ "via": "pid-events", "verified": true })
+        );
+        assert_eq!(
+            typed_observed(base(), Some(TypedCheck::Unverified("read_failed"))),
+            json!({ "via": "pid-events", "verified": false, "unverified": "read_failed" })
+        );
+    }
+
+    #[test]
+    fn an_open_names_the_shared_app_by_its_process_or_its_everyday_name() {
+        // On a Windows test machine: --private CalculatorApp, and the planner wrote open "Calculator".
+        assert!(names_app("Calculator", "CalculatorApp"));
+        assert!(names_app("calculatrice", "CalculatorApp"));
+        assert!(names_app("the Settings", "SystemSettings"));
+        assert!(names_app("File Explorer", "explorer"));
+        assert!(names_app("Bloc-notes", "notepad"));
+        assert!(names_app("notepad.exe", "Notepad"));
+        assert!(names_app(" NOTEPAD ", "notepad.exe"));
+        assert!(
+            names_app("Notepad", r"C:\Windows\System32\notepad.exe"),
+            "--private as a path"
+        );
+        // Never another app, and never the other way round.
+        assert!(!names_app("Calculator", "notepad"));
+        assert!(!names_app("CalculatorApp", "calculator"));
+        assert!(!names_app("Settings", "explorer"));
+        assert!(!names_app("", "notepad"));
+    }
 
     #[test]
     fn a_refusal_hint_needs_one_unambiguous_input_family() {

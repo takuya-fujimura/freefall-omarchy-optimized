@@ -21,7 +21,7 @@ fn a_refused_brain_says_how_to_start_one() {
     let (code, error) = run(&url);
     assert_eq!(code, Some(1));
     assert!(error.contains("cannot reach the brain:"), "{error}");
-    assert!(error.contains("freefall-brain.cmd"), "{error}");
+    assert!(error.contains("run freefall-brain in another terminal"), "{error}");
 }
 
 #[test]
@@ -36,5 +36,5 @@ fn a_failed_handshake_keeps_its_own_error() {
     peer.join().unwrap();
     assert_eq!(code, Some(1));
     assert!(error.contains("handshake failed:"), "{error}");
-    assert!(!error.contains("freefall-brain.cmd"), "{error}");
+    assert!(!error.contains("freefall-brain"), "{error}");
 }

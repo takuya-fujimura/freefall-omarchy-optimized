@@ -45,7 +45,7 @@ public final class SecureFieldMask: @unchecked Sendable {
     public enum Hold: String, Equatable, Sendable {
         case focusedUnknown = "frame held: the focused element may be a password field and could not be checked"
         case noBounds = "frame held: focused password field has no bounds"
-        case noAccess = "frame held: Accessibility is off, so password fields cannot be hidden"
+        case noAccess = "frame held: Accessibility is unavailable to the password-field check"
         case webFieldUnknown = "frame held: the focused field in a web page could not be checked"
         case webPageTooLarge = "frame held: the web page is too large to check for password fields"
         case webPageHidden = "frame held: the web page shows no content to Accessibility"
@@ -53,7 +53,7 @@ public final class SecureFieldMask: @unchecked Sendable {
         /// What the overlay says: "a password field" only when one is focused.
         public var overlayText: String {
             switch self {
-            case .noAccess: return "Allow Accessibility to share the screen"
+            case .noAccess: return "Cannot verify password masking"
             case .noBounds: return "Screen paused: a password field is focused"
             case .focusedUnknown: return "Freefall can't check the focused field for a password. Click into the app to continue."
             case .webFieldUnknown: return "Freefall can't check this page for password fields. Click into the page to continue."
@@ -69,7 +69,7 @@ public final class SecureFieldMask: @unchecked Sendable {
         case app(pid_t)  // Private mode: the shared app only
     }
 
-    var trusted: () -> Bool = { AXIsProcessTrusted() }
+    var trusted: () -> Bool = { AXPermission.trusted }
     var focused: (Scope) -> FocusedField = { SecureFieldMask.probeFocused($0) }
     var scan: (pid_t) -> Scan = { SecureFieldMask.scanSecure(pid: $0) }
     /// A check of one web page (by `identity`) for password fields.
@@ -117,6 +117,16 @@ public final class SecureFieldMask: @unchecked Sendable {
         // that page alone found no password field in it.
         let pageHold = webPage.flatMap { self.pageHold($0) }
         guard let pid else { return pageHold.map { .hold($0) } ?? .mask(out) }
+        let known = knownFields(pid: pid)
+        if let pageHold { return .hold(pageHold) }
+        out += known
+        return .mask(out)
+    }
+
+    /// The password fields the last scan of `pid`'s windows found (none when
+    /// the last scan was of another app), starting a new scan when one is
+    /// due. Every sent frame uses it; a held frame sent anyway too.
+    public func knownFields(pid: pid_t) -> [CGRect] {
         lock.lock()
         let known = last?.pid == pid ? last?.rects ?? [] : []
         let due = !scanning && (last?.pid != pid || now() - (last?.at ?? 0) >= ttl)
@@ -148,9 +158,7 @@ public final class SecureFieldMask: @unchecked Sendable {
                 background(refresh)
             }
         }
-        if let pageHold { return .hold(pageHold) }
-        out += known
-        return .mask(out)
+        return known
     }
 
     /// Focus is somewhere in this page and the page would not say where. Held

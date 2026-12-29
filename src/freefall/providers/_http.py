@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from typing import Any, AsyncIterator, Callable
 
 import httpx
@@ -171,23 +172,68 @@ async def _sse_data(resp: httpx.Response, lines: AsyncIterator[str]) -> AsyncIte
     """Mark event boundaries with None, including a missing final blank line;
     DONE after `data: [DONE]`."""
     saw_data = False
+    in_event = False
     async for line in lines:
         if not line:
+            in_event = False
             yield None
         elif line.startswith("data:"):
-            data = line[5:].strip()
-            if not data:
+            # SSE strips at most one space after `data:`; keep indentation,
+            # trailing spaces and blank lines inside a multi-line event.
+            data = line[5:].removeprefix(" ")
+            stripped = data.strip()
+            if not stripped:
+                if in_event:
+                    yield data
                 continue
             saw_data = True
-            if data == "[DONE]":
+            if stripped == "[DONE]":
                 yield None
                 yield DONE
                 return
+            in_event = True
             yield data
     if not saw_data:
         kind = resp.headers.get("content-type", "").split(";")[0] or "no content type"
         raise ProviderError(f"{resp.url.host} sent no stream events (reply type {kind})")
     yield None
+
+
+_UNPARSED = object()
+_MAX_PENDING_LINES = 256
+_PARTIAL_NUM = re.compile(r"^-?(?:0|[1-9]\d*)(?:\.\d*)?(?:[eE][+-]?\d*)?$")
+_NUM_TAILS = ("-", ".", "e", "E", "e+", "e-", "E+", "E-")
+
+
+def _incomplete_json_object(raw: str, exc: json.JSONDecodeError) -> bool:
+    """True when `raw` is a truncated JSON object prefix that later `data:` lines can finish."""
+    if not raw.lstrip().startswith("{"):
+        return False
+    if exc.pos == len(raw) or exc.msg.startswith("Unterminated string"):
+        return True
+    tail = raw[exc.pos :]
+    return (
+        any(kw.startswith(tail) for kw in ("true", "false", "null"))
+        or tail in _NUM_TAILS
+        or bool(_PARTIAL_NUM.match(tail))
+    )
+
+
+def _parse_sse_lines(parts: list[str]) -> tuple[Any, bool]:
+    """(parsed JSON value or _UNPARSED, whether more `data:` lines could complete an object)."""
+    joined_nl = "\n".join(parts)
+    try:
+        return json.loads(joined_nl, strict=len(parts) == 1), False
+    except json.JSONDecodeError as exc_nl:
+        can_continue = _incomplete_json_object(joined_nl, exc_nl)
+    if len(parts) > 1:
+        # Some proxies wrap a long single-line JSON event across `data:` lines mid-token.
+        joined_cat = "".join(parts)
+        try:
+            return json.loads(joined_cat), False
+        except json.JSONDecodeError as exc_cat:
+            can_continue = can_continue or _incomplete_json_object(joined_cat, exc_cat)
+    return _UNPARSED, can_continue and len(parts) < _MAX_PENDING_LINES
 
 
 def model_not_found_hint(model_spec: str) -> str:
@@ -240,23 +286,25 @@ async def sse_json(
                 finish_later(resp, lines)
                 return
             if data is None:
+                pending.clear()
+                continue
+            candidate = [*pending, data] if pending else [data]
+            event, can_continue = _parse_sse_lines(candidate)
+            if event is _UNPARSED:
+                if can_continue:
+                    pending = candidate
+                    continue
                 if not pending:
                     continue
-                raw = "\n".join(pending)
+                # An unseparated broken fragment ended before a new event started.
                 pending.clear()
-            elif pending:
-                pending.append(data)
-                continue
+                event, can_continue = _parse_sse_lines([data])
+                if event is _UNPARSED:
+                    if can_continue:
+                        pending = [data]
+                    continue
             else:
-                # Some compatible servers omit separators between complete objects.
-                raw = data
-            try:
-                event = json.loads(raw)
-            except json.JSONDecodeError as exc:
-                # Only an incomplete first line can continue after a newline.
-                if data is not None and exc.pos == len(raw):
-                    pending.append(data)
-                continue
+                pending.clear()
             if isinstance(event, dict):
                 if last is not None and last(event):
                     handed_off = True

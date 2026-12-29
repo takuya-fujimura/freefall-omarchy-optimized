@@ -63,6 +63,11 @@ PASSWORD_MANAGER_BUNDLE_IDS = frozenset(
         "com.apple.keychainaccess",
         "com.apple.Passwords",
         "com.apple.SecurityAgent",
+        "com.markmcguill.strongbox.mac",
+        "com.markmcguill.strongbox",
+        "com.hicknhacksoftware.MacPass",
+        "com.keepassium.mac",
+        "com.keepassium.ios",
     }
 )
 

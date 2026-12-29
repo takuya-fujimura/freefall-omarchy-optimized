@@ -17,7 +17,7 @@ import asyncio
 import pytest
 
 from brain_host import as_brain_host
-from test_drive_ask import ASKS, Wire, ack, consent, planner, started
+from test_drive_ask import ASKS, Wire, ack, consent, moves, planner, started
 from test_server import client, send
 
 from freefall import instant
@@ -149,6 +149,8 @@ def test_a_task_with_other_actions_never_activates(monkeypatch):
             await front(ws, "Code", c)
             return True
         await ack(ws, c, observed=dict(via="pid-events"))
+        if c["line"].startswith("click"):
+            await moves(ws)  # the click worked: done needs a change on screen (public #1297)
         return not c["line"].startswith("done")
 
     (w, end, s), _ = run_open_only(

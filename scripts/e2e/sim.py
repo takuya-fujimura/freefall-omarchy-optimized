@@ -431,6 +431,19 @@ class SimWorld:
         if self.faults is not None and self.faults.dialog_up:
             text, default, _edit = self.faults.dialog
             lines.append(f"dialog: {text} [Cancel] [{default}]")
+        # What the front app's fields and text areas show, as on a real
+        # screen: typed text appears in the frame (the brain's done check
+        # needs a change on screen after a type, public #1297). A password
+        # field shows dots, so never its value.
+        from . import simui
+
+        shown = [
+            f"{el.get('title', '')}={el['value']}"
+            for _k, el in simui.elements(self)
+            if el.get("value") and el.get("role") != "AXSecureTextField"
+        ]
+        if shown:
+            lines.append(("shows: " + "; ".join(shown))[:160])
         lines.append(f"running: {', '.join(sorted(self.running))}")
         return lines
 

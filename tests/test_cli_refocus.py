@@ -1027,6 +1027,9 @@ class FakeUser32:
     def IsWindowVisible(self, hwnd):
         return self._win(hwnd)[3]
 
+    def IsWindow(self, hwnd):
+        return any(w[0] == hwnd for w in self.windows)
+
     def GetWindow(self, hwnd, cmd):
         assert cmd == focus.GW_OWNER
         return None  # top-level, unowned

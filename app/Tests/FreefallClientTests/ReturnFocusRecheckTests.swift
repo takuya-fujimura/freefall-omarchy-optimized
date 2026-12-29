@@ -138,6 +138,11 @@ import Testing
         e.boundTarget = { ProcessIdentity(pid: 42, startSec: 1, startUsec: 0) }
         e.targetAlive = { _ in true }
         e.typesIntoSecureField = { false }
+        // Drive types only into a verified text field (public #1368): the
+        // app reports a text field with keyboard focus, as a real one does.
+        e.readFocus = { _ in .element(FocusedInput(role: "AXTextField", editable: true, name: "Message")) }
+        e.focusSleep = { _ in }
+        e.typeLandWait = 0  // the recording poster never changes the field's value
         return (e, poster)
     }
 
@@ -166,14 +171,14 @@ import Testing
         var clicks = 0
         let typed = e.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { true }, axInsert: { nil },
                                       clickCenter: { clicks += 1; return ExecOutcome(ok: true, via: "x") },
-                                      fieldFocus: { answers.removeFirst() })
+                                      fieldFocus: { answers.removeFirst() }, centerCheck: { nil })
         #expect(typed.ok && clicks == 1 && poster.log.contains { $0.0.kind == .unicode && $0.0.text == "Jev" })
         // Still elsewhere after the click: nothing typed, no second click.
         let (e2, poster2) = driveExecutor()
         clicks = 0
         let refused = e2.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { true }, axInsert: { nil },
                                          clickCenter: { clicks += 1; return ExecOutcome(ok: true, via: "x") },
-                                         fieldFocus: { .otherWindow })
+                                         fieldFocus: { .otherWindow }, centerCheck: { nil })
         #expect(refused.error == "stale_target" && clicks == 1 && poster2.log.isEmpty)
     }
 

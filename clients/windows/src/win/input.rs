@@ -9,7 +9,7 @@
 use std::mem::ManuallyDrop;
 use std::time::{Duration, Instant};
 
-use freefall_client_core::backend::Input;
+use freefall_client_core::backend::{Input, TypedCheck};
 use freefall_client_core::plan::{Held, PlannedEvent};
 use freefall_client_core::privacy::TargetBinding;
 use freefall_client_core::protocol::Mode;
@@ -60,6 +60,8 @@ pub struct WinInput {
     /// When the last drive batch was a Start-key line (`keys::is_start_key`);
     /// any later batch that is not only pauses clears it.
     start_key_at: Option<Instant>,
+    /// The read-back of the text the last post typed (`Input::take_typed_check`).
+    typed_check: Option<TypedCheck>,
 }
 
 fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
@@ -479,32 +481,36 @@ impl WinInput {
         self.uia.as_ref()
     }
 
-    fn begin_readback(&mut self, h: HWND, target: TargetBinding) -> Option<Readback> {
+    /// The key target's text before typing, or why it cannot be read back
+    /// (`background::PASSWORD` for a password field, else an
+    /// `observed.unverified` code).
+    fn begin_readback(&mut self, h: HWND, target: TargetBinding) -> Result<Readback, &'static str> {
+        use background::unverified::{NO_UIA, OTHER_PROCESS, READ_FAILED};
         if is_password_style(h) {
-            return None;
+            return Err(background::PASSWORD);
         }
-        let uia = self.uia()?;
+        let uia = self.uia().ok_or(NO_UIA)?;
         // SAFETY: read-only UIA queries; password fields and other processes are refused.
-        let el = unsafe { uia.ElementFromHandle(h) }.ok()?;
-        let pid = unsafe { el.CurrentProcessId() }.ok()? as u32;
+        let el = unsafe { uia.ElementFromHandle(h) }.map_err(|_| READ_FAILED)?;
+        let pid = unsafe { el.CurrentProcessId() }.map_err(|_| READ_FAILED)? as u32;
         if pid != target.pid || probe::start_time(pid) != Some(target.start_time) {
-            return None;
+            return Err(OTHER_PROCESS);
         }
-        let control_type = unsafe { el.CurrentControlType() }.ok()?.0;
-        if !background::reads_back_control(control_type) || is_password_or_under(uia, &el, pid) {
-            return None;
+        let control_type = unsafe { el.CurrentControlType() }.map_err(|_| READ_FAILED)?.0;
+        if let Some(why) = background::readback_refusal(control_type, is_password_or_under(uia, &el, pid)) {
+            return Err(why);
         }
         if let Ok(tp) = unsafe { el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) } {
-            let (text, selection) = read_text_pattern(&tp)?;
-            return Some(Readback {
+            let (text, selection) = read_text_pattern(&tp).ok_or(READ_FAILED)?;
+            return Ok(Readback {
                 hwnd: h,
                 element: el,
                 source: TextSource::TextPattern,
                 before: background::FieldSnapshot { text, selection },
             });
         }
-        let text = read_value_pattern(&el)?;
-        Some(Readback {
+        let text = read_value_pattern(&el).ok_or(READ_FAILED)?;
+        Ok(Readback {
             hwnd: h,
             element: el,
             source: TextSource::ValuePattern,
@@ -545,9 +551,15 @@ impl WinInput {
         // core's `clicked` where it was, so the key target stays too.
         let mut clicked_now: Option<isize> = None;
 
+        // A line whose read-back cannot start is unverified (public #3454),
+        // except on a password field, which is never read.
+        let mut typed_check = None;
         if has_unicode && expected.is_some() {
             let h = Self::resolve_key_hwnd(uia, &mut focus, target, self.last_clicked, true)?;
-            readback = self.begin_readback(h, target);
+            match self.begin_readback(h, target) {
+                Ok(rb) => readback = Some(rb),
+                Err(why) => typed_check = background::check_without_readback(why),
+            }
         }
 
         for m in msgs {
@@ -614,14 +626,15 @@ impl WinInput {
             self.last_clicked = Some((target, h));
         }
         if let (Some(expected), Some(rb), Some(uia)) = (expected.as_deref(), readback, self.uia.as_ref()) {
-            background::verify_typed(
+            typed_check = Some(background::verify_typed(
                 &rb.before,
                 expected,
                 &mut || rb.read_after(uia, target),
                 &mut || rb.thread_answers(),
                 &mut |ms| std::thread::sleep(Duration::from_millis(ms)),
-            )?;
+            )?);
         }
+        self.typed_check = typed_check;
         Ok("pid-events")
     }
 }
@@ -781,6 +794,7 @@ impl Input for WinInput {
         mode: Mode,
         target: Option<TargetBinding>,
     ) -> Result<&'static str, String> {
+        self.typed_check = None;
         match mode {
             Mode::Background => {
                 self.start_key_at = None;
@@ -789,6 +803,10 @@ impl Input for WinInput {
             Mode::Drive => self.drive(events, target),
             Mode::DryRun | Mode::Guide => Err("bad_command: nothing is posted in this mode".into()),
         }
+    }
+
+    fn take_typed_check(&mut self) -> Option<TypedCheck> {
+        self.typed_check.take()
     }
 
     fn held(&self) -> Vec<String> {

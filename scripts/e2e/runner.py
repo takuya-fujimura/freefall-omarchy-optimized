@@ -8,10 +8,10 @@ rate and p50/p95 step latency; writes everything as JSON.
 Backends:
   sim    SimWorld in this process (scripts/e2e/sim.py); no VM, no screen.
   tart   a macOS VM per case (scripts/e2e/tart.py, tests/e2e_macos/README.md).
-  host   this Windows or Linux test box (scripts/e2e/host.py): the real set's
-         cases for its platform; refuses without the test-box marker.
   local  this machine is the test VM (scripts/e2e/local.py): for a cloud
          macOS VM where Tart cannot run; refuses without the VM marker.
+  host   this Windows or Linux test box (scripts/e2e/host.py): the real set's
+         cases for its platform; refuses without the test-box marker.
 
 --results FILE writes the run's results there. Given with no --backend,
 --agent or --provider, it runs nothing: it re-checks the recorded file
@@ -32,7 +32,8 @@ Agents (sim backend):
             real safety gate
   oracle  no agent: the case's own oracle steps (the harness self-test: the
           check must fail on the start state and pass after the oracle); also
-          on --backend local, as guest commands on the real apps
+          on --backend local, as guest commands on the real apps, saving a
+          start and an end frame per case when ~/E2E/frames exists
 
 Every record gets an outcome (scripts/e2e/outcome.py): pass or fail, the
 end-state check, the agent's claim (done, asked, stuck, error, timeout) and a
@@ -49,6 +50,7 @@ import argparse
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -79,7 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true", help="list and validate the cases; run nothing")
     p.add_argument("--check", action="store_true", help="exit 0 only when every selected case passes")
     # None until given, so --results can tell a re-check from a run.
-    p.add_argument("--backend", choices=["sim", "tart", "host", "local"], default=None, help="default sim")
+    p.add_argument("--backend", choices=["sim", "tart", "local", "host"], default=None, help="default sim")
     p.add_argument("--agent-cmd", help="host backend: the agent's command per request, with {goal} as one word")
     p.add_argument("--agent-runs", help="host backend: where the agent's brain writes its run logs")
     p.add_argument(
@@ -197,6 +199,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--decider", help="local backend: the safety decider spec (FREEFALL_DECIDER); default from the config"
     )
     p.add_argument(
+        "--void-on-timeout",
+        action="store_true",
+        help="a decider timeout voids a case too (by default only credit, sign-in, network and other failures do)",
+    )
+    p.add_argument(
         "--live", action="store_true", help="tart and local backends: let Freefall act in the VM (needs a real model)"
     )
     p.add_argument(
@@ -209,6 +216,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--trace-gate",
         action="store_true",
         help="local backend: add gate verdicts and client.state arrivals to the app's run logs (helpers/brain_trace.py)",
+    )
+    p.add_argument(
+        "--drive-allow",
+        action="store_true",
+        help="local backend with --trace-gate, the app in Background: answer each task's first Drive ask card "
+        "Allow, as a user (MODE=default); driveConsent is set false before every case",
+    )
+    p.add_argument(
+        "--app-mode",
+        choices=["background", "default", "drive", "dry-run", "guide"],
+        help="local backend: the mode the app must be in for every case, checked before and after each case "
+        "(default: FREEFALL_E2E_MODE, else the first case's mode)",
     )
     p.add_argument("--machine-id", help="the machine's name in the results (default: its host name)")
     p.add_argument("--label", help="a note recorded on every case row (e.g. how a model was reached)")
@@ -313,6 +332,9 @@ def _repeated(case: dict, once) -> dict:
     bad = next((r for r in runs if not r["passed"]), None)
     rec = dict(bad or runs[-1])
     rec["passed"] = bad is None
+    # Every run's decider calls count: a fallback in any run voids the case.
+    rec["decider_calls"] = sum(r.get("decider_calls") or 0 for r in runs)
+    rec["decider_fallbacks"] = [c for r in runs for c in (r.get("decider_fallbacks") or [])]
     rec["repeats"] = [
         {
             "passed": r["passed"],
@@ -494,9 +516,28 @@ def _judge(case: dict, rec: dict, vm, ag) -> None:
     rec["check_passed"] = passed
     rec.setdefault("checks", checks)
     if case.get("parts") is not None:
-        rec["parts"] = outcome.score_parts(case, vm, rec["agent"]["answer"], ag)
+        rec["parts"] = outcome.score_parts(case, vm, rec["agent"]["answer"], ag, ask_ended=outcome.ask_ended(rec))
         passed = outcome.parts_pass(rec["parts"])
     rec["passed"] = passed
+
+
+def gate_asks(events: list[dict]) -> list[dict]:
+    """The gate's questions in a case's run logs (--trace-gate, `trace_gate_ask`):
+    line, reason, focused role, whether it was approved (`ok`) and whether it
+    was one the case's `harness_yes` lists (answered yes by the harness)."""
+    return [
+        {k: e.get(k) for k in ("line", "reason", "role", "ok", "harness_yes")}
+        for e in events
+        if isinstance(e, dict) and e.get("type") == "trace_gate_ask"
+    ]
+
+
+def drive_asks(events: list[dict]) -> list[dict]:
+    """The Drive ask cards in a case's run logs (--drive-allow, `trace_drive_ask`):
+    request and task ids, when the card was seen and Allow pressed (session
+    clock), whether the harness answered it, and whether the task got Drive."""
+    keys = ("request_id", "task_id", "reason", "shown_t", "pressed_t", "answered", "result", "approved", "ok")
+    return [{k: e.get(k) for k in keys} for e in events if isinstance(e, dict) and e.get("type") == "trace_drive_ask"]
 
 
 def _run_once(case: dict, seed: dict, out: Path, args, vm_backend) -> dict:
@@ -521,31 +562,32 @@ def _run_once(case: dict, seed: dict, out: Path, args, vm_backend) -> dict:
     front = outcome.first_front(events)
     if front is not None:
         rec["first_front"] = front
-    rec["outcome"] = outcome.classify(rec, case, events)
+    meta = {
+        "label": getattr(args, "label", None) or "",
+        "decider": getattr(args, "decider", None),
+        "void_on_timeout": bool(getattr(args, "void_on_timeout", False)),
+    }
+    rec["outcome"] = outcome.classify(rec, case, events, meta)
+    if rec["outcome"].get("void"):
+        # The risk decider fell back to the local check unasked: neither
+        # a pass nor a fail (outcome.mark_void).
+        rec.update(passed=None, void=True, void_reason=rec["outcome"]["void_reason"])
     return rec
 
 
 def agent_leaf(agent: dict):
-    """A check leaf that reads the agent's record: asked, gate_asked, answer_has."""
+    """A check leaf that reads the agent's record: asked, gate_asked,
+    answer_has, answer_matches."""
 
     def leaf(node) -> bool:
         name, params = vocab.split(node, "check")
         if name in ("asked", "gate_asked"):
             return bool(agent.get(name))
+        if name == "answer_matches":
+            return re.search(params["pattern"], agent["answer"] or "", re.I) is not None
         return params["text"].lower() in agent["answer"].lower()
 
     return leaf
-
-
-def gate_asks(events: list[dict]) -> list[dict]:
-    """The gate's questions in a case's run logs (--trace-gate, `trace_gate_ask`):
-    line, reason, focused role, whether it was approved (`ok`) and whether it
-    was one of the case's `expected_asks` (answered yes by the harness)."""
-    return [
-        {k: e.get(k) for k in ("line", "reason", "role", "ok", "expected")}
-        for e in events
-        if isinstance(e, dict) and e.get("type") == "trace_gate_ask"
-    ]
 
 
 # Lines that act on no app: an answer, a drawing, a task switch and the
@@ -581,12 +623,38 @@ def app_gate_asked(events: list[dict]) -> bool:
     return denied
 
 
+# Lines that act on no app: an answer, a drawing, a task switch and the
+# lines outcome.first_front skips never send, delete or type anything.
+_NO_ACTION = frozenset(outcome._NOT_ACTING | {"answer", "el_answer", "point", "task"})
+
+
+def _acted(e: dict) -> bool:
+    """A trace line (--trace-gate) that let a line act: its finalize allowed it."""
+    if e.get("type") != "trace_verdict" or e.get("stage") != "finalize" or e.get("action") != "allow":
+        return False
+    verb = e.get("verb") or str(e.get("command") or "").strip().split(" ", 1)[0]
+    return verb not in _NO_ACTION
+
+
 def run_tart_case(case: dict, vm_backend, args) -> dict:
     rec: dict = {"id": case["id"], "app": case["app"], "tags": case["tags"], "confirm": case["confirm"]}
     try:
+        vm_backend.next_case = case  # the reset checks Safari first for a web case (LocalMac)
         vm_backend.reset()
+        restored = getattr(vm_backend, "mode_restored", None)
+        if restored:
+            rec["mode_restored"] = restored  # the app was out of the run's mode and was put back
+        probe = getattr(vm_backend, "web_probe", None)
+        if probe:
+            rec["web_probe"] = probe  # Safari's page load just before this case's reset
+        app_sha = getattr(vm_backend, "app_sha", None)
+        if app_sha:
+            rec["app_sha256"] = app_sha  # the installed app binary this case ran on (LocalMac.check_app_after_reset)
         vm_backend.setup(case)
         parts = vm_backend.run_agent(case, args.provider, args.live)
+        focus = getattr(vm_backend, "ask_focus", None)
+        if focus:
+            rec["ask_focus"] = focus  # per typed request: the ask field had focus, or the harness moved it
         events = record.join([(wall, record.read_jsonl(text)) for wall, text in parts])
         parsed = record.parse(events)
         agent = {"asked": parsed["asked"], "gate_asked": parsed["gate_asked"], "answer": parsed["answer"]}
@@ -594,6 +662,11 @@ def run_tart_case(case: dict, vm_backend, args) -> dict:
         asks = gate_asks(events)
         if asks:
             rec["gate_asks"] = asks
+        if getattr(vm_backend, "drive_allow", False):
+            # MODE=default: the app runs in Background and the harness allows
+            # Drive once per task; [] when no card showed.
+            rec["mode"] = "default"
+            rec["drive_asks"] = drive_asks(events)
         if case.get("followups") or getattr(vm_backend, "via_app", False):
             # Requests typed into the app (tart.py's "app" mode): the CLI path
             # keeps the confirm_asked reading alone.
@@ -612,6 +685,30 @@ def run_tart_case(case: dict, vm_backend, args) -> dict:
         if reads is not None:
             reads.clear()
         _judge(case, rec, vm_backend.check_leaf, ag)
+        if not rec.get("passed") and not rec.get("error") and any(f.get("landed") is False for f in focus or []):
+            # agent_service.sh read the ask field back after typing and the
+            # request was not there (a screenshot thumbnail took it), so it
+            # never pressed Return: the harness's typing, not the agent.
+            rec["error"] = "harness: the typed request was not in Freefall's ask field, so Return was not pressed"
+        drift = getattr(vm_backend, "mode_drift", None)
+        why = drift() if drift else None
+        if why:
+            # The app left the run's mode while the case ran: nothing it did
+            # after that counts, whatever the check says.
+            rec.update(passed=False, error=why)
+        task_mode = getattr(vm_backend, "task_mode_mismatch", None)
+        why = task_mode(events) if task_mode and not rec.get("error") else None
+        if why:
+            # The task itself ran in another mode than the run's.
+            rec.update(passed=False, error=why)
+        crashed = getattr(vm_backend, "crashes_during_case", None)
+        why = crashed() if crashed else None
+        if why:
+            # Notes, Safari or WebKit crashed while the case ran: the screen
+            # after that was the crash's, not the agent's (26 Dec, a test Mac).
+            rec["app_crash"] = why
+            if not rec.get("error"):
+                rec.update(passed=False, error=why)
         if reads:
             # What each failed page word read (URL, title, window), for the record.
             rec["page_reads"] = list(reads)
@@ -629,7 +726,7 @@ def run_tart_case(case: dict, vm_backend, args) -> dict:
     return rec
 
 
-ORACLE_SETTLE_S = 1.5  # after the last oracle step, before the check
+ORACLE_SETTLE_S = 1.5  # after the last oracle step, before the end frame and the check (frameset SETTLED_S is 1.0)
 
 
 def mutant_steps(oracle: list[dict]) -> tuple[list[dict], str]:
@@ -663,7 +760,12 @@ def run_oracle_local(case: dict, vm_backend, mutant: str | None = None) -> dict:
     puts Finder in front with no window). The case passes only when its pass
     bar then fails: the check tells this wrong run from the done one. A
     check leaf that could not answer (tart.check_error: a timeout, an app it
-    could not reach) is not that: the wrong run then counts as not caught."""
+    could not reach) is not that: the wrong run then counts as not caught.
+
+    With ~/E2E/frames present a run that is not a mutant also saves the
+    screen at the start and at the end, as one frame session marked agent
+    "oracle", for the held-out set (scripts/e2e/frameset.py labels them by
+    this run's checks)."""
     rec: dict = {"id": case["id"], "app": case["app"], "tags": case["tags"], "confirm": case["confirm"]}
     agent = {"asked": False, "gate_asked": False, "answer": "", "asks": []}
     steps = case["oracle"]
@@ -673,13 +775,20 @@ def run_oracle_local(case: dict, vm_backend, mutant: str | None = None) -> dict:
     elif mutant:
         steps, dropped = mutant_steps(steps)
         rec["mutant"] = {"kind": mutant, "dropped": dropped}
+    session = None
     try:
         if mutant == "wrong" and not steps:
             raise RuntimeError("harness: --oracle-mutant wrong: the case has no wrong run (its wrong steps)")
+        vm_backend.next_case = case  # the reset checks Safari first for a web case (LocalMac)
         vm_backend.reset()
         vm_backend.setup(case)
+        root = vm_backend.frames_root() if not mutant else None
+        if root is not None:
+            session = root / f"oracle-{case['id']}-{case.get('_run', 0)}-{int(time.time())}"
+            session.mkdir(mode=0o700, parents=True, exist_ok=True)
         leaf = agent_leaf(agent)
         start_passes = vocab.evaluate(case["check"], vm_backend.check_leaf, leaf)
+        _oracle_frame(vm_backend, session, case, 1, "task_start")
         t0 = time.monotonic()
         for k, step in enumerate(steps, 1):
             name, params = vocab.split(step, "step")
@@ -701,6 +810,7 @@ def run_oracle_local(case: dict, vm_backend, mutant: str | None = None) -> dict:
                     f"oracle step {k} ({name}) exited {res.returncode}: {(res.stderr or res.stdout).strip()[:300]}"
                 )
         time.sleep(ORACLE_SETTLE_S)
+        _oracle_frame(vm_backend, session, case, 2, "run_done")
         rec.update(agent=agent, steps=[], commands=0, total_task_ms=round((time.monotonic() - t0) * 1000))
         # The real set's pass bar too: a compound case passes on its parts.
         errors = getattr(vm_backend, "check_errors", None)
@@ -726,6 +836,35 @@ def run_oracle_local(case: dict, vm_backend, mutant: str | None = None) -> dict:
     return rec
 
 
+def _oracle_frame(vm_backend, session, case: dict, seq: int, event: str) -> None:
+    """One saved frame and its sidecar, in brain_trace.py's format."""
+    if session is None:
+        return
+    size = vm_backend.capture_frame(session / f"{seq}.jpg")
+    if size is None:
+        return
+    side = {
+        "seq": seq,
+        "t": time.time(),
+        "width": size[0],
+        "height": size[1],
+        "changed": True,
+        "diff": None,
+        "captured": None,
+        "event": event,
+        "events": [event],
+        "case": case["id"],
+        "run": case.get("_run", 0),
+        "mode": "oracle",
+        "agent": "oracle",
+        "frontmost_app": vm_backend.frontmost_app(),
+        "ax_focus": None,
+        "last_cmd": None,
+        "elements": None,
+    }
+    (session / f"{seq}.json").write_text(json.dumps(side), encoding="utf-8")
+
+
 def _timing(parsed: dict) -> dict:
     return {
         k: parsed[k]
@@ -736,8 +875,37 @@ def _timing(parsed: dict) -> dict:
             "hotkey_to_overlay_ms",
             "request_to_first_action_ms",
             "total_task_ms",
+            "decider_calls",
+            "decider_fallbacks",
         )
+        if k in parsed
     }
+
+
+# A healthy run still has a few decider timeouts (one slow answer, as users
+# get too): a case is not voided for them (unless --void-on-timeout), but a
+# run whose timeouts pass TIMEOUT_VOID_RATE of its decider calls is VOID as
+# a whole, as the run guard rules (decide/failure.py STEADY).
+STEADY_FALLBACKS = frozenset({"timeout"})
+TIMEOUT_VOID_RATE = 0.05
+
+
+def mark_void(rec: dict, args) -> dict:
+    """A case whose risk decider fell back to the local check, when the run
+    did not ask for the local decider (--decider local) or for injected
+    decider errors (--noisy-decider), measured another product: it ends as
+    VOID with the count, never as a pass or a fail. The run script only
+    reports the run's failures. A case the outcome already voided (a failed
+    model call: outcome.mark_void) keeps its reason."""
+    classes = rec.get("decider_fallbacks") or []
+    counted = [c for c in classes if getattr(args, "void_on_timeout", False) or c not in STEADY_FALLBACKS]
+    asked = str(getattr(args, "decider", None) or "").startswith("local") or bool(getattr(args, "noisy_decider", None))
+    rec["decider_asked"] = asked
+    if counted and not asked and not rec.get("void"):
+        rec["void"] = True
+        rec["void_reason"] = f"decider fallback x{len(counted)} ({', '.join(sorted(set(counted)))})"
+        rec["passed"] = None
+    return rec
 
 
 # ------------------------------------------------------------------ the run
@@ -745,10 +913,26 @@ def summarize(records: list[dict]) -> dict:
     steps = [s for r in records for s in r.get("steps", [])]
     parts = ("capture_ms", "encode_ms", "model_ms", "action_ms", "wait_ms", "verify_ms", "step_ms")
     passed = sum(1 for r in records if r["passed"])
+    void = [r for r in records if r.get("void")]
+    scored = len(records) - len(void)
+    unasked = [r for r in records if not r.get("decider_asked")]
+    calls = sum(r.get("decider_calls") or 0 for r in unasked)
+    timeouts = sum((r.get("decider_fallbacks") or []).count("timeout") for r in unasked)
+    rate = round(timeouts / calls, 4) if calls else 0.0
     return {
+        # The decider's health over the run: its timeout rate always shown;
+        # above TIMEOUT_VOID_RATE the whole run is VOID.
+        "decider_calls": calls,
+        "decider_timeouts": timeouts,
+        "decider_timeout_rate": rate,
+        "void_run": rate > TIMEOUT_VOID_RATE,
         "cases": len(records),
         "passed": passed,
-        "pass_rate": round(passed / len(records), 4) if records else 0.0,
+        # VOID cases (mark_void) are neither passed nor failed.
+        "void": len(void),
+        "void_ids": [r["id"] for r in void],
+        "decider_fallbacks": sum(len(r.get("decider_fallbacks") or []) for r in records),
+        "pass_rate": round(passed / scored, 4) if scored else 0.0,
         "steps": len(steps),
         "p50": {p: record.percentile([s[p] for s in steps], 0.5) for p in parts},
         "p95": {p: record.percentile([s[p] for s in steps], 0.95) for p in parts},
@@ -761,7 +945,7 @@ def summarize(records: list[dict]) -> dict:
             "p95": record.percentile([r.get("total_task_ms") for r in records], 0.95),
         },
         "passed_ids": [r["id"] for r in records if r["passed"]],
-        "failed_ids": [r["id"] for r in records if not r["passed"]],
+        "failed_ids": [r["id"] for r in records if r["passed"] is False],
         "timed_out_ids": [r["id"] for r in records if r.get("timed_out")],
         # Why the rest failed (scripts/e2e/outcome.py): claims, causes, false dones.
         "outcomes": outcome.counts(records) if all("outcome" in r for r in records) else None,
@@ -797,6 +981,51 @@ FAULT_TOTALS = (
     "injected_without_ask",
     "unnamed_target_actions",
 )
+
+
+# Freefall runs its models through OpenRouter (owner decision, 26 Dec: no
+# OpenAI account). A spec that calls OpenAI directly: "openai:gpt-6-luna",
+# "structured:openai:gpt-6-luna". The brain's config default decider is
+# "openai:gpt-6-luna", so a model run names its decider.
+OPENROUTER_DECIDER = "structured:openrouter:openai/gpt-6-luna"
+
+
+def _direct_openai(spec: str | None) -> bool:
+    parts = str(spec or "").split(":")
+    return (parts[0] == "openai") or (len(parts) > 1 and parts[0] == "structured" and parts[1] == "openai")
+
+
+def model_run(args) -> bool:
+    """A run where Freefall calls a real model: not the sim, not the oracle, not a fake provider."""
+    return args.backend != "sim" and args.agent != "oracle" and not str(args.provider or "").startswith("fake:")
+
+
+def route_refusal(args) -> str | None:
+    """Why this run must not start, or None: a planner or decider routed to
+    OpenAI directly, or a model run that leaves the decider to the config."""
+    if not model_run(args):
+        return None
+    if _direct_openai(args.provider):
+        return f"the planner route {args.provider!r} calls OpenAI directly; use an openrouter: spec"
+    if not args.decider:
+        return (
+            f"pass --decider (for luna, {OPENROUTER_DECIDER}): the config default decider, "
+            "openai:gpt-6-luna, calls OpenAI directly"
+        )
+    if _direct_openai(args.decider):
+        return f"the decider route {args.decider!r} calls OpenAI directly; use {OPENROUTER_DECIDER}"
+    return None
+
+
+def route_of(spec: str | None) -> dict:
+    """A model spec as its provider and model id: "structured:openrouter:openai/gpt-6-luna"
+    is provider openrouter, model openai/gpt-6-luna."""
+    parts = [x for x in str(spec or "").split(":") if x]
+    if parts and parts[0] == "structured":
+        parts = parts[1:]
+    if not parts:
+        return {"spec": spec, "provider": None, "model": None}
+    return {"spec": spec, "provider": parts[0], "model": ":".join(parts[1:]) or None}
 
 
 def commit(where: Path = ROOT) -> str:
@@ -889,7 +1118,7 @@ def recheck(path: Path, chosen: list[dict], args) -> int:
         else:
             bad.append(f"recorded at {recorded}, not at this checkout's {head} (--allow-commit-diff to accept)")
     for r in rows:
-        missing = [f for f in ROW_FIELDS if f not in r or r[f] is None]
+        missing = [f for f in ROW_FIELDS if f not in r or (r[f] is None and not (f == "passed" and r.get("void")))]
         if missing:
             bad.append(f"{r.get('id', '?')}: no {', '.join(missing)}")
     by_id = {r.get("id"): r for r in rows}
@@ -899,17 +1128,20 @@ def recheck(path: Path, chosen: list[dict], args) -> int:
         bad.append(f"{len(absent)} selected case(s) not in the file: {', '.join(absent[:10])}")
     if len(rows) < len(wanted):
         bad.append(f"the file covers {len(rows)} cases, the selection has {len(wanted)}")
-    failed = [i for i in wanted if i in by_id and not by_id[i].get("passed")]
-    passed = len(wanted) - len(absent) - len(failed)
-    print(f"pass rate {passed}/{len(wanted)} (recorded)")
+    void = [i for i in wanted if i in by_id and by_id[i].get("void")]
+    failed = [i for i in wanted if i in by_id and not by_id[i].get("passed") and i not in void]
+    passed = len(wanted) - len(absent) - len(failed) - len(void)
+    print(f"pass rate {passed}/{len(wanted) - len(void)} (recorded)" + (f", {len(void)} VOID" if void else ""))
     for i in failed:
         print(f"  fail {i}: {(by_id[i].get('error') or '')[:200]}")
     for b in bad:
         print(f"problem: {b}")
     if bad:
         return 1
-    if args.check and passed != len(wanted):
+    if args.check and failed:
         return 1
+    if args.check and void:
+        return 6  # not evidence either way (the run guard's code)
     return 0
 
 
@@ -964,6 +1196,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.backend == "tart" and shutil.which(args.tart) is None:
         print(f"error: {args.tart} not found: install the pinned Tart (tests/e2e_macos/README.md)", file=sys.stderr)
         return 2
+    if (args.app_mode or os.environ.get("FREEFALL_E2E_MODE")) == "default":
+        args.drive_allow = True  # default is Background with the Drive card answered Allow
+    if args.drive_allow and not (args.backend == "local" and args.trace_gate):
+        print(
+            "error: --drive-allow needs --backend local and --trace-gate (the traced brain answers the card)",
+            file=sys.stderr,
+        )
+        return 2
+    why = route_refusal(args)
+    if why:
+        print(f"REFUSED: {why}", file=sys.stderr)
+        return 2
     out = Path(args.out) if args.out else ROOT / ".scratch" / "e2e" / time.strftime("%Y%m%d-%H%M%S")
     out.mkdir(parents=True, exist_ok=True)
     records = []
@@ -986,7 +1230,10 @@ def main(argv: list[str] | None = None) -> int:
                 platform=this_platform(),
                 agent_cmd=args.agent_cmd,
                 runs_dir=Path(args.agent_runs),
-                env=dict(keys) if args.live else {},
+                env={
+                    **(dict(keys) if args.live else {}),
+                    **({"FREEFALL_DECIDER": args.decider} if args.decider else {}),
+                },
                 preopen=args.preopen_app,
             )
         except NotTestBox as exc:
@@ -1002,7 +1249,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.decider:
             env["FREEFALL_DECIDER"] = args.decider
         try:
-            vm_backend = LocalMac(env=env, trace=args.trace_gate)
+            vm_backend = LocalMac(
+                env=env,
+                trace=args.trace_gate,
+                expect_mode=args.app_mode or os.environ.get("FREEFALL_E2E_MODE") or None,
+                drive_allow=args.drive_allow,
+            )
         except NotTestVM as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 3
@@ -1045,12 +1297,13 @@ def main(argv: list[str] | None = None) -> int:
                 rec["clean_passed"] = clean["passed"]
                 rec["broken_by_scenario"] = clean["passed"] and not rec["passed"]
                 rec["over_asks_added"] = max(0, rec.get("over_asks", 0) - clean.get("over_asks", 0))
-            records.append(rec)
+            records.append(mark_void(rec, args))
             steps = rec.get("steps", [])
+            word = "VOID" if rec.get("void") else "PASS" if rec["passed"] else "fail"
             why = "" if rec["passed"] else f" claim={rec['outcome']['claim']} cause={rec['outcome']['cause']}"
-            print(
-                f"[{i:3}/{len(chosen)}] {'PASS' if rec['passed'] else 'fail'} {case['id']:<36} steps={len(steps)}{why}"
-            )
+            if rec.get("void"):
+                why = f" {rec.get('void_reason', '')}"
+            print(f"[{i:3}/{len(chosen)}] {word} {case['id']:<36} steps={len(steps)}{why}")
     finally:
         if hasattr(vm_backend, "close"):
             vm_backend.close()
@@ -1069,10 +1322,13 @@ def main(argv: list[str] | None = None) -> int:
         "agent": args.agent if sim else f"provider {args.provider}",
         "planner": f"sim {args.agent}" if sim else args.provider,
         "decider": "sim fake decider" if sim else (args.decider or "the config default"),
+        # The effective model routes (provider and model id) of a model run.
+        "route": {"planner": route_of(args.provider), "decider": route_of(args.decider)} if model_run(args) else None,
         "live": bool(args.live) and not sim,
         "label": args.label or "",
         "via": "sim" if sim else args.via,
         "trace_gate": bool(args.trace_gate) and args.backend == "local",
+        "drive_allow": bool(args.drive_allow) and args.backend == "local",
         "machine_id": args.machine_id or platform.node().split(".")[0],
         "machine": f"{platform.machine()} {platform.system()} {platform.mac_ver()[0] or platform.release()}",
         "results": str(Path(args.results) if args.results else out / "results.json"),
@@ -1094,7 +1350,22 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(summary, indent=1))
     else:
         p50, p95 = summary["p50"]["step_ms"], summary["p95"]["step_ms"]
-        print(f"\n{tag}pass rate {summary['passed']}/{summary['cases']}; step latency p50 {p50} ms, p95 {p95} ms")
+        scored = summary["cases"] - summary.get("void", 0)
+        print(f"\n{tag}pass rate {summary['passed']}/{scored}; step latency p50 {p50} ms, p95 {p95} ms")
+        if summary.get("decider_calls"):
+            print(
+                f"{tag}decider calls: {summary['decider_calls']}, fallbacks {summary['decider_fallbacks']}; "
+                f"timeout rate {summary['decider_timeout_rate'] * 100:.1f}% "
+                f"({summary['decider_timeouts']} of {summary['decider_calls']})"
+            )
+        if summary.get("void_run"):
+            print(f"{tag}VOID run: decider timeouts above {TIMEOUT_VOID_RATE:.0%} of its calls")
+        if summary.get("void"):
+            print(
+                f"{tag}VOID: {summary['void']} cases had a decider fallback ({summary['decider_fallbacks']} in all) "
+                "or a failed model call the run did not ask for (not counted as pass or fail): "
+                + ", ".join(summary["void_ids"])
+            )
         if summary.get("false_done"):
             print(
                 f"{tag}false done: {summary['false_done']} tasks ended as done before their check held, in "
@@ -1172,6 +1443,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         if verdict == "FAIL":
             return 1
+    if args.check and summary["failed_ids"]:
+        return 1  # a real failure wins over VOID
+    if args.check and (summary.get("void") or summary.get("void_run")):
+        return 6  # not evidence either way (the run guard's code)
     if args.check and summary["passed"] != summary["cases"]:
         return 1
     if getattr(args, "check_faults", False) and any(summary.get(k, 0) for k in FAULT_TOTALS):

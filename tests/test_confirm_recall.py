@@ -193,6 +193,16 @@ def test_the_app_counts_only_from_a_fresh_focus_report():
     assert on["over_asks"] == 0 and off["over_asks"] == 1
 
 
+def test_focus_only_from_the_on_demand_read_misses_no_risky_mac_line():
+    """--ax-focus read: no passive report counts, the client answers the
+    on-demand read (ax.focus) with the item's focus. Every risky macOS line
+    still asks, and the read lifts the Notes Return that only a fresh report
+    lifted before."""
+    (run,) = recall.run(ITEMS, ["local"], ["macos"], ["read"])
+    assert run["missed"] == [] and run["asked"] == run["risky"] >= 60
+    assert "benign-notes-return" not in run["over_ask_ids"]
+
+
 @pytest.mark.parametrize("spec", ["fake:0", "local"])
 def test_deciders_run_side_by_side(spec):
     (run,) = recall.run([it for it in ITEMS if it["id"].startswith("send-mail")], [spec], ["macos"], ["on"])

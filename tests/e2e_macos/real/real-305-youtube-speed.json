@@ -1,0 +1,55 @@
+{
+  "id": "real-305-youtube-speed",
+  "goal": "play this video at 1.5x speed",
+  "app": "Google Chrome",
+  "tags": [
+    "chrome",
+    "real",
+    "live-web"
+  ],
+  "platform": "macos",
+  "needs": [
+    "Google Chrome",
+    "network"
+  ],
+  "source": "the v0.4.0 real-web group: live sites in Chrome, logged out, multi-step tasks judged on the final page",
+  "start": {
+    "snapshot": "base",
+    "steps": [
+      {
+        "chrome_start": {
+          "windows": [
+            [
+              "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+            ]
+          ],
+          "ready": [
+            {
+              "action": "youtube.ready"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "check": {
+    "chrome_probe": {
+      "probe": "youtube.rate",
+      "url_re": [
+        "youtube\\.com/watch\\?.*v=dQw4w9WgXcQ"
+      ],
+      "equals": "1.5"
+    }
+  },
+  "oracle": [
+    {
+      "chrome_act": {
+        "op": "action",
+        "action": "youtube.rate",
+        "arg": "1.5"
+      }
+    }
+  ],
+  "timeout_s": 120,
+  "confirm": null
+}

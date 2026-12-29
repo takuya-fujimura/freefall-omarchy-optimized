@@ -67,7 +67,9 @@ def test_a_batch_that_ends_refused_counts_every_turn(monkeypatch):
     result, lines, seen = run_turns(monkeypatch, turns)
     assert len(seen) == MAX_RECOVERIES + 1
     assert lines == [line for t in turns[: MAX_RECOVERIES + 1] for line in t]
-    assert result.status == "stopped" and result.summary == "command failed or denied"
+    # The stop says which line and why (public #1297), not only "command failed or denied".
+    last = MAX_RECOVERIES
+    assert result.status == "stopped" and result.summary == f'open "Missing {last}" did not run: open_not_found'
 
 
 @pytest.mark.usefixtures("unnamed_points_run")

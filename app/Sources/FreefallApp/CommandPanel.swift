@@ -22,7 +22,15 @@ final class CommandBoxPanel: NSPanel {
                                 styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
                                 backing: .buffered, defer: false)
         p.becomesKeyOnlyIfNeeded = false
+        OwnWindows.setKind(p.windowNumber, "command box")
         return p
+    }
+
+    /// Named for a drive-mode refusal at its point (Executor.ownWindowKindAt);
+    /// the window number can change when the panel is ordered in again.
+    override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+        super.order(place, relativeTo: otherWin)
+        OwnWindows.setKind(windowNumber, "command box")
     }
 
     override var canBecomeKey: Bool { true }

@@ -6,6 +6,7 @@ msi.dll return; the CI and release msi jobs run the check on the real MSI."""
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
 import re
 import struct
@@ -43,15 +44,12 @@ def good() -> dict:
             d(BRAIN, "INSTALLFOLDER", "brain"),
             d(PY, BRAIN, "pyth~1|python"),
         ],
-        "Component": [
-            c(k, v) for k, v in (("cLaunch", "INSTALLFOLDER"), ("cBrain", "INSTALLFOLDER"), ("cLic", "INSTALLFOLDER"))
-        ]
+        "Component": [c(k, v) for k, v in (("cLaunch", "INSTALLFOLDER"), ("cLic", "INSTALLFOLDER"))]
         + [c("cBinBrain", BIN), c("cExe", BIN), c("cPy", PY), c("cCli", BIN)],
         "File": [
             f("fLaunch", "cLaunch", "abcd.cmd|freefall.cmd"),
-            f("fBrain", "cBrain", "efgh.cmd|freefall-brain.cmd"),
             f("fLic", "cLic", "LICENSE.txt"),
-            f("fBinBrain", "cBinBrain", "ijkl.cmd|freefall-brain.cmd"),
+            f("fBinBrain", "cBinBrain", "ijkl.exe|freefall-brain.exe"),
             f("fExe", "cExe", "mnop.exe|freefall-windows.exe"),
             f("fPy", "cPy", "python.exe"),
             f("fCli", "cCli", "qrst.exe|freefall.exe"),
@@ -99,7 +97,7 @@ def test_the_v020_package_fails_on_every_missing_piece():
     found = "\n".join(check_msi.problems(v020()))
     for needle in (
         "no freefall.cmd",
-        "no bin\\freefall-brain.cmd",
+        "no bin\\freefall-brain.exe",
         "no Shortcut table",
         "ExitDialog",
         "WelcomeEulaDlg",
@@ -113,13 +111,13 @@ def test_the_v020_package_fails_on_every_missing_piece():
     ("change", "needle"),
     [
         (lambda t: t["File"].pop(0), "no freefall.cmd"),
-        # The brain launcher in the top folder only: not found by name on PATH.
-        (lambda t: t["File"].pop(3), "no bin\\freefall-brain.cmd"),
-        (lambda t: t["File"].pop(5), "brain\\python\\python.exe"),
+        # The brain launcher on PATH.
+        (lambda t: t["File"].pop(2), "no bin\\freefall-brain.exe"),
+        (lambda t: t["File"].pop(4), "brain\\python\\python.exe"),
         # The freefall command on PATH (public #2555).
-        (lambda t: t["File"].pop(6), "no bin\\freefall.exe"),
+        (lambda t: t["File"].pop(5), "no bin\\freefall.exe"),
         (lambda t: t["Component"][0].update(Directory_=BIN), "no freefall.cmd"),
-        (lambda t: t["Shortcut"][0].update(Target="[INSTALLFOLDER]freefall-brain.cmd"), "no Start menu entry"),
+        (lambda t: t["Shortcut"][0].update(Target="[INSTALLFOLDER]LICENSE.txt"), "no Start menu entry"),
         (lambda t: t["Shortcut"][0].update(Directory_="DesktopFolder"), "no Start menu entry"),
         (lambda t: t["Environment"][0].update(Value="[INSTALLFOLDER]"), "PATH"),
         (lambda t: t["InstallUISequence"].pop(), "ExitDialog"),
@@ -328,3 +326,35 @@ def test_the_build_links_the_c_runtime_in_and_checks_the_client():
     check = script.index('check_msi.py") imports (Join-Path $Stage "bin\\freefall-windows.exe")')
     assert copied < check < script.index("4/4 MSI")
     assert 'throw "the client needs a Visual C++ runtime DLL' in script[check:]
+
+
+def test_a_launcher_must_be_the_pinned_pips_t64_exe(monkeypatch):
+    """bin\\freefall.exe and bin\\freefall-brain.exe are pip's t64.exe, a #! line
+    naming the bundled Python relative to the launcher, then a zip. Another
+    pip's launcher, another #! line or no zip fails the build."""
+    lock = (ROOT / "clients/windows/packaging/build-pip-lock.txt").read_text(encoding="utf-8")
+    assert "pip==26.3.1 --hash=sha256:" in lock and "pip 26.3.1's" in (ROOT / "scripts/ci/check_msi.py").read_text()
+    assert check_msi.LAUNCHER_STUB_SIZE == 108032 and re.fullmatch(r"[0-9a-f]{64}", check_msi.LAUNCHER_STUB_SHA256)
+    stub = b"MZ" + bytes(126)
+    monkeypatch.setattr(check_msi, "LAUNCHER_STUB_SIZE", len(stub))
+    monkeypatch.setattr(check_msi, "LAUNCHER_STUB_SHA256", hashlib.sha256(stub).hexdigest())
+    shebang = check_msi.LAUNCHER_SHEBANG
+    assert shebang == b'#!"<launcher_dir>\\..\\brain\\python\\python.exe" -I -B\n'
+    assert check_msi.launcher_problems(stub + shebang + b"PK\x03\x04zip") == []
+    other = b"MZ" + bytes(125) + b"\x01"
+    assert "t64.exe" in check_msi.launcher_problems(other + shebang + b"PK\x03\x04zip")[0]
+    absolute = b'#!"C:\\build\\python.exe" -I -B\n'
+    assert "#! line" in check_msi.launcher_problems(stub + absolute + b"PK\x03\x04zip")[0]
+    assert "no zip" in check_msi.launcher_problems(stub + shebang + b"print(1)")[0]
+
+
+def test_the_launchers_command_reads_each_file(tmp_path, monkeypatch, capsys):
+    stub = b"MZ" + bytes(126)
+    monkeypatch.setattr(check_msi, "LAUNCHER_STUB_SIZE", len(stub))
+    monkeypatch.setattr(check_msi, "LAUNCHER_STUB_SHA256", hashlib.sha256(stub).hexdigest())
+    good, bad = tmp_path / "freefall.exe", tmp_path / "freefall-brain.exe"
+    good.write_bytes(stub + check_msi.LAUNCHER_SHEBANG + b"PK\x03\x04zip")
+    bad.write_bytes(stub + b"#!python\n" + b"PK\x03\x04zip")
+    assert check_msi.main(["check_msi.py", "launchers", str(good)]) == 0
+    assert check_msi.main(["check_msi.py", "launchers", str(good), str(bad)]) == 1
+    assert "freefall-brain.exe: its #! line" in capsys.readouterr().err

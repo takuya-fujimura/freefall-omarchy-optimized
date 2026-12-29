@@ -8,6 +8,7 @@ import pytest
 
 from brain_host import as_brain_host
 
+from freefall.brain.loop import Brain
 from freefall.config import Config
 from freefall.decide.fake import FakeDecider
 from freefall.providers.fake import FakeProvider
@@ -62,11 +63,11 @@ class App:
                 return
             await self.receive("confirm.reply", confirm_id=data["confirm_id"], approved=self.approve)
 
-    def frame(self, *elements, captured=None):
+    def frame(self, *elements, color="white", captured=None):
         seq = self.session.ring.seq + 1
         # A post-Esc frame must be strictly later, even on a coarse Windows clock.
         self.session.clock.t0_mono -= 0.05
-        self.session.media(HEADER.pack(1, captured if captured is not None else 0.1, seq) + jpeg())
+        self.session.media(HEADER.pack(1, captured if captured is not None else 0.1, seq) + jpeg(color=color))
         if captured is not None:
             self.session.ring.newest().meta.update(captured=captured, meta_received=True)
             self.session.ring.notify()
@@ -156,6 +157,28 @@ def test_changed_label_hands_only_the_remaining_work_to_normal_planning(tmp_path
             assert "actions already completed" not in client.session.telemetry.path.read_text()
 
     asyncio.run(run())
+
+
+def test_a_typed_routine_handed_to_the_planner_is_still_typed(tmp_path, monkeypatch):
+    typed = []
+    run_brain = Brain.run
+
+    async def record(self, task, **kw):
+        typed.append(self.typed_task)
+        return await run_brain(self, task, **kw)
+
+    monkeypatch.setattr(Brain, "run", record)
+
+    async def run():
+        async with app(tmp_path, monkeypatch) as client:
+            planner = FakeProvider(script=['press #5\ndone "found"\n'])
+            monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+            await client.register()
+            client.after = lambda app: app.frame(dict(BUTTON, n=5, title="Find"))
+            assert (await client.ask())["state"] == "done"
+
+    asyncio.run(run())
+    assert typed == [True]
 
 
 def send_plan():

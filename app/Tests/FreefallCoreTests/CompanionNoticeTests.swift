@@ -16,7 +16,7 @@ import Testing
 
     @Test func everyErrorSaysWhatHappenedInFortyCharacters() {
         let long = String(repeating: "detail ", count: 30)
-        for code in ["timeout", "stuck", "max_turns", "unverified", "instant", "insert", "agent_acting", "acting_lock", "audio", "audio_busy",
+        for code in ["timeout", "stuck", "max_turns", "unverified", "no_effect", "instant", "insert", "agent_acting", "acting_lock", "audio", "audio_busy",
                      "audio_empty", "capture_start", "task", "error", "something_new"] {
             let n = CompanionNotice.error(code: code, message: long)
             #expect(n.short.count <= CompanionNotice.limit, "\(code): \(n.short)")
@@ -41,6 +41,14 @@ import Testing
         #expect(n.full == retype)
         let other = "Stopped: the same actions kept repeating without progress"
         #expect(CompanionNotice.error(code: "stuck", message: other).short == "Stuck on the same step, so I stopped")
+    }
+
+    @Test func aTaskWhoseClicksChangedNothingNeverReadsAsDone() {
+        // Public #1297: the brain's no_effect status.
+        let msg = "Not done: click 102 390 left changed nothing on screen, and done was written again with no change since, so the task was not done"
+        let n = CompanionNotice.error(code: "no_effect", message: msg)
+        #expect(n.short == "Nothing changed, so it is not done" && n.full == msg)
+        #expect(!n.short.lowercased().hasPrefix("done"))
     }
 
     /// A model failure says what to do next.

@@ -18,6 +18,16 @@ private final class FixtureApp: NSRunningApplication {
     override var bundleURL: URL? { nil }
 }
 
+/// An app whose pid no process can have (above macOS's pid_max), so an AX
+/// walk of it reads nothing on the machine running the tests.
+private final class NoProcessApp: NSRunningApplication {
+    static let name = "No Process App 7f3c"
+    override var localizedName: String? { Self.name }
+    override var processIdentifier: pid_t { 99_999 }
+    override var bundleIdentifier: String? { "ai.freefall.no-process-7f3c" }
+    override var bundleURL: URL? { nil }
+}
+
 /// Element tables with the whole screen shared and no target app: one app's
 /// table, the app commands go to. Offline: no capture, no posted events.
 @Suite struct ScreenTablesTests {
@@ -39,12 +49,29 @@ private final class FixtureApp: NSRunningApplication {
 
     @Test func driveTablesAreTheAppInFront() {
         let e = Executor(mode: .drive)
+        e.menuBarPanelPID = { nil }  // no menu bar panel open
         e.isRunning = { _ in true }
         e.lastPID = 77
         e.frontmostPID = { 42 }
         #expect(e.elementApp() == 42)
         e.frontmostPID = { e.ownPID }
         #expect(e.elementApp() == nil)
+    }
+
+    @Test func driveTablesReadAnOpenMenuBarPanel() {
+        // Control Center's panel is open: its process is never the app in
+        // front, and its controls (the Focus panel's Do Not Disturb row) are
+        // what the screen shows.
+        let e = Executor(mode: .drive)
+        e.frontmostPID = { 42 }
+        e.menuBarPanelPID = { 55 }
+        #expect(e.elementApp() == 55)
+        e.menuBarPanelPID = { e.ownPID }
+        #expect(e.elementApp() == 42)  // never Freefall
+        let bg = Executor(mode: .background)
+        bg.frontmostPID = { 42 }
+        bg.menuBarPanelPID = { 55 }
+        #expect(bg.elementApp() == 42)  // Background keeps its own rule
     }
 
     @Test func aTargetAppKeepsItsOwnTable() {
@@ -115,11 +142,14 @@ private final class FixtureApp: NSRunningApplication {
     }
 
     /// The same session, with `rows` (role, title, value, top-left) read
-    /// for the fixture app; everything that goes out.
+    /// for the fixture app; everything that goes out. `windows`: the other
+    /// apps' windows given the fixture's pid (default: one over the top-left
+    /// corner, over "Secret note").
     @MainActor
     func published(task: TaskUpdated?,
                    rows: [(String, String, String?, Double)] = [("AXButton", "Secret note", nil, 10), ("AXButton", "Visible", nil, 100)],
-                   coveredText: Bool = true, bundle: String? = nil, showing: PasswordManagers.Showing = .init())
+                   coveredText: Bool = true, bundle: String? = nil, showing: PasswordManagers.Showing = .init(),
+                   windows: ((pid_t) -> [ScreenTableFilter.Window])? = nil)
         async throws -> (infos: [AXElementInfo], covered: [Int]?)
     {
         var cfg = SessionConfig()
@@ -134,7 +164,8 @@ private final class FixtureApp: NSRunningApplication {
         s.tableSourceShowing = { _ in showing }
         if let bundle { s.tableSourceBundle = { _ in bundle } }
         if let task { s.noteTask(task) }
-        s.screenWindows = { [ScreenTableFilter.Window(pid: pid + 1, rect: CGRect(x: 0, y: 0, width: 50, height: 50))] }
+        let others = windows?(pid) ?? [ScreenTableFilter.Window(pid: pid + 1, rect: CGRect(x: 0, y: 0, width: 50, height: 50))]
+        s.screenWindows = { others }
         s.readTable = { app, _, keep in
             // ElementReader.table with synthetic elements: `keep` drops
             // before numbering, as there; no app, no rows, as there.
@@ -319,6 +350,189 @@ private final class FixtureApp: NSRunningApplication {
         #expect(!ScreenTableFilter.covers(layer: 25, alpha: 1))  // status items
         #expect(!ScreenTableFilter.covers(layer: 0, alpha: 0))  // drawn nowhere
         #expect(!ScreenTableFilter.covers(layer: -2_147_483_624, alpha: 1))  // desktop picture
+        #expect(ScreenTableFilter.covers(layer: ScreenTableFilter.cursorLevel, alpha: 1))  // only the pointer itself is skipped
+    }
+
+    @Test func theElementUnderThePointerStaysInTheTable() {
+        // The Window Server draws the pointer in a 28x40 pt window on top of
+        // everything (seen on a test Mac). A click goes through it, so the
+        // button the agent just clicked is still named on the next turn.
+        let button = ElementSnapshot(role: "AXButton", name: "Bold", frame: [700, 430, 60, 30], enabled: true, pid: 5)
+        let mine = ScreenTableFilter.Window(pid: 5, rect: CGRect(x: 0, y: 0, width: 1440, height: 900))
+        let pointer = CGRect(x: 715, y: 445, width: 28, height: 40)
+        func windows(_ list: [(pid: Int32, owner: String, rect: CGRect, layer: Int)]) -> [ScreenTableFilter.Window] {
+            list.filter { ScreenTableFilter.covers(layer: $0.layer, alpha: 1)
+                && !ScreenTableFilter.isPointer(layer: $0.layer, owner: $0.owner, rect: $0.rect) }
+                .map { ScreenTableFilter.Window(pid: $0.pid, rect: $0.rect, layer: $0.layer) }
+        }
+        let level = ScreenTableFilter.cursorLevel
+        #expect(ScreenTableFilter.uncovered(button, layer: nil, pid: 5,
+                                            windows: windows([(201, "Window Server", pointer, level), (5, "Me", mine.rect, 0)])))
+        // Another owner's window at the cursor level (a drawing tool, a click
+        // visualiser, a screen-share overlay) still covers, at any size, and
+        // so does a Window Server window larger than a pointer.
+        #expect(!ScreenTableFilter.uncovered(button, layer: nil, pid: 5,
+                                             windows: windows([(77, "Presentify", pointer, level), (5, "Me", mine.rect, 0)])))
+        #expect(!ScreenTableFilter.uncovered(button, layer: nil, pid: 5,
+                                             windows: windows([(77, "Presentify", mine.rect, level), (5, "Me", mine.rect, 0)])))
+        #expect(!ScreenTableFilter.uncovered(button, layer: nil, pid: 5,
+                                             windows: windows([(201, "Window Server", mine.rect, level), (5, "Me", mine.rect, 0)])))
+        #expect(!ScreenTableFilter.isPointer(layer: 0, owner: "Window Server", rect: pointer))
+    }
+
+    static let alertStack = "AXNotificationCenterAlertStack"
+
+    /// Notification Center's accessibility tree as a test Mac showed it with
+    /// one alert on screen: a full-display window and hosting view, the
+    /// notification list on the right, and the alert stack in it.
+    static func notificationCenterTree(stack: CGRect? = CGRect(x: 1080, y: 46, width: 344, height: 89),
+                                       extra: [ScreenTableFilter.OverlayNode] = []) -> [ScreenTableFilter.OverlayNode]
+    {
+        typealias N = ScreenTableFilter.OverlayNode
+        let alerts = stack.map { [N(role: "AXGroup", frame: CGRect(x: 1080, y: 46, width: 344, height: 97),
+                                    children: [N(role: "AXGroup", subrole: alertStack, named: true, frame: $0, children: [])])] } ?? []
+        let list = N(role: "AXScrollArea", frame: CGRect(x: 688, y: 0, width: 752, height: 880), children: alerts + extra)
+        let host = N(role: "AXGroup", subrole: "AXHostingView", frame: CGRect(x: 0, y: 0, width: 1440, height: 900), children: [
+            N(role: "AXGroup", frame: CGRect(x: 688, y: 0, width: 752, height: 880), children: [list]),
+            N(role: "AXGroup", frame: CGRect(x: 720, y: 450, width: 0, height: 0), children: []),
+        ])
+        return [N(role: "AXWindow", subrole: "AXSystemDialog", named: true, frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+                  children: [host])]
+    }
+
+    static let display = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    static let notificationCenter = "com.apple.notificationcenterui"
+
+    @Test func aNotificationCoversOnlyWhatIsUnderIt() {
+        // The window Notification Center keeps over the whole display covers
+        // only the alert it draws, with an 8 pt margin (its close button and
+        // shadow stick out): a row partly under it is covered, the rest of
+        // the app is not.
+        let full = ScreenTableFilter.Window(pid: 442, rect: Self.display, layer: 21)
+        let parts = ScreenTableFilter.coverParts(full, displays: [Self.display], bundle: { Self.notificationCenter },
+                                                 drawn: { ScreenTableFilter.drawnFrames(Self.notificationCenterTree()) })
+        #expect(parts.map(\.rect) == [CGRect(x: 1072, y: 38, width: 360, height: 105)])
+        #expect(parts.allSatisfy { $0.pid == 442 && $0.layer == 21 })
+        let mine = ScreenTableFilter.Window(pid: 5, rect: CGRect(x: 0, y: 0, width: 1440, height: 900))
+        let windows = parts + [mine]
+        let row = ElementSnapshot(role: "AXRow", name: "Inbox item", frame: [700, 100, 400, 20], enabled: true, pid: 5)
+        let button = ElementSnapshot(role: "AXButton", name: "Send", frame: [100, 100, 60, 20], enabled: true, pid: 5)
+        let close = ElementSnapshot(role: "AXButton", name: "Reply", frame: [1300, 140, 60, 2], enabled: true, pid: 5)
+        #expect(!ScreenTableFilter.uncovered(row, layer: nil, pid: 5, windows: windows))
+        #expect(ScreenTableFilter.uncovered(button, layer: nil, pid: 5, windows: windows))
+        #expect(!ScreenTableFilter.uncovered(close, layer: nil, pid: 5, windows: windows))  // in the margin below the alert
+        // No alert left: the empty list draws nothing.
+        #expect(ScreenTableFilter.drawnFrames(Self.notificationCenterTree(stack: nil)) == [])
+        // A zero-size group (SwiftUI reports some) is walked into: an alert
+        // under it still covers. Its children unread: unknown.
+        typealias N = ScreenTableFilter.OverlayNode
+        let alert = CGRect(x: 548, y: 300, width: 344, height: 120)
+        let centred = N(role: "AXGroup", named: true, frame: CGRect(x: 720, y: 450, width: 0, height: 0),
+                        children: [N(role: "AXGroup", subrole: "AXNotificationCenterBanner", named: true, frame: alert, children: [])])
+        let window = { (kid: N) in [N(role: "AXWindow", named: true, frame: Self.display, children: [kid])] }
+        #expect(ScreenTableFilter.drawnFrames(window(centred)) == [alert.insetBy(dx: -8, dy: -8)])
+        let unread = N(role: "AXGroup", frame: CGRect(x: 720, y: 450, width: 0, height: 0), children: nil)
+        #expect(ScreenTableFilter.drawnFrames(window(unread)) == nil)
+    }
+
+    @Test func theOpenNotificationPanelCoversTheWholeDisplay() {
+        // Opened from the clock, the panel lists widgets next to the alerts.
+        // A click outside the widgets only closes the panel, so the whole
+        // window covers: anything drawn that is not an alert or banner.
+        typealias N = ScreenTableFilter.OverlayNode
+        let widget = N(role: "AXGroup", named: true, frame: CGRect(x: 1080, y: 160, width: 344, height: 160), children: [])
+        let button = N(role: "AXButton", named: true, frame: CGRect(x: 1200, y: 840, width: 100, height: 24), children: [])
+        let full = ScreenTableFilter.Window(pid: 442, rect: Self.display, layer: 21)
+        for extra in [[widget], [button], [widget, button]] {
+            let tree = Self.notificationCenterTree(extra: extra)
+            #expect(ScreenTableFilter.drawnFrames(tree) == nil)
+            let parts = ScreenTableFilter.coverParts(full, displays: [Self.display], bundle: { Self.notificationCenter },
+                                                     drawn: { ScreenTableFilter.drawnFrames(tree) })
+            #expect(parts.map(\.rect) == [Self.display])
+        }
+        // Widgets alone, no alert: the same.
+        #expect(ScreenTableFilter.drawnFrames(Self.notificationCenterTree(stack: nil, extra: [widget])) == nil)
+    }
+
+    @Test func anUnreadNotificationCenterCoversTheWholeDisplay() {
+        typealias N = ScreenTableFilter.OverlayNode
+        let full = ScreenTableFilter.Window(pid: 442, rect: Self.display, layer: 21)
+        func parts(_ tree: [N]?) -> [CGRect] {
+            ScreenTableFilter.coverParts(full, displays: [Self.display], bundle: { Self.notificationCenter },
+                                         drawn: { tree.flatMap(ScreenTableFilter.drawnFrames) }).map(\.rect)
+        }
+        #expect(parts(nil) == [Self.display])  // its windows could not be read, or the read ran out of time
+        #expect(parts([]) == [Self.display])  // no window at all
+        // Children not read (past the read limit), or no frame: unknown.
+        #expect(parts([N(role: "AXWindow", frame: Self.display, children: nil)]) == [Self.display])
+        #expect(parts([N(role: "AXWindow", frame: nil, children: [])]) == [Self.display])
+        // A window with nothing in it, or a group with nothing in it: not an alert, so the whole window.
+        #expect(parts([N(role: "AXWindow", frame: Self.display, children: [])]) == [Self.display])
+        let box = CGRect(x: 100, y: 100, width: 300, height: 200)
+        #expect(parts([N(role: "AXWindow", frame: Self.display, children: [N(role: "AXGroup", frame: box, children: [])])])
+            == [Self.display])
+        // Only Notification Center, and only a window over a whole display.
+        let other = ScreenTableFilter.coverParts(full, displays: [Self.display], bundle: { "com.example.overlay" },
+                                                 drawn: { [] })
+        #expect(other.map(\.rect) == [Self.display])
+        let banner = ScreenTableFilter.Window(pid: 442, rect: CGRect(x: 1080, y: 46, width: 344, height: 89), layer: 21)
+        let small = ScreenTableFilter.coverParts(banner, displays: [Self.display], bundle: { Self.notificationCenter },
+                                                 drawn: { [] })
+        #expect(small.map(\.rect) == [banner.rect])
+    }
+
+    @MainActor @Test func aFullDisplayNotificationWindowNoLongerEmptiesTheTable() async throws {
+        // The test Macs' case: Notification Center kept a full-display window
+        // for an alert that stayed on screen, and every element of every app
+        // counted as covered, so every whole-screen table went out empty and
+        // every pixel click asked. Now only the alert covers.
+        let area = CGRect(x: 0, y: 0, width: 200, height: 200)
+        let whole: (pid_t) -> [ScreenTableFilter.Window] = { pid in
+            [ScreenTableFilter.Window(pid: pid + 1, rect: area, layer: 21)]
+        }
+        let empty = try await published(task: nil, windows: whole)
+        #expect(empty.infos.isEmpty)  // counted whole (also: its windows could not be read)
+        let alert: (pid_t) -> [ScreenTableFilter.Window] = { pid in
+            ScreenTableFilter.coverParts(ScreenTableFilter.Window(pid: pid + 1, rect: area, layer: 21), displays: [area],
+                                         bundle: { Self.notificationCenter },
+                                         drawn: { [CGRect(x: 95, y: 95, width: 30, height: 30)] })
+        }
+        let named = try await published(task: nil, windows: alert)
+        #expect(named.infos.compactMap(\.title) == ["Secret note"])  // "Visible" is under the alert
+    }
+
+    /// An `ax.query` with no target app (the Settings done check reads the
+    /// app in front this way) reads nothing from a source whose table is
+    /// hidden: the answer names no app and lists nothing.
+    @MainActor @Test func anAXQueryReadsNoHiddenSource() async throws {
+        let cases: [(bundle: String?, hidden: Bool)] = [("com.1password.1password", true), (nil, false)]
+        for (bundle, hidden) in cases {
+            var cfg = SessionConfig()
+            cfg.captureEnabled = false
+            cfg.captureMode = .screen
+            cfg.mode = .background
+            let s = ClientSession(config: cfg)
+            let me: NSRunningApplication = NoProcessApp()
+            s.appForAX = { _, _ in me }
+            // With a frame mapping the read names the app it walked (none here: no such process).
+            s.latest = Mapping(shotW: 128, shotH: 96, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 64, heightPt: 48, scale: 2))
+            s.tableSourceShowing = { _ in .init() }
+            if let bundle { s.tableSourceBundle = { _ in bundle } }
+            let result = Locked<Envelope?>(nil)
+            s.connection.sentTap = { e in if e.type == EventType.axResult { result.set(e) } }
+            s.answerAX(AXQuery(query_id: "q1", app: nil))
+            for _ in 0..<200 where result.get() == nil { try await Task.sleep(nanoseconds: 10_000_000) }
+            guard case .object(let o)? = result.get()?.data else {
+                Issue.record("no ax.result")
+                continue
+            }
+            if hidden {
+                #expect(o["elements"] == .array([]))
+                #expect(o["app"] == nil || o["app"] == .null)
+            } else {
+                #expect(o["app"] == .string(NoProcessApp.name))
+            }
+        }
     }
 
     @Test func aPasswordManagerNeverGivesAWholeScreenTable() {

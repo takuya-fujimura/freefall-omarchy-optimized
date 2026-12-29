@@ -27,7 +27,7 @@ from freefall.providers.fake import FakeProvider
 from freefall.safety.gate import SafetyGate
 
 from brain_host import as_brain_host
-from test_elements import client, payload
+from test_elements import as_drive, client, payload
 from test_server import send
 
 LOW = 0.1 * 4  # the fake decider's score is out of levels - 1 (4): 0.1
@@ -55,7 +55,9 @@ async def replay(monkeypatch, elements, script, task="Tidy up.", focus=None, mod
     monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
     ran, asked = [], []
     as_brain_host(monkeypatch, platform)
-    async with client(decider="fake", mode=mode, platform=platform) as (ws, s):
+    async with client(decider="fake", mode="background" if mode == "drive" else mode, platform=platform) as (ws, s):
+        if mode == "drive":
+            await as_drive(ws, s, monkeypatch)
         await send(ws, "ax.elements", **payload(*elements))
         if focus is not None:
             await send(ws, "client.state", held=[], frontmost_app="FixtureApp", pointer=dict(x=1, y=1), ax_focus=focus)
@@ -148,8 +150,17 @@ def test_return_in_a_search_field_still_runs(monkeypatch):
     ],
 )
 def test_send_shortcuts_ask(monkeypatch, platform, combo):
-    ran, asked = run(monkeypatch, [FIELD], f'press {combo}\ndone "sent"\n', platform=platform)
+    # Windows Background never sends a chord (test_windows_background_chords):
+    # Drive is where the gate is all that stands between it and the app.
+    mode = "drive" if platform == "windows" else "background"
+    ran, asked = run(monkeypatch, [FIELD], f'press {combo}\ndone "sent"\n', platform=platform, mode=mode)
     assert len(asked) == 1 and not any(line.startswith("press") for line in ran)
+
+
+@pytest.mark.parametrize("combo", ["ctrl+return", "ctrl+enter", "alt+s"])
+def test_windows_background_refuses_send_shortcuts_before_the_gate(monkeypatch, combo):
+    ran, asked = run(monkeypatch, [FIELD], f'press {combo}\ndone "sent"\n', platform="windows")
+    assert asked == [] and not any(line.startswith("press") for line in ran)
 
 
 def test_windows_send_shortcuts_confirm_by_rule(monkeypatch):

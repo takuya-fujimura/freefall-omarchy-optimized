@@ -15,6 +15,7 @@ use freefall_pycompat::text::{self, is_printable, len, lower, lstrip, prefix, re
 use serde_json::{Map, Value, json};
 
 use crate::draw;
+use crate::elements::element_role;
 use crate::keys::{is_modifier, normalize_key, parse_combo};
 use crate::links::link_error;
 
@@ -167,6 +168,10 @@ pub(crate) struct Res {
     pub click_count: PyRe,
     pub task_id: PyRe,
     pub fence_tag: PyRe,
+    pub echo_status: PyRe,
+    pub echo: PyRe,
+    pub quoted: PyRe,
+    pub type_echo: PyRe,
 }
 
 const NUM: &str = r"-?\d+(?:\.\d+)?";
@@ -189,6 +194,10 @@ pub(crate) fn res() -> &'static Res {
             click_count: PyRe::plain(r"x[1-3]"),
             task_id: PyRe::plain(r"[0-9]{1,18}"),
             fence_tag: PyRe::plain(r"[A-Za-z0-9_-]+"),
+            echo_status: PyRe::plain(r"\s*\([^()\r\n]{1,300}\)$"),
+            echo: PyRe::plain(r#"on [a-z][a-z ]{0,40}?(?: (?:in )?"(?:[^"\\]|\\.)*")?"#),
+            quoted: PyRe::new(r#"(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')"#, dotall),
+            type_echo: PyRe::new(r#"("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s+(on .*)"#, dotall),
         }
     })
 }
@@ -241,6 +250,33 @@ pub fn unquote(text: &str) -> String {
     out
 }
 
+/// `_quoted_then_prose`: the quoted part of `text` when a closed quote is followed
+/// by more words and the text does not end with that quote (the planner's own
+/// reasoning after a say). None otherwise.
+fn quoted_then_prose(text: &str) -> Option<String> {
+    let s: Vec<char> = strip(text).chars().collect();
+    if s.len() < 2 || !(s[0] == '"' || s[0] == '\'') || s[s.len() - 1] == s[0] {
+        return None;
+    }
+    let mut i = 1;
+    while i < s.len() {
+        if s[i] == '\\' {
+            i += 2;
+            continue;
+        }
+        if s[i] == s[0] {
+            let tail: String = s[i + 1..].iter().collect();
+            return if strip(&tail).is_empty() {
+                None
+            } else {
+                Some(s[..=i].iter().collect())
+            };
+        }
+        i += 1;
+    }
+    None
+}
+
 /// True when `text` opens a quote that never closes (a cut-off line).
 fn unterminated_quote(text: &str) -> bool {
     let s: Vec<char> = strip(text).chars().collect();
@@ -261,15 +297,19 @@ fn unterminated_quote(text: &str) -> bool {
     true
 }
 
-fn clean(line: &str) -> String {
-    let s: String = line
-        .chars()
+/// `_SMART`: curly quotes read as straight ones.
+fn straight(s: &str) -> String {
+    s.chars()
         .map(|c| match c {
             '“' | '”' | '„' => '"',
             '‘' | '’' => '\'',
             c => c,
         })
-        .collect();
+        .collect()
+}
+
+fn clean(line: &str) -> String {
+    let s = straight(line);
     let r = res();
     let s = strip(&s).to_string();
     let s = r.prefix.sub(&s, 1, |_| String::new());
@@ -334,6 +374,42 @@ pub fn element_name(el: &Value) -> String {
     String::new()
 }
 
+/// `button "Send"`; an unnamed element by its nearest named ancestor
+/// (`button in "Message actions"`). Untrusted app text, name capped at 80.
+fn element_describe(el: &Value) -> String {
+    let role = el.as_object().map(element_role).unwrap_or_default();
+    let name = element_name(el);
+    if !name.is_empty() {
+        return format!("{role} {}", quote(prefix(&name, 80)));
+    }
+    if let Some(Value::String(a)) = el.get("ancestor") {
+        let a = strip(a);
+        if !a.is_empty() {
+            return format!("{role} in {}", quote(prefix(a, 80)));
+        }
+    }
+    role
+}
+
+/// Whether what follows an element line is the history's words for that very
+/// element: true (role and name are `el`'s), false (they name another one),
+/// None (not the history's words at all). `named`: a quoted name alone
+/// (`press #19 "Play"`) counts too, and must be the element's whole name (or
+/// the 80 characters the history shows of it).
+fn echoed_words(tail: &str, el: &Value, named: bool) -> Option<bool> {
+    if named && res().quoted.is_full(tail) {
+        let name = straight(&element_name(el));
+        let said = unquote(tail);
+        return Some(!name.is_empty() && (said == name || said == prefix(&name, 80)));
+    }
+    let mine = straight(&format!("on {}", element_describe(el)));
+    let bare = res().echo_status.sub(tail, 0, |_| String::new());
+    if tail == mine || bare == mine {
+        return Some(true);
+    }
+    res().echo.is_full(&bare).then_some(false)
+}
+
 fn first_upper(word: &str) -> bool {
     word.chars().next().is_some_and(|c| c.is_ascii_uppercase())
 }
@@ -357,12 +433,51 @@ fn element_line(
         };
     };
     let n = text::int(group(&m, 1))?;
-    let tail = strip(group(&m, 2));
+    let mut tail = strip(group(&m, 2));
     if !(1..=MAX_ELEMENT_ID).contains(&n) {
         return bad(format!("no element #{n} in the table"));
     }
     let mut text_arg = None;
     let mut point_label = None;
+    let mut echoed = false;
+    let el = elements.and_then(|e| e.get(n)).filter(|el| el.is_object());
+    if let Some(el) = el
+        && verb != "point"
+        && verb_raw != "rightclick"
+        && verb_raw != "right_click"
+    {
+        // The history's own words after the line say nothing new when they
+        // name #N, and are dropped. When they name another element, #N is not
+        // the one meant: never pressed.
+        let (kept, words) = if verb == "type" {
+            match res().type_echo.fullmatch(tail) {
+                Some(m) => (group(&m, 1), group(&m, 2)),
+                None => ("", ""),
+            }
+        } else {
+            ("", tail)
+        };
+        let same = if words.is_empty() {
+            None
+        } else {
+            echoed_words(words, el, verb == "press" || verb == "click")
+        };
+        match same {
+            Some(false) => {
+                let said = res().echo_status.sub(words, 0, |_| String::new());
+                let said = prefix(said.strip_prefix("on ").unwrap_or(&said), 100);
+                return bad(format!(
+                    "the line says #{n} is {said}, but #{n} is {} now; nothing was sent",
+                    element_describe(el)
+                ));
+            }
+            Some(true) => {
+                echoed = true;
+                tail = kept;
+            }
+            None => {}
+        }
+    }
     let kind;
     if verb == "point" {
         match label(tail) {
@@ -401,9 +516,8 @@ fn element_line(
     let Some(elements) = elements else {
         return bad("no element table this turn; use coordinates".into());
     };
-    let el = match elements.get(n) {
-        Some(el @ Value::Object(_)) => el.clone(),
-        _ => return bad(format!("no element #{n} in the table")),
+    let Some(el) = el.cloned() else {
+        return bad(format!("no element #{n} in the table"));
     };
     if kind != "el_focus" && kind != "el_point" && el.get("enabled") == Some(&Value::Bool(false)) {
         return bad(format!("element #{n} is disabled"));
@@ -431,7 +545,7 @@ fn element_line(
         format!("{} #{n}", if kind == "el_focus" { "focus" } else { "press" })
     };
     let mut cmd = Command::new(kind, a, &line, index);
-    if raw != line {
+    if raw != line && !echoed {
         cmd.source = Some(raw.into());
     }
     Some(Parsed::Command(cmd))
@@ -534,6 +648,11 @@ pub fn parse_line(
         }
         if let Some(t) = rest.strip_prefix(':') {
             rest = strip(t).to_string();
+        }
+        if verb == "say" {
+            if let Some(q) = quoted_then_prose(&rest) {
+                rest = q;
+            }
         }
         if unterminated_quote(&rest) {
             return bad("unterminated quoted string".into());

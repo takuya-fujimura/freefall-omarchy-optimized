@@ -16,7 +16,7 @@ import pytest
 
 from freefall.decide.fake import FakeDecider
 
-from test_brain import clicks, make
+from test_brain import _screen_moves_after_each_action, clicks, make
 
 
 class SlowStepDone(FakeDecider):
@@ -48,6 +48,7 @@ def _run(scripts, p, **cfg):
     decider = StopDuringStepDone(ref, p)
     brain, provider, backend, _ = make(scripts, decider=decider, app_response_timeout_s=0.05, **cfg)
     ref.append(brain)
+    _screen_moves_after_each_action(brain)  # the clicks worked (public #1297: done needs a change)
     brain.cfg.dry_run = False
     result = asyncio.run(brain.run("t"))
     return result, provider, backend, decider
@@ -85,6 +86,7 @@ def test_the_time_limit_passed_during_the_early_step_done_ends_the_run():
     brain, provider, backend, _ = make(
         ["click 10 10\n", 'click 20 20\ndone "x"\n'], decider=decider, app_response_timeout_s=0.05, max_seconds=0.3
     )
+    _screen_moves_after_each_action(brain)
     brain.cfg.dry_run = False
     t0 = time.monotonic()
     result = asyncio.run(brain.run("t"))
@@ -100,6 +102,7 @@ def test_without_a_stop_the_early_step_done_still_ends_the_run_as_done():
     brain, provider, backend, _ = make(
         ["click 10 10\n", 'click 20 20\ndone "x"\n'], decider=decider, app_response_timeout_s=0.05
     )
+    _screen_moves_after_each_action(brain)
     brain.cfg.dry_run = False
     result = asyncio.run(brain.run("t"))
 
