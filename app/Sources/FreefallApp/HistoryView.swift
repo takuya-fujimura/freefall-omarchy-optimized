@@ -98,7 +98,7 @@ struct HistoryView: View {
                 }
                 HStack(spacing: 8) {
                     Button("Replay in Dry-run") {
-                        state.mode = .dryRun
+                        state.chooseMode(.dryRun)
                         state.ask(t.title, replay: true)  // never remembered: the title may be model text
                     }.buttonStyle(SecondaryButton())
                         // A typing request saved as its length: nothing to replay.

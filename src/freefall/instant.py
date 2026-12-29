@@ -17,6 +17,9 @@
     again | a little more      -> within 15 s of a scroll: the same scroll
                                   (a little more: half of it)
     another page | one more page -> the same scroll again within 15 s, else one page down
+    press | click <name>       -> press #N, only for the one control of that name
+                                  in the target app's element table (button_name,
+                                  named_control; the session checks the rest)
 
 A match becomes ordinary command lines. The session runs them through the
 safety gate and its mode (dry-run, background, drive) exactly like lines a
@@ -36,7 +39,8 @@ from pathlib import Path
 
 from .act.keys import parse_combo
 from .platforms import resolve_platform
-from .commands import MAX_TYPE_CHARS, quote
+from .commands import MAX_TYPE_CHARS, element_name, quote
+from .elements import SECURE_ROLES
 from .commands import MAX_OPEN_CHARS as MAX_LINK_CHARS
 from .open_links import instant_link, link_error
 
@@ -180,10 +184,15 @@ class InstantError(ValueError):
     """A matched command that cannot run here; the message is for the user."""
 
 
+class TableChanged(InstantError):
+    """The element table changed between finding a named control and pressing
+    it: the name may now mean another control, or none. Nothing was pressed."""
+
+
 @dataclass(frozen=True)
 class Intent:
-    kind: str  # open | scroll | press | click | type | repeat
-    text: str = ""  # open: the name; type: the text
+    kind: str  # open | scroll | press | click | type | repeat | element
+    text: str = ""  # open: the name; type: the text; element: the name the user said
     keys: tuple[str, ...] = ()
     dx: int = 0
     dy: int = 0
@@ -192,6 +201,7 @@ class Intent:
     scale: float = 1.0  # repeat: 1 = again, 0.5 = a little more
     pages: float = 0.0  # scroll: signed pages (down > 0); plan() turns it into pixels of the frame
     switch: bool = False  # open: said as "switch to <name>" (a name no app has goes to the planner)
+    element: int = 0  # element: the id of that control in the element table
 
 
 def _quoted(s: str) -> str | None:
@@ -427,6 +437,167 @@ def match(
     return None
 
 
+# "press Save", "click Send": one control by its name. Idea credited to Dardo
+# (github.com/manurueda/dardo, MIT), which presses a control the user names
+# when exactly one in the window has that name; this is our own code.
+_NAMED = re.compile(r"^(press|click)\s+(.+)$", re.I | re.S)
+MAX_NAME_CHARS = 60
+MAX_NAME_WORDS = 6
+# Words after the verb that point rather than name: `click` alone and
+# `click here` are the pointer's (match above); these go to the model.
+_NOT_A_NAME = frozenset({"here", "there", "it", "that", "this", "them", "on", "me", "again", "twice"})
+# Roles a user presses. Fields, text areas, cells, rows, sliders and the like
+# are not pressed by their name: a field's name is its placeholder.
+PRESSABLE_ROLES = frozenset(
+    {
+        "AXButton",
+        "AXCheckBox",
+        "AXRadioButton",
+        "AXMenuItem",
+        "AXMenuButton",
+        "AXPopUpButton",
+        "AXLink",
+        "AXTab",
+        "AXDisclosureTriangle",
+        # The Windows and Linux clients' roles (elements.ACTIONABLE).
+        "button",
+        "link",
+        "tab",
+        "menuitem",
+        "checkbox",
+        "radio",
+    }
+)
+
+
+# Window chrome macOS adds to a window while it is being captured (the
+# window-sharing control in the title bar, macOS 26). The client reports it as
+# in an open dialog, but no dialog is open: it must not hide the window's own
+# controls from a named press, and nobody presses it by name.
+_CHROME_NAMES = frozenset({"WindowSharingSessionButton"})
+
+
+def is_chrome(el: dict) -> bool:
+    return any(el.get(k) in _CHROME_NAMES for k in ("title", "label", "id"))
+
+
+def _inside(el: dict, rect) -> bool:
+    cx, cy = el["x"] + el["w"] / 2, el["y"] + el["h"] / 2
+    x, y, w, h = rect
+    return x <= cx < x + w and y <= cy < y + h
+
+
+def app_windows(rects, table) -> int | None:
+    """How many of the app's windows (`ax.query` `windows`: [x, y, w, h] in
+    frame pixels) are windows of its own, or None when a rect cannot be read.
+
+    macOS 26 shows the window-sharing button of a captured app in a small
+    window of its own (an AXDialog that holds only that button). A rect in
+    which the table has the centre of a chrome element and of nothing else is
+    that window, and is not counted. A real window always holds its own
+    controls, so it counts; one whose controls the table cannot place counts
+    too, and the named press then falls through."""
+    count = 0
+    for rect in rects:
+        if not (isinstance(rect, list) and len(rect) == 4 and all(isinstance(v, int) for v in rect)):
+            return None
+        held = [el for el in table.elements.values() if _inside(el, rect)]
+        if held and all(is_chrome(el) for el in held):
+            continue
+        count += 1
+    return count
+
+
+def _is_key(words: str) -> bool:
+    """True when `words` read as a key or a chord ("return", "cmd t", "the
+    escape key"): those stay key presses and never name a button."""
+    chord = re.sub(r"^the\s+", "", words.strip(), flags=re.I)
+    chord = re.sub(r"\s(key|keys)$", "", chord, flags=re.I).strip()
+    parts = chord.replace("+", " ").split()
+    return bool(parts) and len(parts) <= 5 and parse_combo("+".join(parts)) is not None
+
+
+def button_name(text: str) -> str | None:
+    """The control name in "press <name>" or "click <name>", or None.
+
+    Only for words `match` left to the model: the session calls this when
+    `match` returned None. A name that reads as a key or chord is never a
+    button ("press return", "click escape", even quoted): None. Quotes keep a
+    name literal (`press "Save as"`); without them a leading "on" or "the"
+    and a trailing "button" are dropped. Nothing here knows whether such a
+    control exists: `named_control` decides that from the element table."""
+    if not isinstance(text, str) or "\n" in text.strip() or len(text) > 4 * MAX_NAME_CHARS:
+        return None
+    request = _POLITE.sub("", text.strip())
+    if please := _PLEASE_SUFFIX.search(request):
+        request = request[: please.start()].rstrip().removesuffix(",")
+    s = request.replace("’", "'").rstrip(" .!").strip()
+    m = _NAMED.match(s)
+    if m is None:
+        return None
+    rest = m.group(2).strip()
+    quoted = _quoted(rest)
+    if quoted is not None:
+        name = quoted
+    else:
+        name = re.sub(r"^(?:on\s+)?(?:the\s+)?", "", rest, flags=re.I)
+        name = re.sub(r"\s+button$", "", name, flags=re.I)
+    name = " ".join(name.split())
+    if (
+        not name
+        or len(name) > MAX_NAME_CHARS
+        or len(name.split()) > MAX_NAME_WORDS
+        or not name.isprintable()
+        or any(q in name for q in '"“”«»')
+        or name.casefold() in _NOT_A_NAME
+        or _is_key(rest)
+        or _is_key(name)
+    ):
+        return None
+    return name
+
+
+def _same_name(name: str) -> str:
+    """A name as it is compared: NFC, case-folded, one space between words,
+    without a trailing ellipsis ("Save…" is what "save" names)."""
+    s = " ".join(unicodedata.normalize("NFC", name).casefold().split())
+    return s.removesuffix("…").removesuffix("...").rstrip()
+
+
+def named_control(table, name: str) -> int | None:
+    """The id of the one pressable control called `name` in `table`, or None.
+
+    Whole name, case-insensitive (`element_name`: the title, label,
+    placeholder, help or id it goes by). None, so the words go to the planner
+    unchanged, when the table is missing or cut short, when two pressable
+    controls (enabled or not) have that name or one scrolled out of view has
+    it too, when the one that has it is disabled, a password field or not
+    pressable, or when a menu, popover, sheet or dialog is open and it is not
+    in it (what is on top takes the keys; a control behind it is not meant).
+    Window chrome that the client reports in a layer (`_CHROME_NAMES`) opens
+    none and is never pressed by name."""
+    if table is None or table.truncated or not name:
+        return None
+    want = _same_name(name)
+    if not want:
+        return None
+    elements = {n: el for n, el in table.elements.items() if not is_chrome(el)}
+    hits = [
+        (n, el)
+        for n, el in elements.items()
+        if el.get("role") in PRESSABLE_ROLES and _same_name(element_name(el)) == want
+    ]
+    hidden = any(_same_name(element_name(el)) == want for el in table.offscreen)
+    if len(hits) != 1 or hidden:
+        return None
+    n, el = hits[0]
+    if el.get("role") in SECURE_ROLES or el.get("enabled") is False:
+        return None
+    if any(e.get("layer") for e in elements.values()) and not el.get("layer"):
+        return None
+    return n
+
+
 def _scaled(v: int, k: float) -> int:
     """`v` times `k`, at least one 40 px line, same direction."""
     if not v:
@@ -457,6 +628,10 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         return [f"scroll {x} {y} {_scaled(intent.dx, intent.scale)} {_scaled(intent.dy, intent.scale)}"]
     if k == "press":
         return ["press " + "+".join(intent.keys)]
+    if k == "element":
+        if intent.element < 1:
+            raise InstantError("no control by that name")
+        return [f"press #{intent.element}"]
     if k == "type":
         return ["type " + quote(intent.text)]
     if k == "open":

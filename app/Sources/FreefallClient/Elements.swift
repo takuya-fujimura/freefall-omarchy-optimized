@@ -29,12 +29,16 @@ public enum ElementReader {
     }
 
     /// The numbered table for one frame: actionable and enabled first, at most `limit`.
-    public static func table(of app: NSRunningApplication?, mapping: Mapping?, limit: Int = ElementOrdering.defaultLimit)
+    /// `keep` drops elements before they are numbered (whole-screen tables:
+    /// ScreenTableFilter).
+    public static func table(of app: NSRunningApplication?, mapping: Mapping?, limit: Int = ElementOrdering.defaultLimit,
+                             keep: ((ElementSnapshot, AXElementInfo) -> Bool)? = nil)
         -> (entries: [ElementEntry<AXNode>], truncated: Bool)
     {
         let (_, found) = AXSearch.collect(of: app, mapping: mapping, limit: limit * 3, maxNodes: 4000)
         let entries: [ElementEntry<AXNode>] = found.compactMap { node, info in
             guard let snap = snapshot(node) else { return nil }
+            if let keep, !keep(snap, info) { return nil }
             return ElementEntry(info: info, actionable: actionable.contains(info.role), snapshot: snap, ref: node)
         }
         let (numbered, cut) = ElementOrdering.numbered(entries, limit: limit)

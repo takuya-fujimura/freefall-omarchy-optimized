@@ -79,10 +79,15 @@ def app_key(name: str) -> str:
     """How app names are compared: case, spaces and a trailing .app or .exe
     do not matter ("Mail", "mail.app"). Matching is exact otherwise, so notes
     for "Mail" never reach "Mailspring"."""
-    key = name.strip().lower()
+    key = name.strip()
     for suffix in (".app", ".exe"):
-        key = key.removesuffix(suffix)
-    return key.strip()
+        if key[-len(suffix) :].lower() == suffix:
+            key = key[: -len(suffix)]
+    # Lower case last: Python writes a capital sigma at the end of a word as
+    # the final form, so "ΦΩΣ" lowered is "φως" but "ΦΩΣ.app" lowered and
+    # then cut is "φωσ", and notes for one were not found for the other
+    # (public #3425).
+    return key.strip().lower()
 
 
 def shown_name_hint(app: str, running) -> str | None:

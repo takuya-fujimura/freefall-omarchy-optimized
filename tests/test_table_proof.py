@@ -660,6 +660,7 @@ def test_a_new_run_clears_the_failure(monkeypatch):
     assert not tp.record_for(b).decider_failed and tp.record_for(b).lines == []
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_a_full_screen_turn_is_left_to_the_decision(monkeypatch):
     # Full screen: the client sends no element table, so the proof cannot
     # decide; the decision answers (not done) and the planner's done runs.

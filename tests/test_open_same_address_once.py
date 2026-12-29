@@ -13,6 +13,8 @@ Fake planner and a fake client: no browser opens.
 """
 
 import asyncio
+
+import pytest
 import json
 
 from freefall.brain.loop import OPEN_AGAIN_S, open_address
@@ -89,11 +91,13 @@ def test_done_after_the_skip_finishes_the_task(monkeypatch):
     assert ran.count(OPENED) == 1 and state == "done", (ran, state)
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_two_copies_in_one_reply_open_once_and_the_rest_runs(monkeypatch):
     ran, _, _ = asyncio.run(run_task(monkeypatch, [YOUTUBE * 2 + "click 10 10\n"], max_turns=1))
     assert ran.count(OPENED) == 1 and "click 10 10" in ran, ran
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_going_back_to_the_page_after_a_click_opens_it_again(monkeypatch):
     ran, _, _ = asyncio.run(run_task(monkeypatch, [YOUTUBE, "click 10 10\n" + YOUTUBE], max_turns=2))
     assert ran.count(OPENED) == 2, ran

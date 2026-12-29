@@ -189,7 +189,28 @@ final class AppState: ObservableObject {
         set { defaults.set(newValue, forKey: "providerPickedForMe") }
     }
     var pickingFirstModel = false
-    @Published var driveConsent: Bool { didSet { defaults.set(driveConsent, forKey: "driveConsent"); if !driveConsent && mode == .drive { mode = .background } } }
+    @Published var driveConsent: Bool {
+        didSet {
+            defaults.set(driveConsent, forKey: "driveConsent")
+            // The user decided about Drive here: the one-time Drive step has nothing left to ask.
+            driveStepShown = true
+            if !driveConsent && mode == .drive { mode = .background }
+            // No pick: Drive is the default once it is allowed (DriveDefault.startMode), now as at the next start.
+            if driveConsent && !modeChosen && mode == .background { mode = .drive }
+        }
+    }
+    /// The user picked a mode (Settings, the popover, History, the Drive
+    /// step). Without a pick the app runs Drive once it is allowed
+    /// (DriveDefault.startMode). A mode set by code (Drive consent turned
+    /// off) is not a pick.
+    @Published var modeChosen: Bool { didSet { defaults.set(modeChosen, forKey: DriveDefault.chosenKey) } }
+    /// The one-time Drive step was shown, answered or closed (DriveDefault.offersStep).
+    @Published var driveStepShown: Bool { didSet { defaults.set(driveStepShown, forKey: DriveDefault.stepShownKey) } }
+    /// Asks macOS for Input Monitoring, which Drive needs to stop at a touch
+    /// of the mouse or keyboard. A seam: tests never raise the system prompt.
+    var requestInputMonitoring: () -> Void = {
+        if !UserInputTap.ensureListenAccess() { PermissionsModel.open("Privacy_ListenEvent") }
+    }
     /// Ask before sending, deleting, paying or entering credentials (default
     /// on). Off: Freefall asks only before quitting an app or closing a window
     /// or tab. Sent to the brain in session.create.
@@ -242,7 +263,10 @@ final class AppState: ObservableObject {
     /// the model to a company not in it asks again before any frame or audio
     /// goes there.
     @Published var consent: Disclosure.Consent {
-        didSet { defaults.set(consent.stored, forKey: "disclosureRecipients") }
+        didSet {
+            defaults.set(consent.stored, forKey: "disclosureRecipients")
+            if consent.accepted != nil { defaults.set(consent.scope, forKey: "disclosureScope") }
+        }
     }
     /// Live was asked for, but its company is not accepted yet: the
     /// disclosure names it, and accepting turns Live on.
@@ -267,6 +291,46 @@ final class AppState: ObservableObject {
     }
     /// Shows the disclosure window (set by the app delegate).
     var showDisclosure: () -> Void = {}
+
+    /// The user picks a mode (Settings, the popover, History, the Drive step).
+    func chooseMode(_ m: InputMode) {
+        modeChosen = true
+        mode = m
+    }
+
+    /// Show the one-time Drive step before tasks start (DriveDefault.offersStep).
+    var offersDriveStep: Bool {
+        DriveDefault.offersStep(chosen: modeChosen, driveConsent: driveConsent, shown: driveStepShown)
+    }
+
+    /// The Drive step's buttons. Only "Use Drive" allows Drive: it is the
+    /// user's own yes, never assumed. Either answer is a pick.
+    func answerDriveStep(useDrive: Bool) {
+        driveStepShown = true
+        if useDrive {
+            driveConsent = true
+            chooseMode(.drive)
+            requestInputMonitoring()
+        } else {
+            chooseMode(.background)
+        }
+    }
+
+    /// The Drive step's window closed, by a button or its close button.
+    /// Unanswered: Background, no consent, and the step is not shown again.
+    /// True when it was closed unanswered. The caller then connects when
+    /// `connectsAfterDriveStep`.
+    @discardableResult
+    func driveStepClosed() -> Bool {
+        let unanswered = offersDriveStep
+        if unanswered { driveStepShown = true }
+        return unanswered
+    }
+
+    /// After the Drive step closes: connect, unless a session is already open
+    /// or opening. An answer's mode change reconnects a session that was open
+    /// (the onboarding dry run); a second connect would drop it.
+    var connectsAfterDriveStep: Bool { session == nil && status != .connecting }
 
     @Published var autoStartBrain: Bool { didSet { defaults.set(autoStartBrain, forKey: "autoStartBrain") } }
     /// Settings > Startup: check GitHub for a signed newer release once a day.
@@ -454,6 +518,7 @@ final class AppState: ObservableObject {
     lazy var findCodex: () -> CodexLaunch? = { AppState.codexLaunch() }
     /// Restart our brain so its Codex app-server reads a new sign-in; replaced in tests.
     lazy var restartBrainForNewSignIn: () -> Void = { [unowned self] in
+        endSessionForBrainStop()
         DispatchQueue.global().async { [self] in
             brain.stop()
             DispatchQueue.main.async { self.connect() }  // connect() still waits for the disclosure
@@ -512,7 +577,15 @@ final class AppState: ObservableObject {
         } else {
             companion = CompanionSettings.load(from: d)
         }
-        mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .background
+        // Drive is the default (DriveDefault): a picked mode stays, else Drive
+        // once it is allowed, else Background. The chosen flag is saved now, so
+        // a mode code saves later (Drive consent off) never reads as a pick.
+        let storedMode = d.string(forKey: "mode")
+        let picked = DriveDefault.chosen(flag: d.object(forKey: DriveDefault.chosenKey) as? Bool, storedMode: storedMode)
+        d.set(picked, forKey: DriveDefault.chosenKey)
+        modeChosen = picked
+        driveStepShown = d.bool(forKey: DriveDefault.stepShownKey)
+        mode = DriveDefault.startMode(stored: storedMode, chosen: picked, driveConsent: d.bool(forKey: "driveConsent"))
         brainURL = d.string(forKey: "brainURL") ?? Freefall.defaultBrainURL
         allowedLANBrainHost = d.string(forKey: "allowedLANBrainHost")
         if let saved = d.string(forKey: "provider") {
@@ -578,9 +651,11 @@ final class AppState: ObservableObject {
         // Before the set existed a plain flag was stored. An old `true`
         // counts as accepted for the current recipients (Live off): turning
         // Live on, or a new company, asks again.
+        // No stored scope: accepted before the disclosure named covered-window text (scope 1).
         consent = Disclosure.Consent.load(stored: d.stringArray(forKey: "disclosureRecipients"),
                                           legacyAccepted: d.bool(forKey: "disclosureAccepted"),
-                                          legacyRecipients: { self.recipients(includeLive: false) })
+                                          legacyRecipients: { self.recipients(includeLive: false) },
+                                          scope: d.object(forKey: "disclosureScope") as? Int)
         if d.object(forKey: "disclosureAccepted") != nil {
             d.set(consent.stored, forKey: "disclosureRecipients")
             d.removeObject(forKey: "disclosureAccepted")
@@ -718,6 +793,18 @@ final class AppState: ObservableObject {
     func captureChanged(_ changed: Bool) {
         guard changed, session != nil else { return }
         connect()
+    }
+
+    /// Someone who accepted the disclosure before its scope widened (it now
+    /// names the text and controls of the app they ask Freefall to use, even
+    /// under another window) sees it once more. The session goes on as
+    /// before meanwhile: no covered-window text is sent until they accept
+    /// (ClientSession.coveredTextAllowed reads `consent.coversScope`).
+    func askWiderScopeOnce() {
+        guard consent.acceptedNarrowerScope,
+              defaults.integer(forKey: "disclosureScopeAsked") < Disclosure.consentScope else { return }
+        defaults.set(Disclosure.consentScope, forKey: "disclosureScopeAsked")
+        showDisclosure()
     }
 
     func acceptDisclosure() {
@@ -883,6 +970,7 @@ final class AppState: ObservableObject {
             showDisclosure()
             return
         }
+        askWiderScopeOnce()
         let check = brainURLCheck
         guard case .ok(let url) = check else {
             let why = BrainLaunch.refusal(check) ?? "Enter a valid ws:// or wss:// address in Settings > Brain."
@@ -988,8 +1076,20 @@ final class AppState: ObservableObject {
         case .reconnect:
             connect()  // re-apply the effective mode (Demo = dry run)
         case .restart:
+            endSessionForBrainStop()
             stopOwnBrain { [self] in connect() }
         }
+    }
+
+    /// Our brain is about to stop on purpose (a new model, key or sign-in):
+    /// the session ends first, so the brain closing its socket does not read
+    /// as a lost connection ("Lost the brain. Reconnecting", then "Back
+    /// online", over a restart the user asked for). A brain that drops on its
+    /// own still shows it.
+    func endSessionForBrainStop() {
+        guard session != nil else { return }
+        closeSession()
+        status = .connecting
     }
 
     /// Is the brain this app started running; replaced in tests.
@@ -1094,6 +1194,7 @@ final class AppState: ObservableObject {
         overlay.setVisibleToCapture(letModelSeeFreefall)
         overlay.drawing.setVisibleToModel(drawingsVisible)
         let s = ClientSession(config: cfg, overlay: overlay)
+        s.coveredTextAllowed = { [weak self] in self?.consent.coversScope ?? false }
         wire(s)
         status = .connecting
         session = s

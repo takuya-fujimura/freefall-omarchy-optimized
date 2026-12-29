@@ -167,6 +167,8 @@ fn client_payloads_fit_the_spec() {
                 after_cmd: Some("c_1".into()),
                 bundle: None,
             }),
+            frames_held: Some("the window is minimized or on another desktop".into()),
+            frames_held_since: Some(3.5),
         },
     );
     let me = TargetBinding { pid: 1, start_time: 2 };
@@ -192,6 +194,8 @@ fn client_payloads_fit_the_spec() {
             table: "t1".into(),
             frame_seq: 1,
             frame: [10, 10],
+            app: Some("Notes".into()),
+            covered: Some(vec![1]),
             elements: Some(els.clone()),
             truncated: Some(true),
             unchanged: None,

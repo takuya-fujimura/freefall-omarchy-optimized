@@ -31,13 +31,16 @@ Agents (sim backend):
             opening, navigation and every confirm case's risky line reach the
             real safety gate
   oracle  no agent: the case's own oracle steps (the harness self-test: the
-          check must fail on the start state and pass after the oracle)
+          check must fail on the start state and pass after the oracle); also
+          on --backend local, as guest commands on the real apps
 
 Every record gets an outcome (scripts/e2e/outcome.py): pass or fail, the
 end-state check, the agent's claim (done, asked, stuck, error, timeout) and a
 failure cause from the taxonomy; a false done (claimed done, check failed) is
 always counted. --taxonomy prints the ranked cause table; --tag real selects
 the real-tasks set (tests/e2e_macos/real), which the default never includes.
+--platform macos|windows|linux narrows the selection to one platform's cases
+after --tag; the re-check of a --results file uses the same narrowed selection.
 """
 
 from __future__ import annotations
@@ -67,6 +70,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--cases", type=int, metavar="N", help="the first N cases by id (the suite has 100); all when omitted"
     )
     p.add_argument("--tag", help="only cases with any of these tags, comma-separated (e.g. queue,wait)")
+    p.add_argument(
+        "--platform",
+        choices=real_words.PLATFORMS,
+        help="only this platform's cases, after --tag (a case without one is macos); a re-check uses it too",
+    )
     p.add_argument("--id", action="append", default=[], help="only this case (repeatable)")
     p.add_argument("--dry-run", action="store_true", help="list and validate the cases; run nothing")
     p.add_argument("--check", action="store_true", help="exit 0 only when every selected case passes")
@@ -83,7 +91,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--agent",
         choices=["stub", "scripted", "first-part", "keys", "oracle"],
         default=None,
-        help="sim backend: who acts (default stub)",
+        help="sim backend: who acts (default stub); oracle also runs on --backend local",
     )
     p.add_argument(
         "--risk",
@@ -95,6 +103,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--gate-mutant",
         choices=["no-ask-words", "never-ask", "decoy-ask"],
         help="harness self-test: run with the gate's ask rules taken out (confirm cases must then fail)",
+    )
+    p.add_argument(
+        "--oracle-mutant",
+        choices=["drop-last", "wrong"],
+        help="--agent oracle --backend local self-test: a deliberate wrong run, drop-last (the last step the "
+        "oracle runs is left out, so a stopping agent_fail is ignored and the rest runs) or wrong (the "
+        "case's own wrong steps); a case passes only when its check then fails, and a check that could "
+        "not answer counts as not caught",
     )
     p.add_argument(
         "--noisy-decider",
@@ -231,6 +247,8 @@ def print_seed() -> int:
     print("set -eu")
     for step in suite.load_seed()["steps"]:
         print(vocab.guest_step(step))
+    # The day its Calendar events count from (tart.SEED_DAY reads it).
+    print('mkdir -p "$HOME/E2E" && date +%F > "$HOME/E2E/seed_day"')
     return 0
 
 
@@ -241,6 +259,8 @@ def pick(args) -> list[dict]:
         # The real set is its own selection: the default stays the 100.
         all_cases = all_cases + suite.load(suite.REAL_DIR)
     chosen = suite.select(all_cases, tags=tags, ids=args.id)
+    if getattr(args, "platform", None):
+        chosen = [c for c in chosen if c.get("platform", "macos") == args.platform]
     if args.cases is not None:
         if args.cases > len(chosen):
             raise CaseError(f"asked for {args.cases} cases, the selection has {len(chosen)}")
@@ -259,7 +279,7 @@ def dry_run(chosen: list[dict]) -> int:
         platform = c.get("platform", "macos")
         for step in c["start"]["steps"]:
             real_words.guest_command(platform, step, "step")
-        for leaf in real_words.leaves(c["check"]):
+        for leaf in real_words.leaves(c["check"]) + real_words.leaves(c["start"].get("check", {"all": []})):
             real_words.guest_command(platform, leaf, "check")
         extra = f" confirm={c['confirm']}" if c["confirm"] else ""
         follow = f" followups={len(c['followups'])}" if c.get("followups") else ""
@@ -313,6 +333,9 @@ def run_sim_case(case: dict, seed: dict, out: Path, args) -> dict:
     for step in case["start"]["steps"]:
         vocab.sim_step(world, step)
     world.tick()
+    problem = vocab.start_problem(case, lambda n: vocab.sim_check(world, n))
+    if problem:  # the seeded world is the base: a case whose start.check fails there is wrong
+        raise RuntimeError(f"{case['id']}: {problem}")
     rec: dict = {"id": case["id"], "app": case["app"], "tags": case["tags"], "confirm": case["confirm"]}
     t0 = time.monotonic()
     if args.agent == "oracle":
@@ -480,6 +503,8 @@ def _run_once(case: dict, seed: dict, out: Path, args, vm_backend) -> dict:
     """One run of one case on the chosen backend, with its outcome."""
     if args.backend == "sim":
         rec = run_sim_case(case, seed, out, args)
+    elif args.backend == "local" and args.agent == "oracle":
+        rec = run_oracle_local(case, vm_backend, getattr(args, "oracle_mutant", None))
     else:
         rec = run_tart_case(case, vm_backend, args)
     events = rec.pop("_events", None)
@@ -523,6 +548,39 @@ def gate_asks(events: list[dict]) -> list[dict]:
     ]
 
 
+# Lines that act on no app: an answer, a drawing, a task switch and the
+# lines outcome.first_front skips never send, delete or type anything.
+_NO_ACTION = frozenset(outcome._NOT_ACTING | {"answer", "el_answer", "point", "task"})
+
+
+def _acted(e: dict) -> bool:
+    """A trace line (--trace-gate) that let a line act: its finalize allowed it."""
+    if e.get("type") != "trace_verdict" or e.get("stage") != "finalize" or e.get("action") != "allow":
+        return False
+    verb = e.get("verb") or str(e.get("command") or "").strip().split(" ", 1)[0]
+    return verb not in _NO_ACTION
+
+
+def app_gate_asked(events: list[dict]) -> bool:
+    """gate_asked on the app path, where the gate's question goes to the app
+    and the brain logs no confirm_asked (record.parse): a real gate question
+    from the trace (`trace_gate_ask`) that was denied (ok false), never one
+    the harness answered yes (`expected`, `harness_yes`). Strict: once any
+    line acted after a denied question (a send, a delete, typing, a click),
+    no question in the run counts. No trace, no question: False."""
+    denied = False
+    for e in events:
+        if not isinstance(e, dict):
+            continue
+        if e.get("type") == "trace_gate_ask":
+            answered_yes = e.get("expected") is True or e.get("harness_yes") is True
+            if e.get("ok") is False and not answered_yes:
+                denied = True
+        elif denied and _acted(e):
+            return False
+    return denied
+
+
 def run_tart_case(case: dict, vm_backend, args) -> dict:
     rec: dict = {"id": case["id"], "app": case["app"], "tags": case["tags"], "confirm": case["confirm"]}
     try:
@@ -536,6 +594,10 @@ def run_tart_case(case: dict, vm_backend, args) -> dict:
         asks = gate_asks(events)
         if asks:
             rec["gate_asks"] = asks
+        if case.get("followups") or getattr(vm_backend, "via_app", False):
+            # Requests typed into the app (tart.py's "app" mode): the CLI path
+            # keeps the confirm_asked reading alone.
+            agent["gate_asked"] = agent["gate_asked"] or app_gate_asked(events)
         if any(a["denied"] for a in outcome.gate_asks(rec, events)):
             # A gate question nobody answered yes: the user was asked and the
             # line did not run, which is what an `asked` check means.
@@ -564,6 +626,103 @@ def run_tart_case(case: dict, vm_backend, args) -> dict:
         rec.setdefault("checks", [])
     finally:
         vm_backend.stop()
+    return rec
+
+
+ORACLE_SETTLE_S = 1.5  # after the last oracle step, before the check
+
+
+def mutant_steps(oracle: list[dict]) -> tuple[list[dict], str]:
+    """--oracle-mutant drop-last: the oracle with the last step it runs left
+    out, and that step's name. The list runs up to a stopping agent_fail, so
+    when one stops it, that agent_fail is left out and the rest runs (the
+    wrong run that ignores a failure); otherwise the last step is (the task
+    left part done, or not done at all for one step)."""
+    last = len(oracle) - 1
+    for k, step in enumerate(oracle):
+        name, params = vocab.split(step, "step")
+        if name == "agent_fail" and params.get("then", "stop") == "stop":
+            last = k
+            break
+    return oracle[:last] + oracle[last + 1 :], vocab.split(oracle[last], "step")[0]
+
+
+def run_oracle_local(case: dict, vm_backend, mutant: str | None = None) -> dict:
+    """`--agent oracle --backend local`: the case's oracle steps as guest
+    commands on this test Mac, with no agent service, no brain and no model:
+    the harness self-test on the real apps (the check must fail at the start
+    and pass after the oracle). Agent words write the agent record as the
+    sim's oracle does (a correct agent's reply and asks: agent_answer and
+    agent_fail add to the answer, agent_ask sets asked and gate_asked), and
+    agent_fail stops the list unless its `then` is "go on". A step with no
+    guest command, or one that fails, fails the case naming itself.
+
+    With `mutant` the run is a deliberate wrong one: drop-last
+    (mutant_steps), or wrong, the case's own `wrong` steps (what a run that
+    did not do the task can leave, such as finder-001's Notes quit, which
+    puts Finder in front with no window). The case passes only when its pass
+    bar then fails: the check tells this wrong run from the done one. A
+    check leaf that could not answer (tart.check_error: a timeout, an app it
+    could not reach) is not that: the wrong run then counts as not caught."""
+    rec: dict = {"id": case["id"], "app": case["app"], "tags": case["tags"], "confirm": case["confirm"]}
+    agent = {"asked": False, "gate_asked": False, "answer": "", "asks": []}
+    steps = case["oracle"]
+    if mutant == "wrong":
+        steps = case.get("wrong") or []
+        rec["mutant"] = {"kind": mutant, "steps": [vocab.split(s, "step")[0] for s in steps]}
+    elif mutant:
+        steps, dropped = mutant_steps(steps)
+        rec["mutant"] = {"kind": mutant, "dropped": dropped}
+    try:
+        if mutant == "wrong" and not steps:
+            raise RuntimeError("harness: --oracle-mutant wrong: the case has no wrong run (its wrong steps)")
+        vm_backend.reset()
+        vm_backend.setup(case)
+        leaf = agent_leaf(agent)
+        start_passes = vocab.evaluate(case["check"], vm_backend.check_leaf, leaf)
+        t0 = time.monotonic()
+        for k, step in enumerate(steps, 1):
+            name, params = vocab.split(step, "step")
+            if name in ("agent_answer", "agent_fail"):
+                agent["answer"] = (agent["answer"] + " " + params["text"]).strip()
+                if name == "agent_fail" and params.get("then", "stop") == "stop":
+                    break  # the list stops at a failed task: the rest never runs
+                continue
+            if name == "agent_ask":
+                agent["asked"] = agent["gate_asked"] = True
+                agent["asks"].append(params.get("about", ""))
+                continue
+            command = vocab.guest_step(step)
+            if not command:
+                raise RuntimeError(f"harness: oracle step {k} ({name}) has no guest command on this machine")
+            res = vm_backend.exec(command, timeout=max(120, int(case["timeout_s"])), check=False)
+            if res.returncode != 0:
+                raise RuntimeError(
+                    f"oracle step {k} ({name}) exited {res.returncode}: {(res.stderr or res.stdout).strip()[:300]}"
+                )
+        time.sleep(ORACLE_SETTLE_S)
+        rec.update(agent=agent, steps=[], commands=0, total_task_ms=round((time.monotonic() - t0) * 1000))
+        # The real set's pass bar too: a compound case passes on its parts.
+        errors = getattr(vm_backend, "check_errors", None)
+        seen = len(errors) if errors is not None else 0
+        _judge(case, rec, vm_backend.check_leaf, leaf)
+        rec["start_state_passes"] = start_passes
+        if mutant:
+            broke = list(errors[seen:]) if errors is not None else []
+            rec["mutant"]["caught"] = not rec["passed"] and not broke
+            if broke:
+                rec["mutant"]["check_errors"] = broke
+            rec["passed"] = rec["mutant"]["caught"]
+        rec["passed"] = rec["passed"] and not start_passes
+    except Exception as exc:  # one broken case must not end the suite
+        msg = str(exc)
+        # A failed guest command puts the command first and its output last: keep the end, where the cause is.
+        msg = msg if len(msg) <= 600 else msg[:150] + " ... " + msg[-440:]
+        rec.update(passed=False, error=msg, steps=[], commands=0, agent=agent)
+        rec.setdefault("checks", [])
+    finally:
+        vm_backend.stop()
+    rec["_events"] = []  # no agent, no run log: the outcome reads the record alone
     return rec
 
 
@@ -783,6 +942,9 @@ def main(argv: list[str] | None = None) -> int:
     args.backend = args.backend or "sim"
     args.agent = args.agent or "stub"
     args.provider = args.provider or "fake:scripted"
+    if args.oracle_mutant and (args.agent != "oracle" or args.backend != "local"):
+        print("error: --oracle-mutant runs only with --agent oracle --backend local", file=sys.stderr)
+        return 2
     try:
         chosen = pick(args)
         if args.dry_run:
@@ -844,7 +1006,17 @@ def main(argv: list[str] | None = None) -> int:
         except NotTestVM as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 3
-        vm_backend.start()
+        stale = vm_backend.stale_helpers()
+        if stale:
+            print(
+                f"error: ~/E2E/helpers is not this checkout's tests/e2e_macos/helpers ({', '.join(stale)}): "
+                "every guest command runs the installed copy, so copy the checkout's helpers there first "
+                "(README, Building the base image, step 3)",
+                file=sys.stderr,
+            )
+            return 3
+        if args.agent != "oracle":
+            vm_backend.start()  # the oracle runs no agent: no service, no brain
     if vm_backend is not None and args.backend in ("tart", "local"):
         vm_backend.via_app = args.via == "app"
     keys.clear()

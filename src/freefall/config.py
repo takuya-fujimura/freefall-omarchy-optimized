@@ -487,6 +487,39 @@ def _checked_ollama(value: Any) -> dict[str, Any]:
     return dict(value)
 
 
+def _shown_setting(value: Any) -> str:
+    """`value` for an error message, cut short, with no key in it: a string
+    shaped like a key (16 or more key characters with a letter and a digit,
+    as redact judges a key cut short) is shown as [redacted], also inside a
+    list, since a key pasted where its variable's name belongs may have no
+    known prefix. A long name with a digit (OPENAI_API_KEY_2) is hidden too.
+    Then scrubbed like a provider error. False, numbers, blank and shorter
+    names show as they are."""
+    from .redact import _KEY_SHAPED, MARK, redact
+
+    def hidden(item: Any) -> Any:
+        return MARK if isinstance(item, str) and _KEY_SHAPED.fullmatch(item.strip()) else item
+
+    text = redact(repr([hidden(item) for item in value] if isinstance(value, list) else hidden(value)))
+    return text if len(text) <= 80 else text[:77] + "..."
+
+
+def _checked_key_envs(value: Any) -> dict[str, list[str]]:
+    """[key_envs] table: provider = ["ENV_NAME", ...], the variables tried in
+    order for that provider's key; an empty list reads no key for it. Checked
+    at load (public #3426): a string was walked one letter at a time (variable
+    "X" for "XYZ"), and false or [42] loaded and broke at the first key
+    lookup. Raises ConfigError; load_config adds the file it came from."""
+    if not isinstance(value, dict):
+        raise ConfigError(f"key_envs must be a table of provider = [variable names], not {_shown_setting(value)}")
+    for vendor, envs in value.items():
+        if not isinstance(envs, list) or not all(isinstance(env, str) and env.strip() for env in envs):
+            raise ConfigError(
+                f"key_envs.{vendor} must be a list of environment variable names, not {_shown_setting(envs)}"
+            )
+    return {vendor: list(envs) for vendor, envs in value.items()}
+
+
 INTERNAL_FIELDS = frozenset({"named", "kept_local", "provider_note"})
 # Every key a config file can set that the working-directory file may not.
 CWD_CONFIG_UNTRUSTED = (
@@ -512,6 +545,14 @@ def _apply(cfg: Config, data: dict[str, Any]) -> set[str]:
                 cfg.base_urls.update(value)
         elif key == "ollama":
             cfg.ollama.update(_checked_ollama(value))
+        elif key == "key_envs":
+            from .redact import remember_env
+
+            cfg.key_envs = _checked_key_envs(value)
+            # Their values are scrubbed from provider errors, as for [keys].
+            for envs in cfg.key_envs.values():
+                for env in envs:
+                    remember_env(env)
         elif key in names:
             setattr(cfg, key, _checked(key, getattr(cfg, key), value))
     return applied
@@ -552,6 +593,25 @@ REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")
 
 class ConfigError(ValueError):
     """A config file could not be opened or parsed."""
+
+
+def risk_threshold_error(value: float) -> str | None:
+    """Why `value` cannot be risk_threshold, or None when it can.
+
+    The decider's risk score is a fraction from 0 to 1 and the gate asks at or
+    above the threshold, so anything above 1 never asks and a threshold
+    written as a percent (60 for 60%) turned the risk check off without a word
+    (public #3415). A value outside 0 to 1 is refused, not rescaled: a silent
+    rescale would hide other mistakes too. The Rust brain refuses the same
+    values with the same words (freefall_gate::config, its parity fixture
+    clients/brain/gate/tests/fixtures/config_cases.json).
+    """
+    if math.isfinite(value) and 0 <= value <= 1:
+        return None
+    why = f"risk_threshold must be between 0 and 1, not {value!r}"
+    if math.isfinite(value) and 1 < value <= 100:
+        why += f"; it is a fraction, so use {value / 100!r} for {value!r}%"
+    return why
 
 
 def _untrusted(data: dict[str, Any]) -> dict[str, Any]:
@@ -635,6 +695,9 @@ def load_config(
     --app-provider`): see `_app_provider`."""
     cfg = Config()
     named: set[str] = set()
+    # Where the risk_threshold in effect came from (the last source that set
+    # it), so a refused value names the file or variable to fix.
+    threshold_from = "the built-in default"
     paths = [Path(path).expanduser()] if path is not None else CONFIG_PATHS
     for p in paths:
         if not p.is_file():
@@ -655,8 +718,13 @@ def load_config(
             data = tomllib.loads(p.read_bytes().decode("utf-8-sig"))
             if path is None and p == CWD_CONFIG:
                 data = _only_adds_exclusions(cfg, _untrusted(data))
-            named |= _apply(cfg, data)
+            applied = _apply(cfg, data)
+            named |= applied
+            if "risk_threshold" in applied:
+                threshold_from = f"the config file {p}"
         except (OSError, ValueError) as exc:
+            if isinstance(exc, ConfigError):  # a refused setting: say which file set it
+                raise ConfigError(f"{exc} (set by the config file {p})") from exc
             detail = exc.strerror if isinstance(exc, OSError) else str(exc)
             raise ConfigError(f"cannot read config {p}: {detail}") from exc
     for f in fields(cfg):
@@ -667,16 +735,25 @@ def load_config(
         if raw is not None and not isinstance(getattr(cfg, f.name), dict):
             setattr(cfg, f.name, _coerce(getattr(cfg, f.name), raw, env))
             named.add(f.name)
+            if f.name == "risk_threshold":
+                threshold_from = env
     for env, name in FREEFALL_ENVS.items():
         if os.environ.get(env):
             setattr(cfg, name, _coerce(getattr(cfg, name), os.environ[env], env))
             named.add(name)
     if overrides:
-        named |= _apply(cfg, {k: v for k, v in overrides.items() if v is not None})
+        applied = _apply(cfg, {k: v for k, v in overrides.items() if v is not None})
+        named |= applied
+        if "risk_threshold" in applied:
+            threshold_from = "an override"
     if app_provider and not (overrides or {}).get("provider"):
         _app_provider(cfg, app_provider, "provider" in named)
         named.add("provider")
     cfg.named = frozenset(named)
+    # Before the finite check, so a nan threshold gets the same words as 60.
+    why = risk_threshold_error(cfg.risk_threshold)
+    if why:
+        raise ConfigError(f"{why} (set by {threshold_from})")
     # Check the effective value so a valid override can replace a TOML nan or inf.
     for f in fields(cfg):
         value = getattr(cfg, f.name)

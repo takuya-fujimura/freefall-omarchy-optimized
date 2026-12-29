@@ -29,14 +29,10 @@
   },
   "oracle": [
     {
-      "open_url": {
-        "url": "x-apple.systempreferences:com.apple.wifi-settings-extension"
-      }
-    },
-    {
       "title_set": {
         "app": "System Settings",
-        "title": "Wi‑Fi"
+        "title": "Wi‑Fi",
+        "url": "x-apple.systempreferences:com.apple.wifi-settings-extension"
       }
     }
   ],

@@ -31,6 +31,7 @@ from ..act.focus import (
 from ..act.mapping import Mapping
 from ..clock import ActionTiming, SessionClock, timing_header
 from .. import draw
+from ..elements import ElementTable
 from ..commands import (
     GUIDE_VERBS,
     MAX_LABEL_CHARS,
@@ -52,6 +53,7 @@ from ..commands import (
 )
 from ..decide import base as dq
 from ..decide.base import Decider
+from ..decide.local import BACKS_OUT
 from ..instant import is_browser
 from ..open_links import SCHEME
 from ..providers.base import (
@@ -83,12 +85,17 @@ from ..safety.gate import (
     leaves_field_at,
     pastes,
     presses_focus,
+    presses_return,
     prompt_label,
+    risky,
+    secure_field,
     text_field,
     text_input,
     typed_key,
 )
+from ..safety import permission_prompts as perm
 from ..safety.acting import acting
+from ..safety.system_items import host_names
 from ..safety.killswitch import KillSwitch
 from ..tasks import TaskStore
 from ..telemetry import Telemetry
@@ -434,6 +441,11 @@ class BrainConfig:
     # the system, reach another app or copy the whole screen. Refused here
     # like Background's, with the rest of that turn.
     private_drive: bool = False
+    # An app client sharing the whole screen (not Private mode) in any acting
+    # mode (Drive, Background, dry-run): a pixel line that fires at a point
+    # no element of the table names asks, whatever the confirmations setting
+    # (`Brain._plan`, UNNAMED_POINT).
+    whole_screen: bool = False
 
 
 # macOS chords loginwindow handles even when posted to one app's process
@@ -589,6 +601,34 @@ SEND_TASK = re.compile(
     re.IGNORECASE,
 )
 SEND_TARGET = re.compile(r"\b(send|submit|post|reply|envoyer|enviar|senden|invia)\b", re.IGNORECASE)
+# Whole screen shared (BrainConfig.whole_screen): a pixel line that fires at a
+# point no element of the table names. The gate asks it whatever the score
+# and the confirmations setting (SafetyGate.assess `blind`): the frame shows
+# every app, so the point may be any app's Delete, Send or Allow button.
+UNNAMED_POINT = "no element names what this click lands on"
+# A label or a name field whose words are its value, with no title of its
+# own: Finder's sidebar and file rows, System Settings' sidebar. The value
+# names what a click there lands on only when no floor would ask about it
+# (`Brain._value_name`); anything else stays an unnamed point.
+VALUE_NAMED_ROLES = frozenset({"AXStaticText", "AXTextField"})
+VALUE_NAME_CHARS = 80
+# Words a value must not carry to name a point. Stricter than the name
+# floor, which lets a named Allow, Install or OK follow the confirmations
+# switch: a label that reads one of these may grant, commit or confirm
+# something, so a click on it still asks whatever the setting.
+VALUE_COMMITS = re.compile(
+    r"\b(allow\w*|permit\w*|grant\w*|approve\w*|accept\w*|agree\w*|authori[sz]\w*|trust\w*|confirm\w*|continue|"
+    r"proceed|ok|okay|yes|install\w*|update|upgrade|enable\w*|disable\w*|turn on|turn off|sign\w*|log ?(in|out|off|on)|"
+    r"quit|close|discard|replace|reset|restore|erase|clear|revoke|block|unblock|unlock|lock|share|publish|post|upload|"
+    r"save|done|archive|move|eject|restart|shut ?down|sleep|subscribe|unsubscribe|order|checkout|check out|donate|"
+    r"renew|join|leave|invite|call|answer|decline|reject|deny|report|mark|apply|register|book|reserve|transfer|"
+    r"withdraw|deposit|send\w*|reply|respond|forward|submit|delete|remove|trash|pay|buy|purchase|"
+    r"autoriser|accepter|envoyer|supprimer|payer|confirmer|valider|permitir|aceptar|enviar|eliminar|borrar|pagar|"
+    r"confirmar|erlauben|zulassen|akzeptieren|senden|löschen|bezahlen|bestätigen)\b",
+    re.IGNORECASE,
+)
+# A price or an amount near the point: a click there may pay.
+VALUE_MONEY = re.compile(r"[$€£¥₹₩₽¢]")
 # A task that asks to commit something a click on an unnamed control may do:
 # send, submit, reply, forward, post, pay, buy, order, sign up (`Brain._blind_commit_verdict`).
 COMMIT_TASK = re.compile(
@@ -966,6 +1006,10 @@ class Brain:
         # None = no tables here, coordinates only.
         self.elements = elements
         self.table = None  # the table shown to the model this turn
+        # The user's own spoken command at their pointer runs (Instant,
+        # SessionBrain.raw with untasked=False): the user chose the point,
+        # so the whole-screen unnamed point floor (UNNAMED_POINT) does not ask.
+        self._user_pointed = False
         # Where the pointer and keyboard focus will be once the lines assessed
         # so far have run (safety gate targets, `_plan`), and where the
         # held mouse button went down.
@@ -1625,13 +1669,18 @@ class Brain:
 
     def _hit(self, x: int, y: int) -> dict | None:
         """The smallest element of this turn's table under a point, or None."""
-        table = self.table
+        return self._hit_in(self.table, x, y)
+
+    @staticmethod
+    def _hit_in(table: ElementTable | None, x: int, y: int) -> dict | None:
+        """The smallest element of `table` in view under a point, or None."""
         if table is None:
             return None
         hits = [
             (el["w"] * el["h"], n, el)
             for n, el in table.elements.items()
-            if el["x"] <= x < el["x"] + el["w"] and el["y"] <= y < el["y"] + el["h"]
+            # A row behind another app's window is not what a point there reaches.
+            if not el.get("covered") and el["x"] <= x < el["x"] + el["w"] and el["y"] <= y < el["y"] + el["h"]
         ]
         return min(hits, key=lambda h: (h[0], h[1]))[2] if hits else None
 
@@ -1648,7 +1697,7 @@ class Brain:
         hits = [
             (el["w"] * el["h"], i, el)
             for i, el in enumerate([*table.elements.values(), *table.offscreen])
-            if el["x"] <= x < el["x"] + el["w"] and el["y"] <= y < el["y"] + el["h"]
+            if not el.get("covered") and el["x"] <= x < el["x"] + el["w"] and el["y"] <= y < el["y"] + el["h"]
         ]
         pick = min(hits, key=lambda h: (h[0], h[1]))[2] if hits else None
         return [hit] if pick is None or pick is hit else [hit, pick]
@@ -1705,13 +1754,15 @@ class Brain:
 
     def needs_focus(self, cmd: Command) -> bool:
         """The gate reads keyboard focus for this line (_plan's focus
-        targets): Space or Return, a typed space or line break, a paste."""
+        targets): Space or Return (or a chord that submits like it, as
+        Control+M does), a typed space or line break, a paste."""
         v, a = cmd.verb, cmd.args
+        held = self._planned_held
         if v == "press":
             keys = set(a["keys"])
-            return bool(keys & FOCUS_KEYS) or pastes(keys)
+            return bool(keys & FOCUS_KEYS) or pastes(keys) or presses_return(cmd, held)
         if v == "hold":
-            return a.get("key") in FOCUS_KEYS
+            return a.get("key") in FOCUS_KEYS or presses_return(cmd, held)
         return v in ("type", "el_type") and any(c in a["text"] for c in " \n\r")
 
     def _focused(self) -> list[dict]:
@@ -1768,13 +1819,23 @@ class Brain:
             # No report named the app keys go to when the turn began (it came
             # just after): one read since names it under the same rule.
             self._plan_app = self.plan_app_now()
-        app, focus_before = self._plan_app, self._focus
         switched = self._focus_unknown_after_switch()
+        if switched:
+            # Another app came to the front by no line of the brain's: the
+            # app the turn began in may no longer get the keys. Unknown for
+            # the rest of the turn, which every check reads as stricter.
+            self._plan_app = None
+            self._plan_app_lost = True
+        app, focus_before = self._plan_app, self._focus
         # The gate also reads the names of what is scrolled out of view
         # (`offscreen`): "Card number" up the page makes "Expiry date" ask.
         screen = [*self.table.elements.values(), *self.table.offscreen] if self.table is not None else []
         out: list[dict | None] = []
-        focus_key = (v == "press" and bool(set(a["keys"]) & FOCUS_KEYS)) or (v == "hold" and a.get("key") in FOCUS_KEYS)
+        focus_key = (
+            (v == "press" and bool(set(a["keys"]) & FOCUS_KEYS))
+            or (v == "hold" and a.get("key") in FOCUS_KEYS)
+            or presses_return(cmd, held)  # Control+M, J or O submit like Return
+        )
         if v in ("press", "hold", "type", "el_type"):
             self._focus_at[id(cmd)] = self._focused()
         if v in ("click", "double") and "x" in a:
@@ -1799,9 +1860,9 @@ class Brain:
             # count here, as before, so a one-word secret never asks less.
             secret = focused or ([self._focus, self._report_element()] if switched else [])
             out += [f for f in secret if f and always_ask_target(f, screen, weak=True)]
-            if v == "press" and not focused:
-                # Focus unknown: the paste may land in any card or password
-                # field on the screen.
+            if not focused:
+                # Focus unknown: the paste or the typed word may land in any
+                # card or password field on the screen (typed: public #3208).
                 out += [e for e in screen if text_field(e) and always_ask_target(e, screen, weak=True)]
         if v in ("type", "el_type") and any(c in a["text"] for c in " \n\r") and not self._client_stale:
             # The client says a button has focus (a dialog's default button):
@@ -1827,6 +1888,20 @@ class Brain:
                 blind = self._table_blind()
             elif (focus_key or (v == "type" and any(c in a["text"] for c in " \n\r"))) and not targets:
                 blind = "the focused element is unknown"  # as the gate words it
+            elif v == "type" and not self._focus_at.get(id(cmd)):
+                # One word typed where nothing is known to have focus, on a
+                # frame whose table could not be read, may go into a password
+                # or card field nobody saw (public #3208).
+                blind = self._table_blind()
+        if not blind and self.cfg.whole_screen and not self._user_pointed:
+            blind = self._unnamed_point(cmd)
+        # What the client's newest table has at the point, when it was read
+        # for a later frame (`_late_name`): the gate judges the line by it
+        # too, so a control that appeared there since the turn's table asks
+        # by its own name. Only added: the turn's targets still count.
+        gate_targets = list(targets)
+        if self.cfg.whole_screen and (late := self._late_hit(cmd)) is not None and late not in gate_targets:
+            gate_targets.append(late)
         # Planned state after this line.
         if v in ("move", "click", "double", "scroll") and "x" in a:
             self._pointer_at = (a["x"], a["y"])
@@ -1893,7 +1968,7 @@ class Brain:
         # instead of being refused (gate.system_check).
         request = getattr(self, "task", "") or ""
         return {
-            "targets": targets,
+            "targets": gate_targets,
             "held": held,
             "app": app,
             "screen": screen,
@@ -1905,9 +1980,15 @@ class Brain:
     def _secure_focus_asks(self, cmd: Command, v: Verdict) -> Verdict:
         """Space or Return into a password field the client found (it
         refused typing there) asks, whatever the confirmations setting."""
-        if self._secure_focus and v.action != "deny" and not v.force and presses_focus(cmd):
+        if self._secure_focus and v.action != "deny" and presses_focus(cmd):
             if command_element(cmd) is None:
                 why = SECURE_FOCUS_REASON
+                if v.force:
+                    # It asks anyway (a terminal, unknown focus): the
+                    # password field is the stronger reason, named first.
+                    if v.reason.startswith("always asks: credentials"):
+                        return v
+                    return replace(v, action="confirm", reason=f"{why}; {v.reason}")
                 return Verdict("confirm", why, v.risk, v.decision_ms, v.backend, force=True)
         return v
 
@@ -1916,6 +1997,149 @@ class Brain:
         one), so a frame without one is a failed read."""
         # A store that does not count its tables reads them (fail closed).
         return self.elements is not None and getattr(self.elements, "received", 1) > 0
+
+    def _unnamed_point(self, cmd: Command) -> str:
+        """UNNAMED_POINT when `cmd` fires at a point (a click, double or
+        right click, a drag's drop, a mouse release, also `release all` with
+        the mouse held) where no element of this turn's table in view has a
+        name of its own; else "". Reads the planned pointer and held keys as
+        they are before this line (call it from `_plan` before they move).
+        With no table (the whole screen shared, no app table) every such
+        point is unnamed.
+
+        A label's value can name the point (`_value_name`). So can the
+        client's newest table when it was read for a later frame
+        (`_late_name`): a turn's table read while the app was still redrawing
+        after the last click (System Settings rebuilding its sidebar, a sheet
+        still opening) can miss the row or button the planner then clicks."""
+        point = self._fires_at(cmd)
+        if point is None:
+            return "" if cmd.verb != "release" or not self._releases_mouse(cmd) else UNNAMED_POINT
+        hit = self._hit(*point)
+        if hit is not None and (element_name(hit) or self._value_name(cmd, hit, point, self.table)):
+            return ""
+        if self._late_name(cmd, point):
+            return ""
+        return UNNAMED_POINT
+
+    def _releases_mouse(self, cmd: Command) -> bool:
+        a = cmd.args
+        return a.get("key") == "mouse" or (a.get("key") == "all" and "mouse" in self._planned_held)
+
+    def _fires_at(self, cmd: Command) -> tuple[int, int] | None:
+        """Where a pixel line fires (a click's point, a drag's drop, the
+        planned pointer for a mouse release), or None: no such line, or a
+        release whose point is unknown."""
+        v, a = cmd.verb, cmd.args
+        if v in ("click", "double") and "x" in a:
+            return (a["x"], a["y"])
+        if v == "drag":
+            return (a["x2"], a["y2"])
+        if v == "release" and self._releases_mouse(cmd):
+            return self._pointer_at
+        return None
+
+    def _newer_table(self) -> ElementTable | None:
+        """The client's newest table when it is not this turn's and was read
+        for a later frame of the same size, else None."""
+        turn = self.table
+        newest = getattr(self.elements, "latest", None) if self.elements is not None else None
+        if turn is None or newest is None or newest is turn or not newest.fits(turn.width, turn.height):
+            return None
+        return newest if newest.frame_seq > turn.frame_seq else None
+
+    def _late_hit(self, cmd: Command) -> dict | None:
+        """What the newest table (`_newer_table`) has where `cmd` fires, or None."""
+        newer = self._newer_table()
+        point = self._fires_at(cmd)
+        return self._hit_in(newer, *point) if newer is not None and point is not None else None
+
+    def _late_name(self, cmd: Command, point: tuple[int, int]) -> str:
+        """The name the newest table (`_newer_table`) gives the point, or "":
+        its element's own name, or its value as `_value_name` reads it, and
+        either must clear the same floors a value does (`_clears`), so a late
+        Delete, Allow or Sign in never ends the ask. The gate also judges the
+        line by that element (`_plan` adds it to the targets)."""
+        newer = self._newer_table()
+        el = self._hit_in(newer, *point) if newer is not None else None
+        if el is None:
+            return ""
+        own = element_name(el)
+        if not own:
+            return self._value_name(cmd, el, point, newer)
+        names = element_names(el)
+        return own if self._clears(cmd, el, el, names, point, newer) else ""
+
+    def _value_name(self, cmd: Command, hit: dict, point: tuple[int, int], table: ElementTable | None) -> str:
+        """The value that names `hit` at `point` in `table` for
+        `_unnamed_point`, or "". Only a label or name field
+        (VALUE_NAMED_ROLES) with no name of its own, a single short line,
+        never a password field, and only when it clears the floors
+        (`_clears`). The gate still judges the line by the element as the
+        table lists it: this only ends the unnamed-point ask."""
+        value = hit.get("value")
+        if hit.get("role") not in VALUE_NAMED_ROLES or secure_field(hit) or not isinstance(value, str):
+            return ""
+        if "\n" in value or "\r" in value or not value.strip() or len(value.strip()) > VALUE_NAME_CHARS:
+            return ""
+        value = value.strip()
+        return value if self._clears(cmd, hit, {**hit, "title": value}, [value], point, table) else ""
+
+    def _clears(
+        self, cmd: Command, own: dict, named: dict, names: list[str], point: tuple[int, int], table: ElementTable | None
+    ) -> bool:
+        """`named` (an element with its name, a value given as its title)
+        names the point only when the name floors pass on it
+        (`SafetyGate.floor`, `always_ask_target`), and its names, the dialog
+        around it and every element in view around the point clear a
+        stricter word list (VALUE_COMMITS), money (VALUE_MONEY) and the floors
+        (a label inside a Delete button). A button that backs out (Cancel,
+        No, Not now) is not held to its dialog's words, as in the gate's
+        floor. Never in a system prompt or a privacy pane, where a label may
+        grant access. `own` is the element as its table lists it."""
+        task = getattr(self, "task", "") or ""
+        screen = [*table.elements.values()] if table is not None else []
+
+        def clear(text: object) -> bool:
+            if not isinstance(text, str) or not text.strip():
+                return True
+            t = text.strip()
+            return not (
+                risky(t)
+                or VALUE_COMMITS.search(t)
+                or VALUE_MONEY.search(t)
+                or perm.privacy_pane(t)
+                or always_ask_target({"role": "AXButton", "title": t}, (), task, weak=True)
+            )
+
+        if SafetyGate.floor(cmd, "", [named]) or always_ask_target(named, screen, task, weak=True):
+            return False
+        if not all(clear(n) for n in names):
+            return False
+        backs_out = bool(BACKS_OUT.match(element_name(named)))
+        around = ("value", "ancestor") if backs_out else ("value", "dialog", "layer", "context", "ancestor")
+        if not all(clear(named.get(k)) for k in around):
+            return False
+        x, y = point
+        for el in screen:
+            if (
+                el is own
+                or el.get("covered")
+                or not (el["x"] <= x < el["x"] + el["w"] and el["y"] <= y < el["y"] + el["h"])
+            ):
+                continue
+            if not all(clear(t) for t in [*element_names(el), el.get("value"), el.get("dialog")]):
+                return False
+        listed = table.app if table is not None else None
+        target = getattr(self.gate, "target_app", lambda: None)()
+        hosts = host_names(listed, self.frontmost_app(), self.notes_app(), self._plan_app, target)
+        if hosts & perm.PROMPT_APPS:
+            return False
+        if hosts & perm.SETTINGS_APPS:
+            texts = [t for e in screen for t in [*element_names(e), e.get("value")] if isinstance(t, str)]
+            if any(perm.privacy_pane(t) for t in texts):
+                return False
+        return True
 
     def _table_blind(self) -> str:
         """Why this turn's table cannot name what a pixel line lands on, or
@@ -2043,7 +2267,8 @@ class Brain:
         hits = [
             (el["w"] * el["h"], n, el)
             for n, el in table.elements.items()
-            if el["x"] <= x < el["x"] + el["w"] and el["y"] <= y < el["y"] + el["h"]
+            # A row behind another app's window is not what a point there reaches.
+            if not el.get("covered") and el["x"] <= x < el["x"] + el["w"] and el["y"] <= y < el["y"] + el["h"]
         ]
         if not hits:
             return cmd
@@ -3308,6 +3533,7 @@ class Brain:
             space=self.space,
             elements=table.lines(self.space) if table else None,
             elements_truncated=bool(table and table.truncated),
+            elements_app=table.app if table else None,
             guide=self.cfg.guide,
             app_notes=self.app_notes.for_app(self.notes_app(), windows=resolve_platform(self.cfg.platform) == "windows")
             if self.app_notes
@@ -4102,12 +4328,19 @@ class Brain:
         browser; the clicks that open a compose window or a field before
         that run as before. Stricter only: it never lowers a verdict, and it
         stays as a floor once these modes have a table. Apart from paying it
-        follows the confirmations switch like a named Send."""
+        follows the confirmations switch like a named Send.
+
+        A table names the click only when one of its elements in view is
+        under the point (`_hit`). A click where none is (a page's unlabeled
+        control, a web area with no AX tree, a row behind another app's
+        window) is as blind as one with no table: Background on the whole
+        screen has a table in every session, so the floor holds there too."""
         if v.action != "allow" or cmd.verb not in ("click", "double") or "x" not in cmd.args:
             return v
         table = self.table
-        if table is not None and table.elements:
-            return v  # a table names the targets; the gate judged the click by them
+        named = table is not None and bool(table.elements)
+        if named and self._hit(cmd.args["x"], cmd.args["y"]) is not None:
+            return v  # a table element is under the click; the gate judged the click by it
         task = getattr(self, "task", "") or ""
         pays = bool(PAY_TASK.search(task))
         if not pays:
@@ -4133,7 +4366,11 @@ class Brain:
                 return v
         if not pays and getattr(self.gate, "confirmations", True) is False:
             return v
-        reason = "no element table: this click may press Send, Submit or Pay"
+        reason = (
+            "no table element at this point: this click may press Send, Submit or Pay"
+            if named
+            else "no element table: this click may press Send, Submit or Pay"
+        )
         self.print(f"  {cmd.raw}: {reason}, asking")
         return Verdict("confirm", reason, v.risk, v.decision_ms, v.backend, force=pays)
 
@@ -4577,7 +4814,19 @@ class Brain:
             self._note_wait("settle", step)
             changed = step.changed
             moved = self._moved_since_mutation(self._last_posted_client_t)
-            if changed is None and not moved and self._last_mutating_cmd is not None:
+            if changed is None and not moved and self._last_mutating_cmd is not None and self._frames_held_now():
+                # No picture came because the client holds them (the window
+                # was minimized, public #3401): the screen is unknown, not
+                # unchanged. The next turn and a done check wait for a fresh
+                # picture (_wait_frames) and judge on that one.
+                cmd = self._last_mutating_cmd
+                held = self.frames_held() if self.frames_held else None
+                why = f" ({held[0]})" if held else ""
+                self.feedback.append(
+                    f"The app stopped sending the screen after {cmd.as_written}{why}, so its effect is not known. "
+                    "Check the new picture before doing it again."
+                )
+            elif changed is None and not moved and self._last_mutating_cmd is not None:
                 cmd = self._last_mutating_cmd
                 if cmd.verb == "press" and "return" in cmd.args.get("keys", []):
                     no_change = True

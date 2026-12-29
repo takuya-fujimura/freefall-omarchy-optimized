@@ -301,6 +301,7 @@ def test_serve_allows_loopback_and_explicit_remote_opt_in(monkeypatch, capsys):
         assert args.func(args) in (None, 0)
 
     monkeypatch.setenv("FREEFALL_ALLOW_REMOTE_WS", "1")
+    monkeypatch.setenv("FREEFALL_MCP_TOKEN", "t0k3n-" + "Qx9Lm4Tz7Wq2Zr8Vb5Nc1Kd6" + "Ae3Hf")  # remote needs it
     args = build_parser().parse_args(["serve", "--host", "0.0.0.0", "--provider", "fake:demo", "--decider", "local"])
     assert args.func(args) in (None, 0)
     assert seen == ["127.0.0.1", "localhost", "::1", "::ffff:127.0.0.1", "0.0.0.0"]

@@ -16,16 +16,14 @@ from starlette.responses import Response
 from pydantic import BaseModel, Field
 
 from ..config import load_config
-from ..server import Session, socket_path
+from ..server import Session, bearer_token, read_control_token, socket_path
 
 Mode = Literal["dry-run", "background", "drive", "guide"]
 
 
 class LocalHTTP(FastMCP):
     def streamable_http_app(self):
-        token = os.environ.get("FREEFALL_MCP_TOKEN", "")
-        if len(token) < 32 or not token.isascii() or not token.isprintable() or " " in token:
-            raise ValueError("Set FREEFALL_MCP_TOKEN to a random token (32+ printable ASCII characters, no spaces)")
+        token = bearer_token()  # the same check serve --allow-remote uses
         expected = ("Bearer " + token).encode()
         app = super().streamable_http_app()
 
@@ -80,22 +78,29 @@ class Bridge:
             return None
         return reader, writer, token
 
+    @staticmethod
+    async def _open_unix(path):
+        """(reader, writer, token) for the brain's unix control socket, or
+        None when no brain is running or its token file cannot be read."""
+        token = read_control_token(path)
+        if token is None:
+            return None
+        try:
+            reader, writer = await asyncio.open_unix_connection(path, limit=16 << 20)
+        except (FileNotFoundError, ConnectionRefusedError):
+            return None
+        return reader, writer, token
+
     async def call(self, op, **args):
         path = socket_path(int(os.getenv("FREEFALL_PORT", "8765")))
-        conn = None
         if sys.platform == "win32":
             conn = await self._open_windows(path)
         else:
-            try:
-                reader, writer = await asyncio.open_unix_connection(path, limit=16 << 20)
-                conn = reader, writer, None
-            except (FileNotFoundError, ConnectionRefusedError):
-                pass
+            conn = await self._open_unix(path)
         if conn is not None:
             reader, writer, token = conn
             request = dict(op=op, **args)
-            if token is not None:
-                request["token"] = token
+            request["token"] = token
             # A mutating request may wait for the user. Bound only read-only queries.
             deadline = asyncio.timeout(QUERY_TIMEOUT if op in {"observe", "tasks", "task_status"} else None)
             try:
@@ -117,8 +122,8 @@ class Bridge:
                 raise ValueError(f"invalid response from brain: {type(exc).__name__}") from None
             if not isinstance(response, dict):
                 raise ValueError("invalid response from brain: expected a JSON object")
-            if token is not None and response.get("error") == "unauthorized":
-                response = {}  # endpoint file from an older run: use the local session
+            if response.get("error") == "unauthorized":
+                response = {}  # token file from an older run: use the local session
             if "error" in response:
                 raise ValueError(response["error"])
             if "value" in response:

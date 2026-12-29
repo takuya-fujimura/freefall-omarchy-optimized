@@ -141,6 +141,32 @@ def test_linux_e2e_ci_builds_the_appimage_like_the_release():
     assert script.index("pipewire-headers.sh") < script.index("cargo build --locked --release")
 
 
+def _jobs(text: str) -> dict[str, str]:
+    """Each job of a workflow: its name and its lines (two-space job keys under jobs:)."""
+    body = text[text.index("\njobs:\n") :]
+    parts = re.split(r"^  ([A-Za-z_][\w-]*):[ \t]*$", body, flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def test_docker_jobs_run_only_where_docker_is():
+    """linux-e2e's AppImage step runs Docker. On a self-hosted runner without
+    Docker access it fails on the Docker socket, so a job that runs Docker
+    takes LINUX_RUNNER_DOCKER, else ubuntu-latest: never LINUX_RUNNER or
+    LINUX_RUNNER_HEAVY, whose runners may lack it."""
+    docker_jobs = []
+    for wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        for name, job in _jobs(wf.read_text()).items():
+            runs = "\n".join(re.findall(r"^\s+(?:- )?run: .*$|^\s{10,}\S.*$", job, re.M))
+            if not re.search(r"\bdocker\b|build-appimage-22\.04\.sh|smoke-appimage", runs):
+                continue
+            docker_jobs.append(f"{wf.name}:{name}")
+            runs_on = re.search(r"^    runs-on: (.*)$", job, re.M).group(1)
+            assert "vars.LINUX_RUNNER_DOCKER" in runs_on or "${{" not in runs_on, (wf.name, name, runs_on)
+            assert not re.search(r"vars\.LINUX_RUNNER(_HEAVY)?\b(?!_)", runs_on), (wf.name, name, runs_on)
+            assert "'\"ubuntu-latest\"'" in runs_on or "${{" not in runs_on, (wf.name, name, runs_on)
+    assert "ci.yml:linux-e2e" in docker_jobs, docker_jobs
+
+
 def test_the_build_runs_the_check_right_after_building_the_client():
     script = (ROOT / "clients/linux/packaging/build-appimage.sh").read_text()
     build = script.index("cargo build --locked --release")

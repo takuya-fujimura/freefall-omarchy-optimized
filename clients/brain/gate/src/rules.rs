@@ -231,10 +231,24 @@ fn subset(combo: &[&str], keys: &BTreeSet<String>) -> bool {
 /// `press` or `hold` of Space or Return: it presses whatever has focus.
 pub fn is_focus_key(cmd: &Command) -> bool {
     match cmd.verb.as_str() {
-        "press" => cmd.keys.iter().flatten().any(|k| FOCUS_KEYS.contains(&k.as_str())),
+        "press" => {
+            let keys: Vec<&String> = cmd.keys.iter().flatten().collect();
+            keys.iter().any(|k| FOCUS_KEYS.contains(&k.as_str())) || return_chord(keys.iter().map(|k| k.as_str()))
+        }
         "hold" => cmd.key.as_deref().is_some_and(|k| FOCUS_KEYS.contains(&k)),
         _ => false,
     }
+}
+
+/// gate.py `RETURN_CHORDS`: Control+M, Control+J and Control+O submit a
+/// terminal line or a field like Return.
+pub const RETURN_CHORDS: &[&[&str]] = &[&["control", "m"], &["control", "j"], &["control", "o"]];
+
+/// gate.py `return_chord`: the keys put Return down, itself or as a
+/// RETURN_CHORDS chord, with sides folded (rightcontrol is control).
+pub fn return_chord<'a>(keys: impl IntoIterator<Item = &'a str>) -> bool {
+    let down: BTreeSet<String> = keys.into_iter().map(unside).collect();
+    down.contains("return") || RETURN_CHORDS.iter().any(|c| c.iter().all(|k| down.contains(*k)))
 }
 
 /// The rule layer of one gate (one session).
@@ -650,6 +664,25 @@ mod tests {
                 .rule_check(&press(&["cmd", "r"]), &[])
                 .is_none()
         );
+    }
+
+    #[test]
+    fn control_m_j_and_o_are_focus_keys_like_return() {
+        for keys in [
+            &["control", "m"][..],
+            &["control", "j"],
+            &["control", "o"],
+            &["rightcontrol", "j"],
+            &["return"],
+            &["shift", "return"],
+        ] {
+            assert!(is_focus_key(&press(keys)), "{keys:?}");
+        }
+        for keys in [&["control", "k"][..], &["cmd", "m"], &["m"], &["o"], &["option", "j"]] {
+            assert!(!is_focus_key(&press(keys)), "{keys:?}");
+        }
+        assert!(return_chord(["control", "m"]));
+        assert!(!return_chord(["control"]));
     }
 
     #[test]

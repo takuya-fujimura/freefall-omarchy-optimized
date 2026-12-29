@@ -1,10 +1,12 @@
 """WebSocket sessions and an owner-only local control channel.
 
-POSIX uses a unix socket in ~/.freefall (0700). Windows has no asyncio unix
-server, so there the control channel is a loopback TCP port; its port and a
-random per-run token go to ~/.freefall/control-<port>.json, in a folder only
-the user, SYSTEM and Administrators can open (see freefall.private_dir), and
-every request must carry that token.
+Every request on the control channel must carry a random token made fresh
+for each launch of the brain. POSIX uses a unix socket in ~/.freefall (0700),
+the socket file itself 0600, with the token in control-<port>.token (0600)
+next to it. Windows has no asyncio unix server, so there the control channel
+is a loopback TCP port; its port and the token go to
+~/.freefall/control-<port>.json, in a folder only the user, SYSTEM and
+Administrators can open (see freefall.private_dir).
 """
 
 import asyncio
@@ -20,6 +22,7 @@ import secrets
 import struct
 import sys
 import tempfile
+from http import HTTPStatus
 from pathlib import Path
 
 from websockets.asyncio.server import serve as listen
@@ -38,6 +41,37 @@ def socket_path(port):
     if sys.platform == "win32":
         return directory / f"control-{port}.json"
     return directory / f"control-{port}.sock"
+
+
+def control_token_path(sock) -> Path:
+    """Where the POSIX brain puts the control token: next to its socket."""
+    return Path(sock).with_suffix(".token")
+
+
+def read_control_token(sock) -> str | None:
+    """The control token of the brain listening on `sock`, or None when its
+    file is missing or malformed (no brain, or one from an older release)."""
+    try:
+        token = control_token_path(sock).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return token if len(token) >= 32 and token.isascii() and token.isalnum() else None
+
+
+def _write_private(path: Path, text: str) -> None:
+    """Write `text` to `path` through a temporary file created 0600 in the
+    same folder (mkstemp), then rename it into place."""
+    fd, name = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        if sys.platform != "win32":
+            os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 # The app that starts this brain puts a fresh random token here (public
@@ -100,6 +134,9 @@ class Hub:
         self.task_ids = functools.partial(next, itertools.count(_task_id_start()))
         self._nonces = set()  # owner nonces already used: a proof is good once
         self._control_tasks: set[asyncio.Task] = set()  # control requests in flight
+        # Every control request must carry this, on every platform. New for
+        # each Hub, so for each launch; serve writes it to a user-only file.
+        self.control_token = secrets.token_hex(32)
 
     @property
     def owner_only(self) -> bool:
@@ -190,7 +227,7 @@ class Hub:
             self.sessions.discard(s)
             await s.close()
 
-    async def control(self, reader, writer, *, token=None):
+    async def control(self, reader, writer):
         # Tracked so a brain shutdown can cancel it (cancel_control).
         task = asyncio.current_task()
         self._control_tasks.add(task)
@@ -199,10 +236,14 @@ class Hub:
                 async with asyncio.timeout(5):
                     line = await reader.readline()
                 req = json.loads(line)
-                if token is not None:  # Windows loopback port: anyone local can connect
-                    presented = req.pop("token", None) if isinstance(req, dict) else None
-                    if not isinstance(presented, str) or not hmac.compare_digest(presented, token):
-                        raise ValueError("unauthorized")
+                # Every request, unix socket and loopback port alike: a
+                # process that can reach the channel but not read the token
+                # file gets nothing.
+                presented = req.pop("token", None) if isinstance(req, dict) else None
+                if not isinstance(presented, str) or not hmac.compare_digest(
+                    presented.encode(), self.control_token.encode()
+                ):
+                    raise ValueError("unauthorized")
                 if not self.sessions:
                     result = {"offline": True}
                 elif len(self.sessions) > 1:
@@ -250,41 +291,56 @@ class Hub:
             await asyncio.gather(*tasks, return_exceptions=True)
 
 
-class _WindowsControl:
-    """Loopback control server plus its endpoint file, removed on exit."""
+class _Control:
+    """Control server plus the files that name it, removed on exit."""
 
-    def __init__(self, server, path):
+    def __init__(self, server, *paths):
         self.server = server
-        self.path = path
+        self.paths = paths
 
     async def __aenter__(self):
         return self
 
     async def __aexit__(self, *exc):
-        self.path.unlink(missing_ok=True)
+        for path in self.paths:
+            path.unlink(missing_ok=True)
         self.server.close()
         await self.server.wait_closed()
         return False
 
 
 async def _start_windows_control(hub, path):
-    token = secrets.token_hex(32)
-    server = await asyncio.start_server(lambda r, w: hub.control(r, w, token=token), "127.0.0.1", 0, limit=256 << 10)
+    server = await asyncio.start_server(hub.control, "127.0.0.1", 0, limit=256 << 10)
     path = Path(path)
-    tmp = None
     try:
-        fd, name = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
-        tmp = Path(name)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(json.dumps({"port": server.sockets[0].getsockname()[1], "token": token}))
-        os.replace(tmp, path)
+        _write_private(path, json.dumps({"port": server.sockets[0].getsockname()[1], "token": hub.control_token}))
     except BaseException:
-        if tmp is not None:
-            tmp.unlink(missing_ok=True)
         server.close()
         await server.wait_closed()
         raise
-    return _WindowsControl(server, path)
+    return _Control(server, path)
+
+
+async def _start_unix_control(hub, path):
+    """The unix socket at `path`, 0600, and the token file next to it, 0600.
+    The token is in place before the socket exists, so a client that finds
+    the socket can read it. Both live in ~/.freefall (0700)."""
+    path = Path(path)
+    token_path = control_token_path(path)
+    _write_private(token_path, hub.control_token + "\n")
+    try:
+        server = await asyncio.start_unix_server(hub.control, path)
+    except BaseException:
+        token_path.unlink(missing_ok=True)
+        raise
+    try:
+        os.chmod(path, 0o600)
+    except BaseException:
+        token_path.unlink(missing_ok=True)
+        server.close()
+        await server.wait_closed()
+        raise
+    return _Control(server, token_path)
 
 
 class _ProbeFilter(logging.Filter):
@@ -322,16 +378,18 @@ def bind_address(host: str | None, port: int | None) -> str:
 
 
 def check_serve_host(host: str | None, port: int | None = None, allow_remote: bool = False) -> str | None:
-    """Refuse to bind the unauthenticated WebSocket server outside loopback.
+    """Refuse to bind the WebSocket server outside loopback without an
+    opt-in and a token.
 
     Loopback is `config._is_loopback`, the rule the provider and brain URLs
     use. Anything else (0.0.0.0, ::, a LAN or public address, a host name)
-    raises ValueError unless `serve --allow-remote` was passed (public #1037).
-    (The MCP HTTP server has no such opt-in: it refuses anything but
-    127.0.0.1 and needs a token.) FREEFALL_ALLOW_REMOTE_WS=1 in this
+    raises ValueError unless `serve --allow-remote` was passed (public #1037)
+    and FREEFALL_MCP_TOKEN holds a token the MCP HTTP server would accept
+    (`bearer_token`): serve then refuses every connection that does not send
+    it as `Authorization: Bearer <token>`. FREEFALL_ALLOW_REMOTE_WS=1 in this
     process's own environment is an alias for the flag; it is not a Config
-    field, so no config file can set it. With either, returns a warning that
-    names the address; None on loopback.
+    field, so no config file can set it. With the opt-in and the token,
+    returns a warning that names the address; None on loopback.
     """
     if _is_loopback(host):
         return None
@@ -341,10 +399,10 @@ def check_serve_host(host: str | None, port: int | None = None, allow_remote: bo
         opt_in = f"{REMOTE_WS_ENV}=1"
     else:
         raise ValueError(
-            f"refusing to listen on {bind_address(host, port)}: the brain's WebSocket has no authentication, "
-            "so only a loopback address (127.0.0.1, ::1, localhost) is allowed. Use an SSH tunnel to reach it "
-            f"from another machine, or pass {ALLOW_REMOTE_FLAG} (or set {REMOTE_WS_ENV}=1 in the environment) "
-            "on a network you trust"
+            f"refusing to listen on {bind_address(host, port)}: only a loopback address (127.0.0.1, ::1, "
+            "localhost) is allowed by default. Use an SSH tunnel to reach it from another machine, or pass "
+            f"{ALLOW_REMOTE_FLAG} (or set {REMOTE_WS_ENV}=1 in the environment) and set {MCP_TOKEN_ENV} "
+            "on a network you trust: every client must then send it as Authorization: Bearer <token>"
         )
     if _all_interfaces(host):
         where = "every network interface of this machine"
@@ -352,10 +410,46 @@ def check_serve_host(host: str | None, port: int | None = None, allow_remote: bo
         where = "an address on your local network"
     else:
         where = "an address other machines can reach"
+    try:
+        bearer_token()
+    except ValueError as exc:
+        raise ValueError(
+            f"refusing to listen on {bind_address(host, port)} with {opt_in}: {exc}. "
+            "Every client must then send it as Authorization: Bearer <token>"
+        ) from None
     return (
         f"{opt_in}: the brain is listening on {bind_address(host, port)}, {where}. "
-        "It has no authentication: anyone who can reach that address can start sessions with your model keys"
+        f"Only connections that send {MCP_TOKEN_ENV} as Authorization: Bearer <token> are let in"
     )
+
+
+MCP_TOKEN_ENV = "FREEFALL_MCP_TOKEN"
+
+
+def bearer_token(env: str = MCP_TOKEN_ENV) -> str:
+    """The token in `env`, checked as the MCP HTTP server checks it: 32 or
+    more printable ASCII characters, no spaces. ValueError otherwise."""
+    token = os.environ.get(env, "")
+    if len(token) < 32 or not token.isascii() or not token.isprintable() or " " in token:
+        raise ValueError(f"Set {env} to a random token (32+ printable ASCII characters, no spaces)")
+    return token
+
+
+def require_bearer(token: str):
+    """A websockets `process_request` that answers 401 unless the upgrade
+    carries exactly one `Authorization: Bearer <token>` header, compared in
+    constant time as the MCP HTTP server does."""
+    expected = ("Bearer " + token).encode()
+
+    def check(connection, request):
+        values = request.headers.get_all("Authorization")
+        if len(values) == 1 and hmac.compare_digest(values[0].encode(), expected):
+            return None
+        response = connection.respond(HTTPStatus.UNAUTHORIZED, "Unauthorized\n")
+        response.headers["WWW-Authenticate"] = "Bearer"
+        return response
+
+    return check
 
 
 def _all_interfaces(host: str | None) -> bool:
@@ -374,6 +468,9 @@ CLOSE_HANDSHAKE_S = 1.0  # see serve(): fits the shutdown in cli.SHUTDOWN_GRACE_
 
 async def serve(host, port, cfg, on_listening=None, allow_remote=False):
     check_serve_host(host, port, allow_remote)
+    # Off loopback, every connection proves the token (check_serve_host
+    # refused to get here without one).
+    auth = {} if _is_loopback(host) else {"process_request": require_bearer(bearer_token())}
     hub = Hub(cfg, owner_token=take_owner_token())
     path = socket_path(port)
     # close_timeout: an app that stops reading never answers the close frame;
@@ -392,11 +489,12 @@ async def serve(host, port, cfg, on_listening=None, allow_remote=False):
         logger=ws_logger(),
         close_timeout=CLOSE_HANDSHAKE_S,
         **ws_keepalive,
+        **auth,
     ):
         if sys.platform == "win32":
             control = await _start_windows_control(hub, path)
         else:
-            control = await asyncio.start_unix_server(hub.control, path)
+            control = await _start_unix_control(hub, path)
         async with control:
             try:
                 # Only now is the port really ours: saying so earlier printed

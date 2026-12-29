@@ -82,17 +82,21 @@ def test_the_probe_texts_cover_both_paths(texts):
 
 
 def test_normalize_for_deny_reads_every_text_as_mains_seven_readings(texts):
+    # Main's seven readings are still read as main joined them: public #3205
+    # added readings of command substitutions (substitution_reading) in
+    # front, so main's text is the end of this one and every match in it is
+    # still found.
     changed = []
     for t in texts:
         for v in dict.fromkeys((t, join_continuations(t))):
-            if normalize_for_deny(v) != mains_normalize_for_deny(v):
+            if not probe.reads_as_main(mains_normalize_for_deny(v), normalize_for_deny(v)):
                 changed.append(v)
     assert not changed, changed[:20]
 
 
 def test_the_gate_is_never_laxer_than_with_mains_readings(monkeypatch):
     # The verdicts themselves, on the hand-made texts (the fuzz is covered by
-    # the equality above): text_rules with this normalize_for_deny, then with
+    # the readings check above): text_rules with this normalize_for_deny, then with
     # main's.
     texts = list(dict.fromkeys(probe.dollar_quote_cases() + probe.near_misses() + probe.ordinary_text()))
     gates = {}

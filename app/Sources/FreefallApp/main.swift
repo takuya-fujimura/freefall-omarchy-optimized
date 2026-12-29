@@ -132,7 +132,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             state.pickFirstModel { [weak self] in
                 guard let self else { return }
                 if self.state.modelOffer != nil, self.state.chatgptSignIn == .unchecked { self.state.checkChatGPTPlan() }
-                self.state.connect()
+                // An install that never picked a mode: the one-time Drive step
+                // first; its answer (or closing it) connects.
+                if self.state.offersDriveStep { self.show("drive") } else { self.state.connect() }
             }
         }
     }
@@ -436,14 +438,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return
         }
         let w = AppWindows.make(name, state: state) { [weak self] in
-            self?.windows[name]?.close()
-            if name != "disclosure" { self?.state.connect() }  // accepting connects by itself
+            guard let self else { return }
+            self.windows[name]?.close()
+            // Setup done on an install that never picked a mode: the one-time
+            // Drive step before tasks start.
+            if name == "onboarding", self.state.offersDriveStep { self.show("drive"); return }
+            // The Drive step connects from its close (below), answered or not.
+            if name != "disclosure" && name != "drive" { self.state.connect() }  // accepting connects by itself
+        }
+        if name == "drive" {
+            // Every close (a button, or the close button unanswered: Background,
+            // no Drive consent, not asked again) connects once, if nothing did.
+            _ = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) {
+                [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.state.driveStepClosed()
+                    if self.state.connectsAfterDriveStep { self.state.connect() }
+                }
+            }
         }
         w.isReleasedWhenClosed = false
         w.center()
         windows[name] = w
+        if name == "drive" {
+            // The one-time Drive step must be seen: macOS 14 cooperative
+            // activation leaves a new window behind the app in front (seen on
+            // a test Mac with TextEdit and Finder in front), so it floats
+            // above other windows until it is answered or closed.
+            w.level = .floating
+        }
         w.makeKeyAndOrderFront(nil)
         NSApp.activate()  // macOS 14 cooperative activation
+        if name == "drive" { w.orderFrontRegardless() }
     }
 }
 
@@ -473,6 +500,9 @@ enum AppWindows {
         case "disclosure":
             view = AnyView(DisclosureView(state: state, done: onboardingDone))
             title = "What Freefall sends"
+        case "drive":
+            view = AnyView(DriveStepView(state: state, done: onboardingDone))
+            title = "Drive"
         default:
             view = AnyView(PopoverView(state: state).background(.regularMaterial))
         }

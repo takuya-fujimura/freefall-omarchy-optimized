@@ -213,7 +213,9 @@ import Testing
         let (s, overlay) = session()
         var info = AXElementInfo(role: "AXButton", title: "Send", x: 880, y: 490, w: 40, h: 20)
         info.n = 1
-        // launchd's pid: with no target app, dry-run refuses it before any AX read.
+        // launchd's pid: not the app commands go to, so dry-run refuses it
+        // before any AX read.
+        s.executor.frontmostPID = { 42 }
         let snap = ElementSnapshot(role: "AXButton", name: "Send", frame: [880, 490, 40, 20], enabled: true, pid: 1)
         let table = s.tables.add([ElementEntry(info: info, actionable: true, snapshot: snap, ref: AXNode.application(pid: 1))])
         var done: [(out: ExecOutcome, flying: Bool)] = []
@@ -224,7 +226,7 @@ import Testing
         await waitUntil { !done.isEmpty }
         let first = try #require(done.first)
         // The executor's answer comes back while the Drop is still on its way.
-        #expect(first.out.error == "no_target_app")
+        #expect(first.out.error == "off_target_element")
         #expect(first.flying || Theme.Motion.reduce)
         #expect(s.executor.postedCount == 0)
     }

@@ -30,6 +30,7 @@ SECURE_ROLES = {"AXSecureTextField", "password text", "password"}
 MAX_ELEMENTS = 150  # what the prompt may carry; the client sends at most this many
 MAX_WIRE_ELEMENTS = 300  # a table longer than this is refused outright
 MAX_TEXT = 200
+MAX_APP_NAME = 80
 PROMPT_VALUE_CHARS = 60
 # help: the AX help text (tooltip); ancestor: the nearest named ancestor of an
 # element without a name of its own; dialog: the title and text of the dialog,
@@ -115,6 +116,9 @@ class ElementTable:
     # each marked "offscreen": True. For the safety gate's names only: never
     # in the prompt, a click's target or an element line.
     offscreen: list[dict] = field(default_factory=list)
+    # The app the table lists, when the whole screen is shared (the client
+    # names it; app text, so untrusted). None for a client bound to one app.
+    app: str | None = None
 
     def get(self, n: int) -> dict | None:
         return self.elements.get(n)
@@ -147,6 +151,8 @@ class ElementTable:
                 line += " (disabled)"
             if el.get("layer"):
                 line += f" (in open {el['layer']})"
+            if el.get("covered"):
+                line += " (behind another window: press it by number, a click there misses)"
             out.append(f"{line} @{cx},{cy}")
         return out
 
@@ -204,7 +210,28 @@ def parse_table(data: dict) -> ElementTable:
             offscreen.append(el)
             if len(offscreen) >= MAX_ELEMENTS:
                 break
-    return ElementTable(table, seq, w, h, out, truncated=data.get("truncated") is True or capped, offscreen=offscreen)
+    # Rows of the task's target app under another app's window (whole-screen
+    # tables): listed for press #N, never what a click at a point reaches.
+    covered = data.get("covered", [])
+    if not isinstance(covered, list) or len(covered) > MAX_WIRE_ELEMENTS:
+        raise ValueError("invalid covered element list")
+    for n in covered:
+        if _int(n) is None:
+            raise ValueError("invalid covered element")
+        if n in out:
+            out[n]["covered"] = True
+    # The prompt quotes the name: no double quote may close it early.
+    app = _clean_text(data.get("app").replace('"', "'") if isinstance(data.get("app"), str) else None)
+    return ElementTable(
+        table,
+        seq,
+        w,
+        h,
+        out,
+        truncated=data.get("truncated") is True or capped,
+        offscreen=offscreen,
+        app=app[:MAX_APP_NAME] if app else None,
+    )
 
 
 def _element(e: Any, w: int, h: int) -> dict | None:

@@ -131,6 +131,33 @@ public final class BuddyModel: ObservableObject {
     @Published public var capsuleOrigin: CGPoint?
     /// Global frame of the shown capsule, set by the view.
     public var capsuleRect: CGRect?
+    /// While paused, the label pill keeps the width it had when it was
+    /// acting, so Stop stays under the pointer. Moving onto Stop is a touch
+    /// that pauses the task, and the shorter "Paused" pulled Stop away.
+    public private(set) var holdWidth: CGFloat?
+
+    var shownRect: CGRect? { visible ? pillRect : capsuleRect }
+
+    /// The width to hold after a state change: the shown width when an
+    /// acting pill pauses, the held one through Paused to Stopped, none
+    /// once it leaves the paused state.
+    static func holdWidth(entering s: BuddyState, from old: BuddyState, shown: CGFloat?, held: CGFloat?) -> CGFloat? {
+        guard s == .paused else { return nil }
+        if old == .paused { return held }
+        return acts(old) ? shown : nil
+    }
+
+    static func acts(_ s: BuddyState) -> Bool { s != .idle && s != .listening && s != .paused }
+
+    /// How long the buddy waits after a touch paused it, seconds; it keeps
+    /// waiting while the pointer is over its pill.
+    static let pausedHold = 4.0
+
+    /// The pointer is over the paused pill (with a margin): hold the buddy still.
+    func holdsOverPausedPill(pointer: CGPoint) -> Bool {
+        guard state == .paused, visible, let r = pillRect else { return false }
+        return r.insetBy(dx: -16, dy: -16).contains(pointer)
+    }
 
     /// What the indicator shows now (ActivityIndicator.kind).
     public var indicatorKind: ActivityIndicator.Kind {
@@ -180,6 +207,13 @@ public final class BuddyModel: ObservableObject {
 
     public func set(state s: BuddyState, text: String? = nil) {
         let changed = s != state
+        holdWidth = Self.holdWidth(entering: s, from: state, shown: changed && !labelText.isEmpty ? shownRect?.width : nil,
+                                   held: holdWidth)
+        if changed, visible, s == .paused, Self.acts(state) {
+            // The move that paused it is on its way to Stop: the buddy and
+            // its pill wait there instead of following the pointer.
+            holdUntil = max(holdUntil ?? 0, Self.now + Self.pausedHold)
+        }
         state = s
         labelText = text ?? s.word
         if changed {
@@ -453,6 +487,7 @@ public final class BuddyModel: ObservableObject {
             micLevel = 0
         }
 
+        if holdsOverPausedPill(pointer: pointer) { holdUntil = max(holdUntil ?? 0, t + 0.5) }
         if let tr = tracePath, t >= tr.start, flight.map({ $0.finished(at: t) }) ?? true {
             flight = nil  // landed on the pen's start
             let done = t >= tr.start + tr.duration

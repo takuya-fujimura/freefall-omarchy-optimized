@@ -2,8 +2,10 @@
 
 import asyncio
 import json
+import tomllib
 from contextlib import asynccontextmanager
 from io import BytesIO
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -13,6 +15,7 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from brain_host import as_brain_host
 from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connection
 
+from freefall import __version__
 from freefall.config import Config
 from freefall.mcp import build
 from freefall.decide.fake import FakeDecider
@@ -70,7 +73,8 @@ async def client(mode="dry-run", **create):
                 modes=["dry-run", "background", "drive"],
                 **create,
             )
-            await until(ws, "session.created", brain="freefall/0.2")
+            created = await until(ws, "session.created")
+            assert created["brain"] == f"freefall/{__version__}", created
             await until(ws, "computer.label.updated", label="Listening")
             await ws.send(frame())
             await send(ws, "media.frame.meta", seq=17, display=7)
@@ -87,6 +91,24 @@ async def ack(ws, c, ok=True):
     )
 
 
+def test_session_created_names_the_installed_brain_version():
+    """Public #3440: the greeting said freefall/0.2 whatever brain ran, so a
+    stale brain after an update looked like the new one. It names the
+    version in pyproject.toml, the one freefall --version prints."""
+    project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+
+    async def run():
+        hub = Hub(Config(provider="fake", decider="fake", stt="fake:search"))
+        with socket_dir() as tmp:
+            async with ws_connection(hub.websocket, tmp + "/ws") as ws:
+                await send(ws, "session.create", mode="dry-run", modes=["dry-run"])
+                return await until(ws, "session.created")
+
+    created = asyncio.run(run())
+    assert created["brain"] == "freefall/" + project["project"]["version"], created
+
+
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_streaming_and_audio(monkeypatch):
     ready = asyncio.Event()
 
@@ -941,7 +963,7 @@ def test_serve_disables_keepalive_pings_on_loopback(monkeypatch):
                 proxy=None,
             ) as ws:
                 await send(ws, "session.create", mode="dry-run", modes=["dry-run"])
-                await until(ws, "session.created", brain="freefall/0.2")
+                await until(ws, "session.created", brain=f"freefall/{__version__}")
                 await until(ws, "computer.label.updated", label="Listening")
                 await ws.send(frame())
                 await send(ws, "media.frame.meta", seq=17, display=7)
@@ -1005,7 +1027,7 @@ def test_serve_keeps_keepalive_pings_off_loopback(monkeypatch, host, loopback):
     async def run(directory):
         monkeypatch.setattr(server, "socket_path", lambda port: Path(directory) / "t.sock")
         monkeypatch.setattr(server, "listen", stub_listen)
-        monkeypatch.setattr(server.asyncio, "start_unix_server", noop_start, raising=False)
+        monkeypatch.setattr(server, "_start_unix_control", noop_start)
         monkeypatch.setattr(server, "_start_windows_control", noop_start)
         ready = asyncio.Event()
         task = asyncio.create_task(server.serve(host, 0, Config(), on_listening=ready.set, allow_remote=True))

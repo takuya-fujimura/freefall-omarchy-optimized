@@ -9,6 +9,8 @@
                                     # --check: faster in all rounds but one, by more than
                                     # v0.3.1 differs from itself between rounds
     python3 scripts/latency_bench.py --parts [--check]            # the per-part rows and their winners
+                                    # --check: every part has 2+ measured approaches and a
+                                    # winner; an empty or "pending..." winner is not one
 
 A thin driver over scripts/bench_speed.py: the same simulator for every
 checkout (this checkout's harness, the measured checkout's brain), so a
@@ -461,8 +463,12 @@ def parts_problems(reg: dict) -> list[str]:
         measured = [a for a in p.get("approaches", []) if a.get("p50_ms") is not None]
         if len(measured) < 2:
             out.append(f"{p['part']}: {len(measured)} approach(es) measured, want 2 or more")
-        if not p.get("winner"):
+        winner = str(p.get("winner") or "").strip()
+        if not winner:
             out.append(f"{p['part']}: no winner yet")
+        elif winner.lower().startswith("pending"):
+            # A placeholder such as "pending VM run" is not a measured winner.
+            out.append(f"{p['part']}: no winner yet (the winner says {winner!r})")
     return out
 
 

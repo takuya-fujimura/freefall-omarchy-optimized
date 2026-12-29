@@ -36,6 +36,7 @@ from typing import Callable
 from .tart import HELPERS, Completed, TartVM, run_process
 
 MARKER = Path("/etc/freefall-e2e-vm")  # fixed on purpose, as in agent_service.sh
+CHECKOUT_HELPERS = Path(__file__).resolve().parents[2] / "tests" / "e2e_macos" / "helpers"
 MARKER_TEXT = "freefall-e2e-vm"
 
 
@@ -60,6 +61,13 @@ def popen(argv: list[str], env: dict[str, str], log: Path) -> subprocess.Popen:
 
 
 BRAIN_PORT = 8765  # the brain's default port (freefall serve), where the app connects
+# Quits the Freefall app the way local_reset.sh does: a polite quit with an
+# 8 s cap, then a hard stop if it is still running.
+QUIT_APP = (
+    "/usr/bin/perl -e 'alarm 8; exec @ARGV' /usr/bin/osascript -e "
+    '\'if application "Freefall" is running then tell application "Freefall" to quit\' >/dev/null 2>&1; '
+    "sleep 1; pkill -9 -x Freefall 2>/dev/null; true"
+)
 
 
 def port_open(host: str, port: int, timeout: float = 0.5) -> bool:
@@ -100,6 +108,21 @@ class LocalMac(TartVM):
         self.user = os.environ.get("USER", self.user)
         self.ip = "local"
 
+    def stale_helpers(self, checkout: Path = CHECKOUT_HELPERS) -> list[str]:
+        """The checkout's helpers that ~/E2E/helpers (what every guest command
+        runs, a copy or a link to one checkout's helpers) lacks or holds
+        another version of. A link to an older checkout ran the old reset:
+        Dark mode it did not clear leaked into the next case, and only a
+        deliberate wrong run showed it."""
+        installed = self.home / "E2E" / "helpers"
+        stale = []
+        for f in sorted(checkout.iterdir()):
+            if f.is_file():
+                there = installed / f.name
+                if not there.is_file() or there.read_bytes() != f.read_bytes():
+                    stale.append(f.name)
+        return stale
+
     # ------------------------------------------------------------ commands
     def ssh_argv(self, command: str) -> list[str]:
         return ["/bin/bash", "-c", command]
@@ -139,6 +162,13 @@ class LocalMac(TartVM):
         self.processes.append(self.launch(brain, env, logs / "brain.log"))
 
     def close(self) -> None:
+        # The app first, then its brain: a brain stopped under a running app
+        # reads to the app as a lost connection, and its "Lost the brain.
+        # Reconnecting" toast lands on the last case's video right after a
+        # correct answer (real-009-multiply, 26 Dec 2026). The next reset quits
+        # the app anyway, so nothing a case checks changes.
+        if self.processes:
+            self.exec(QUIT_APP, timeout=30, check=False)
         for p in self.processes:
             try:
                 os.killpg(p.pid, signal.SIGTERM)

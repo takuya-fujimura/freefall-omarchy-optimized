@@ -44,6 +44,7 @@ async def next_line(ws):
     return (await until(ws, "computer.commands"))["cmds"][0]
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_a_type_after_another_app_took_focus_is_refused_never_posted(monkeypatch):
     as_brain_host(monkeypatch, "macos")
     seen = []
@@ -182,6 +183,7 @@ def test_a_drive_type_with_the_task_app_in_front_runs_at_once(monkeypatch):
     assert asyncio.run(run()) is False
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_a_report_read_after_the_click_counts_even_before_its_result(monkeypatch):
     # The client read the screen after the click ran (after_cmd names it) and
     # its report came just before the click's result: fresh, so the type
@@ -213,6 +215,7 @@ def test_a_report_read_after_the_click_counts_even_before_its_result(monkeypatch
     assert took < dispatch.FOCUS_REPORT_LAG_S - 0.2, f"the type waited {took:.2f} s"
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_a_refused_key_line_does_not_block_the_next_one(monkeypatch):
     # The refused type was never posted, so it moved no focus: a report the
     # client read after its last posted line (the click) is still fresh, and

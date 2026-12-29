@@ -2,13 +2,15 @@
 //!
 //! This crate holds the parts of `freefall/safety/gate.py` that are pure
 //! rules: the hard deny rules on typed text, the always-confirm key
-//! combinations, and which commands get a risk check. The Python gate stays
+//! combinations, and which commands get a risk check, plus the load rules of
+//! the gate's own settings (`config`: risk_threshold). The Python gate stays
 //! the reference: `tests/parity.rs` runs every input the Python test suite
 //! fed the gate (plus sweeps of key combinations and code points) and
 //! requires the same verdict and reason. Regenerate the fixture with
 //! `make parity-fixtures` (dev repo) after any change to the Python gate.
 
 pub mod agent;
+pub mod config;
 pub mod deny;
 pub mod keys;
 #[rustfmt::skip]

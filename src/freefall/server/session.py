@@ -14,7 +14,7 @@ from dataclasses import asdict, replace
 from io import BytesIO
 from pathlib import Path
 
-from .. import draw, instant
+from .. import __version__, draw, instant
 from ..app_notes import AppNotes
 from ..audio import local_speech
 from ..audio.local_speech import LocalSpeechError, is_local, voice_stays_local
@@ -389,6 +389,15 @@ SHUTDOWN_CLOSE_WAIT_S = 0.5
 MAX_TALK_S = 120
 
 
+# A push-to-talk recording cut off after its first word (public #3439).
+CUT_OFF_OPEN = "What would you like to open?"
+_CUT_OFF_OPEN = frozenset({"open", "open a", "open an", "open the"})
+
+
+def cut_off_open(text: str) -> bool:
+    return " ".join(text.casefold().rstrip(" .!?…").split()) in _CUT_OFF_OPEN
+
+
 class Session:
     def __init__(self, cfg, ws=None, task_ids=None, defer_task_path=False):
         # defer_task_path: the brain's WebSocket sessions (Hub), whose create
@@ -701,7 +710,7 @@ class Session:
             "session.created",
             **startup,
             session=self.id,
-            brain="freefall/0.2",
+            brain=f"freefall/{__version__}",
             provider=self.cfg.provider,
             decider=self.cfg.decider,
             # The app names every company these send data to in its disclosure,
@@ -972,6 +981,11 @@ class Session:
             if not text:
                 await self.emit("error", code="audio", message="No speech heard")
                 return
+            if cut_off_open(text):
+                # Talk released right after "Open": ask instead of letting the
+                # planner guess what to open. The next recording runs as usual.
+                await self.emit("error", code="audio", message=CUT_OFF_OPEN)
+                return
             failure = "Speech recognized. Task did not start."
             if is_stop(text):
                 # "stop", "arrête", "توقف" ...: stop like Esc twice, even while
@@ -1216,10 +1230,11 @@ class Session:
             case "ax.result":
                 self.resolve(d["query_id"], d)
             case "ax.elements":
-                # Only from a client bound to one target app: its tables hold
-                # that app's elements and nothing else (PROTOCOL.md).
-                if not self.target_app or self.local:
-                    raise ValueError("element tables need a client with a target app")
+                # From a client bound to one target app (its tables hold that
+                # app's elements and nothing else), or one on screen capture
+                # that reads the app it works in (PROTOCOL.md, takes_tables).
+                if not self.takes_tables:
+                    raise ValueError("element tables need a client with a target app or screen capture")
                 self.elements.receive(d)
             case "task.activate" | "task.dismiss" | "task.finish":
                 key = int(d["task_id"])
@@ -1262,13 +1277,23 @@ class Session:
         elif (line := draw.feedback_line(kind, ids, by)) not in self.draw_notes:
             self.draw_notes = (self.draw_notes + [line])[-4:]
 
+    def task_state(self, t) -> str:
+        """The task's status as clients see it. A planner `task done ID` on
+        the task its run is still working on marks it done in the store,
+        but the run has not ended: no done check has judged it yet, and a
+        client that ends on "done" would stop there. It stays "active"
+        until the run ends (self.current is cleared first)."""
+        if t.status == "done" and t.id == self.current:
+            return "active"
+        return t.status
+
     def describe(self, t):
         if t is None:
             raise ValueError("unknown task")
         return dict(
             task_id=t.id,
             title=t.title,
-            state="stopped" if t.id in self.stopped else t.status,
+            state="stopped" if t.id in self.stopped else self.task_state(t),
             notes=self.tasks.notes(t.id),
             # "user": typed, spoken or re-activated in the app. The app's
             # memory keeps only these, never a task the model added.
@@ -1303,7 +1328,7 @@ class Session:
                     self._published_tasks.pop(key, None)
                 self._last_note_id = note_id
             for t in self.tasks.list():
-                version = (t.status, t.id in self.stopped, t.id in self.user_tasks)
+                version = (self.task_state(t), t.id in self.stopped, t.id in self.user_tasks)
                 routine = t.id == completed and candidate is not None
                 if not routine and self._published_tasks.get(t.id) == version:
                     continue
@@ -1318,6 +1343,18 @@ class Session:
     def private_capture(self):
         """Frames show only the target app's windows (Private mode)."""
         return bool(self.target_app) and self.capture_mode == "app" and not self.local
+
+    @property
+    def takes_tables(self):
+        """Element tables come from this client: one bound to a target app
+        (that app's elements only), or one on screen capture that reads the
+        app it works in (the last app it opened in Background, else the app
+        in front, never Freefall) and says so with the ax.elements
+        capability. Its frames already show the whole screen, so the table
+        adds the text and controls of one app on it. Never a local session."""
+        if self.local:
+            return False
+        return bool(self.target_app) or (self.capture_mode == "screen" and "ax.elements" in self.capabilities)
 
     def pointer(self):
         """The pointer lane, only for a remote client capturing one target app
@@ -1356,7 +1393,7 @@ class Session:
             gate=WireGate(self, decision),
             printer=lambda _: None,
             pointer=None if guide else self.pointer(),  # the pointer lane clicks: never in Guide
-            elements=self.elements if self.target_app and not self.local else None,
+            elements=self.elements if self.takes_tables else None,
             app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and getattr(cfg, "data_dir", "") else None,
             telemetry=self.telemetry,
             frames_held=lambda: self.frames_held,
@@ -1375,6 +1412,9 @@ class Session:
                 app_client=not self.local,
                 background=self.mode == "background",
                 private_drive=self.mode == "drive" and self.capture_mode == "app" and bool(self.target_app),
+                # Every app client but Private mode: the frame shows the whole
+                # screen, so a click no table element names asks (UNNAMED_POINT).
+                whole_screen=not self.local and not self.private_capture,
                 # Drawing is a client feature: only a client that says it
                 # draws (capability `draw`) gets shapes, cards and ink.
                 draw="draw" in self.capabilities and not self.local,
@@ -1493,6 +1533,8 @@ class Session:
         if not text.strip():
             raise ValueError("empty task")
         if key is None and (listed := queue.split(text)) is not None:
+            if not listed.items:
+                raise ValueError(queue.ALL_CHECKED)
             return await self.start_list(listed, mode, provider, decider, user)
         self.validate_mode(mode or self.mode)
         routine = None
@@ -1519,6 +1561,9 @@ class Session:
                 # Only the Mac client opens a "~/" path.
                 home=Path.home() if resolve_platform(self.platform) == "macos" else None,
             )
+            if intent is None and (name := instant.button_name(text)) is not None:
+                # "press Save": the one control of that name, else the planner as before.
+                intent = self.named_press(name)
             if intent is not None:
                 if intent.kind == "type":
                     # "type hunter2": the task title holds the value; it is stored as its length.
@@ -1592,6 +1637,8 @@ class Session:
             more = queue.TaskList([], keep_going=True)  # the user's say about the list, not a task
         else:
             more = queue.split(text) or queue.TaskList([text.strip()])
+            if not more.items:
+                raise ValueError(queue.ALL_CHECKED)
         if self.list is None:
             if self.list_job is not None and not self.list_job.done():
                 await asyncio.wait([self.list_job])  # the list is reporting its end: start as usual
@@ -2164,6 +2211,88 @@ class Session:
             result.status = "unverified"
             result.error = why + ". Background mode brings an app forward only when its open can; switch to Drive."
 
+    # Window rects for the one-window check of a named press (window_query),
+    # asked from the instant task: Session.start runs inside the receive loop,
+    # so a reply could not reach it there (bench pre-checks 4 and 5).
+    NAMED_WINDOW_TIMEOUT_S = 1.0
+
+    def _named_event(self, reason, **seen):
+        """One `named_press` event: a reason, counts and rects, never a name
+        or the words."""
+        if self.telemetry:
+            try:
+                self.telemetry.event("named_press", reason=reason, **seen)
+            except OSError:
+                log("Could not record the named press")
+
+    def named_press(self, name):
+        """An instant `press #N` for "press <name>" or "click <name>", or None:
+        then the planner takes the words exactly as before.
+
+        Only where the brain can read the front window: a session bound to
+        one target app (its element tables hold that app's elements and
+        nothing else, PROTOCOL.md), a client that answers `ax.query`, an
+        element table read for the newest frame and not cut short, and
+        exactly one control of that name (`instant.named_control`). Full-screen
+        sessions have no element table: always None there.
+
+        Synchronous on purpose: it runs in Session.start, inside the receive
+        loop, where no reply from the client can arrive. The one-window check
+        asks the client, so it runs in the instant task (`named_confirm`)."""
+        intent, reason, seen = self._named_press(name)
+        if intent is None:
+            self._named_event(reason, **seen)
+        return intent
+
+    def _named_press(self, name):
+        if not self.target_app or self.local:
+            return None, "no_target", {}
+        if "ax.query" not in self.capabilities:
+            return None, "no_ax_query", {}
+        frame = self.ring.newest()
+        if frame is None:
+            return None, "no_frame", {}
+        table = self.elements.for_frame(frame.width, frame.height)
+        seen = dict(frame=[frame.width, frame.height], frame_seq=frame.seq)
+        if table is None:
+            return None, "no_table", seen
+        seen.update(table_seq=table.frame_seq, elements=len(table), truncated=table.truncated)
+        if table.frame_seq < frame.seq:
+            return None, "stale_table", seen
+        if (n := instant.named_control(table, name)) is None:
+            return None, "no_match", seen
+        return instant.Intent("element", text=name, element=n), "found", seen
+
+    async def named_confirm(self, intent):
+        """In the instant task, before the press: the app has exactly one
+        window of its own (the macOS 26 window-sharing window is not one,
+        `instant.app_windows`), and the newest table still names that one
+        control by that id. Raises instant.TableChanged otherwise: nothing is
+        sent and the planner takes the words."""
+        asked = time.monotonic()
+        reply = await self.window_query(self.NAMED_WINDOW_TIMEOUT_S)
+        seen = dict(windows_ms=round((time.monotonic() - asked) * 1000))
+        if not reply:
+            self._named_event("no_windows_reply", **seen)
+            raise instant.TableChanged(intent.text)
+        frame = self.ring.newest()
+        table = self.elements.for_frame(frame.width, frame.height) if frame else None
+        els = table.elements.values() if table else ()
+        chrome = [[el["x"], el["y"], el["w"], el["h"]] for el in els if instant.is_chrome(el)]
+        seen.update(windows=self.ax_windows[:8], ax_frame=reply.get("frame"), chrome=chrome[:4])
+        if table is None or frame is None or table.frame_seq < frame.seq:
+            self._named_event("stale_table", **seen)
+            raise instant.TableChanged(intent.text)
+        if instant.named_control(table, intent.text) != intent.element:
+            self._named_event("changed", **seen)
+            raise instant.TableChanged(intent.text)
+        count = instant.app_windows(self.ax_windows, table)
+        seen["app_windows"] = count
+        if count != 1:
+            self._named_event("windows", **seen)
+            raise instant.TableChanged(intent.text)
+        self._named_event("pressed", **seen)
+
     def start_instant(self, text, intent, mode=None, decider=None, user=False):
         """Run an instant command as a task of its own (src/freefall/instant.py)."""
         self.mode = mode or self.mode
@@ -2218,10 +2347,30 @@ class Session:
                 # line brings it forward (`activate`, docs/PROTOCOL.md).
                 self.activate_open = opens_app and self.mode == "background"
                 self.opened_kind = None
+                check = None
+                if intent.kind == "element":
+
+                    def check(table, name=intent.text, n=intent.element):
+                        # The table the line is parsed with must still name that
+                        # one control by that id: a newer one may number it
+                        # otherwise, or list a second of that name.
+                        if instant.named_control(table, name) != n:
+                            raise instant.TableChanged(name)
+
                 try:
+                    if intent.kind == "element":
+                        await self.named_confirm(intent)
                     # A newer frame can arrive during the update. Keep the frame
                     # whose coordinates instant.plan used so stale() can compare it.
-                    await b.raw(lines, untasked=False, frame=frame)
+                    await b.raw(lines, untasked=False, frame=frame, check=check)
+                except instant.TableChanged:
+                    # Nothing was sent: the planner takes the words as if no
+                    # instant command had matched, as for "switch to <name>".
+                    handoff = self.switch_fallback()
+                    if handoff is None:
+                        raise instant.InstantError(
+                            f"“{intent.text[:60]}” changed on the screen before it was pressed. Nothing was pressed."
+                        ) from None
                 finally:
                     self.activate_open = False
                 failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
@@ -2427,7 +2576,7 @@ class Session:
                         grounder = None
                 ax = self.ax_query if "ax.query" in self.capabilities else None
                 decider = get_decider(cfg.decider, cfg)
-                elements = self.elements if self.target_app and not self.local else None
+                elements = self.elements if self.takes_tables else None
                 resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements, ring=self.ring)
                 agent = LiveAgent(self, backend, resolver, decider, speak=speak)
                 await agent.start()

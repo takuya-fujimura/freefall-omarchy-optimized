@@ -54,10 +54,19 @@ import Testing
     @Test func elementCommandsAreRefusedOutsideTheTargetApp() {
         let node = AXNode.application(pid: 1)  // launchd: never acted on, only its pid is read
         let snap = ElementSnapshot(role: "AXButton", name: "Send", frame: [0, 0, 10, 10], enabled: true, pid: 1)
-        // No target app: no element command runs, in any mode (Guide refuses it before looking).
+        // No target app: element lines act only in the app commands go to
+        // (Executor.elementApp). With none (only Freefall in front) nothing
+        // runs; an element of another app is refused before any AX read. In
+        // any mode (Guide refuses it before looking).
         for mode in InputMode.allCases {
-            let out = Executor(mode: mode).executeElement(.pressElement(n: 1), node: node, expected: snap, mapping: nil)
+            let none = Executor(mode: mode)
+            none.frontmostPID = { nil }
+            let out = none.executeElement(.pressElement(n: 1), node: node, expected: snap, mapping: nil)
             #expect(!out.ok && out.error == (mode == .guide ? Executor.guideRefusal : "no_target_app") && out.planned.isEmpty)
+            let other = Executor(mode: mode)
+            other.frontmostPID = { 42 }
+            let off = other.executeElement(.pressElement(n: 1), node: node, expected: snap, mapping: nil)
+            #expect(!off.ok && off.error == (mode == .guide ? Executor.guideRefusal : "off_target_element") && off.planned.isEmpty)
         }
         // The element belongs to another process than the target: refused before any AX read or action.
         let finder = Executor(mode: .background, targetApp: "com.apple.finder")

@@ -62,6 +62,18 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 GATE_TESTS = ("tests/test_gate_", "tests/test_hold_", "tests/test_safety_tasks_capture.py")
 
 
+@pytest.fixture
+def unnamed_points_run(monkeypatch: pytest.MonkeyPatch):
+    """For a test about something else (settling, stuck runs, recovery, acks)
+    whose whole-screen session clicks at points no table element names: those
+    clicks run as in a Private-mode session instead of asking (loop.UNNAMED_POINT).
+    The floor itself is tested in test_unnamed_click_asks.py and
+    test_unnamed_click_tables.py, which never use this."""
+    from freefall.brain.loop import Brain
+
+    monkeypatch.setattr(Brain, "_unnamed_point", lambda self, cmd: "")
+
+
 @pytest.fixture(autouse=True)
 def _no_real_speech_models(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
     """Push to talk falls back to a speech model downloaded on this computer:
