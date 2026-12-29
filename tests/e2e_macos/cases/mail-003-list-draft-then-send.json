@@ -16,7 +16,15 @@
           "app": "Mail"
         }
       }
-    ]
+    ],
+    "check": {
+      "not": {
+        "mail_draft": {
+          "subject": "Re: Lunch on Friday?",
+          "wait_s": 20
+        }
+      }
+    }
   },
   "check": {
     "all": [

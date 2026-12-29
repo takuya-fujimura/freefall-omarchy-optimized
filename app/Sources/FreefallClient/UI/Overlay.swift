@@ -301,7 +301,7 @@ struct PillContent: View {
                         }
                 }
             case .label:
-                LabelPill(state: model.state, text: model.labelText, time: time, onStop: { model.onStop?() })
+                LabelPill(state: model.state, text: model.labelText, time: time, minWidth: model.holdWidth, onStop:{ model.onStop?() })
             case .empty:
                 EmptyView()
             }

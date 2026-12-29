@@ -117,13 +117,14 @@ test-protocol: venv
 
 # The Rust brain's safety gate against the Python gate's verdicts
 # (the Rust brain plan, phase 1): the fixture still matches the Python gate,
-# and the Rust gate gives the same verdict on every case.
+# and the Rust gate gives the same verdict on every case. The gate's config
+# rules (risk_threshold) are checked the same way (config_cases.json).
 # Changing the Python gate: regenerate the fixture, run this, and add each
 # case it prints where Python is now stricter to
 # clients/brain/gate/tests/pending_rust.json with your PR number. Safety
 # fixes land in Python first; the entries go when Rust is ported.
 test-gate-parity: venv
-	$(PY) -m pytest -p no:cacheprovider tests/test_gate_parity_fixture.py
+	$(PY) -m pytest -p no:cacheprovider tests/test_gate_parity_fixture.py tests/test_config_parity_fixture.py
 	cargo test --locked --manifest-path $(CLIENTS) -p freefall-gate
 	cargo test --locked --release --manifest-path $(CLIENTS) -p freefall-gate --test backtracking
 

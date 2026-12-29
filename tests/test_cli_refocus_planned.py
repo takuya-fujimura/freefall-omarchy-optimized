@@ -1306,6 +1306,8 @@ WINDOW_SITES = {
     ("Shots.swift", "level"): 1,
     ("Overlay.swift", "level"): 1,
     ("DrawOverlay.swift", "level"): 1,
+    # the one-time Drive step window (DriveStepView): .floating, 500x290, never full-display
+    ("main.swift", "level"): 1,
 }
 SITE_PATTERNS = {
     "contentRect": re.compile(r"contentRect:"),

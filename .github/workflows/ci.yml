@@ -26,7 +26,9 @@ env:
 # Linux jobs run on the runner named by the repository variable LINUX_RUNNER (a JSON
 # string or list), or on ubuntu-latest when it is unset. Public repos, Dependabot runs and
 # pull requests from forks always use ubuntu-latest, so outside code never runs on a
-# self-hosted runner.
+# self-hosted runner. rust-ubuntu uses LINUX_RUNNER_HEAVY when it is set. linux-e2e
+# builds the AppImage in Docker, so it runs only on LINUX_RUNNER_DOCKER, else on
+# ubuntu-latest: never on a self-hosted runner without Docker.
 jobs:
   lint:
     name: lint
@@ -149,7 +151,8 @@ jobs:
   # AppImage build (never uploaded). Linux only, so no make target.
   linux-e2e:
     name: linux-e2e
-    runs-on: ${{ fromJSON((github.event.repository.private && github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER) || '"ubuntu-latest"') }}
+    # The AppImage step needs Docker: only LINUX_RUNNER_DOCKER, never LINUX_RUNNER.
+    runs-on: ${{ fromJSON((github.event.repository.private && github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_DOCKER) || '"ubuntu-latest"') }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

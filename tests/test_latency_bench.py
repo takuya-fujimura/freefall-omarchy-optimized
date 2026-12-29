@@ -104,6 +104,31 @@ def test_parts_need_two_measured_approaches_and_a_winner(lat):
     assert lat.parts_problems({"parts": []})
 
 
+def test_parts_check_refuses_a_pending_or_empty_winner_and_names_the_part(lat, monkeypatch, tmp_path, capsys):
+    measured = [{"name": "stream", "p50_ms": 1.0}, {"name": "shot", "p50_ms": 60.0}]
+    for placeholder in ("pending VM run", "Pending", "  PENDING: next box  ", "", "   "):
+        reg = {"parts": [{"part": "perception", "approaches": measured, "winner": placeholder}]}
+        (problem,) = lat.parts_problems(reg)
+        assert problem.startswith("perception: no winner yet"), placeholder
+    # A winner that only mentions "pending" later on is a real winner.
+    ok = {"parts": [{"part": "perception", "approaches": measured, "winner": "stream; shot pending removal"}]}
+    assert lat.parts_problems(ok) == []
+
+    reg = {
+        "parts": [
+            {"part": "capture", "approaches": measured, "winner": "stream", "command": "x"},
+            {"part": "perception", "approaches": measured, "winner": "pending VM run", "command": "y"},
+        ]
+    }
+    parts = tmp_path / "parts.json"
+    parts.write_text(json.dumps(reg))
+    monkeypatch.setattr(lat, "PARTS_FILE", parts)
+    monkeypatch.setattr(sys, "argv", ["latency_bench.py", "--parts", "--check"])
+    assert lat.main() == 1
+    lines = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("not yet:")]
+    assert lines == ["not yet: perception: no winner yet (the winner says 'pending VM run')"]
+
+
 def test_the_bench_child_gets_a_scratch_home_and_none_of_the_users_settings(lat, monkeypatch, tmp_path):
     monkeypatch.setattr(lat, "SCRATCH", tmp_path)
     monkeypatch.setenv("FREEFALL_PROVIDER", "openai:gpt-6-luna")

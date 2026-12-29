@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import Foundation
 import FreefallCore
 
@@ -968,19 +969,139 @@ public final class ClientSession {
     // MARK: element tables (ax.elements)
 
     var tables = ElementTableStore<AXNode>()
-    var lastTable: (id: String, entries: [ElementEntry<AXNode>], size: [Int])?
+    var lastTable: (id: String, entries: [ElementEntry<AXNode>], size: [Int], app: String?, covered: [Int]?)?
     var readingElements = false
     var pendingElements: (seq: UInt32, mapping: Mapping)?
     public private(set) var elementReads: [Double] = []  // ms per table read, for logs and benches
 
-    /// After each frame, read the target app's element table for it and send
-    /// it when it changed (else a short `unchanged` note, so the brain knows
-    /// the table it has still holds for this frame). Only with a target app:
-    /// the table holds that app's elements and nothing else (in Private mode,
-    /// of the process instance the capture is bound to). One read at a time;
-    /// the newest frame waiting goes next.
+    /// Tables come with the whole screen shared and no target app too: the
+    /// table of the one app commands go to (Executor.elementApp), named in
+    /// `app`. Private mode always has a target app, so it never gets here.
+    var screenTables: Bool { config.targetApp == nil && config.captureMode == .screen && !config.isPrivate }
+    /// The app a whole-screen table is read from. Replaceable in tests.
+    lazy var screenTableApp: () -> NSRunningApplication? = { [unowned self] in
+        self.executor.elementApp().flatMap { NSRunningApplication(processIdentifier: $0) }
+    }
+    /// Every table as it is about to go out (tests).
+    var tablePublished: ([AXElementInfo], String?, [Int]?) -> Void = { _, _, _ in }
+    /// The user accepted the disclosure that names covered-window text (its
+    /// current scope). Until then even the task's target app lists only what
+    /// is in view, as before. The app sets it from its consent.
+    public var coveredTextAllowed: () -> Bool = { true }
+    /// The reads behind a table, off the main thread. Replaceable in tests.
+    var readTable: (NSRunningApplication?, Mapping, ((ElementSnapshot, AXElementInfo) -> Bool)?)
+        -> (entries: [ElementEntry<AXNode>], truncated: Bool) = { app, mapping, keep in
+            ElementReader.table(of: app, mapping: mapping, keep: keep)
+        }
+    /// Windows on screen now that can cover an element (normal ones and those
+    /// above, such as a system prompt), front to back, Freefall's own left
+    /// out (read off the main thread). Replaceable in tests.
+    var screenWindows: () -> [ScreenTableFilter.Window] = {
+        Apps.coveringWindows(excluding: [ProcessInfo.processInfo.processIdentifier])
+    }
+
+    /// The app a whole-screen table may list: none for a password manager
+    /// while "Hide password managers" is on (its windows are blacked out of
+    /// the frames, so its text never goes out in a table either), none for
+    /// System Settings with its Passwords pane open, and none for the app in
+    /// front while Secure Input is on (PasswordManagers.hidesTable).
+    func screenTableSource() -> NSRunningApplication? {
+        screenTableApp().flatMap { sourceHidden($0) ? nil : $0 }
+    }
+
+    /// `screenTableSource`'s check, as a value safe to run off the main thread.
+    var sourceHidden: (NSRunningApplication) -> Bool {
+        let hidePM = config.capture.hidePasswordManagers, showing = tableSourceShowing, bundle = tableSourceBundle
+        return { app in
+            PasswordManagers.hidesTable(bundleID: bundle(app), appName: app.localizedName,
+                                        hidePasswordManagers: hidePM, showing: showing(app))
+        }
+    }
+
+    /// The source app's bundle id. Replaceable in tests.
+    var tableSourceBundle: (NSRunningApplication) -> String? = { $0.bundleIdentifier }
+
+    /// What the source app shows now (window titles, its windows' top-level
+    /// identifiers, Secure Input, in front). Replaceable in tests.
+    var tableSourceShowing: (NSRunningApplication) -> PasswordManagers.Showing = { app in ClientSession.liveShowing(app) }
+
+    static func liveShowing(_ app: NSRunningApplication) -> PasswordManagers.Showing {
+        let pid = app.processIdentifier
+        let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        let titles = info.filter { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid }
+            .compactMap { $0[kCGWindowName as String] as? String }
+        var ids: [String] = []
+        if app.bundleIdentifier == PasswordManagers.settingsBundle {
+            // Pane identity: the identifiers of each window and two levels
+            // under it, bounded (a pane's extension names itself there).
+            let root = AXNode.application(pid: pid)
+            AXUIElementSetMessagingTimeout(root.element, 0.1)
+            var level = Array(root.allWindows.prefix(4))
+            for _ in 0..<3 where !level.isEmpty && ids.count < 60 {
+                ids += level.compactMap { $0.string("AXIdentifier") }.filter { !$0.isEmpty }
+                level = Array(level.flatMap { $0.children.prefix(12) }.prefix(48))
+            }
+        }
+        return PasswordManagers.Showing(windowTitles: titles, identifiers: ids, secureInput: IsSecureEventInputEnabled(),
+                                        front: NSWorkspace.shared.frontmostApplication?.processIdentifier == pid)
+    }
+
+    // MARK: the task's target app (whole-screen tables)
+
+    /// The active task, and its words when the user started it: an app they
+    /// name is a target app of the task. A model-added task's title is model
+    /// text, so it names none.
+    var activeTaskID: String?
+    var userTaskTitle: String?
+
+    func noteTask(_ t: TaskUpdated) {
+        switch t.state {
+        case "active":
+            if t.task_id != activeTaskID {
+                activeTaskID = t.task_id
+                executor.resetOpenedApps()
+            }
+            userTaskTitle = t.origin == "model" ? nil : t.title
+        case "done", "stopped":
+            guard t.task_id == activeTaskID else { return }
+            activeTaskID = nil
+            userTaskTitle = nil
+            executor.resetOpenedApps()
+        default:
+            break
+        }
+    }
+
+    /// The task's target app: the user named it in the task, or an `open`
+    /// line opened it for this task. Only its covered elements are listed.
+    static func isTaskTarget(appName: String?, bundlePath: String?, taskTitle: String?, opened: Set<String>) -> Bool {
+        if let p = bundlePath, opened.contains(p) { return true }
+        guard let name = appName, let title = taskTitle else { return false }
+        func words(_ s: String) -> String {
+            " " + s.lowercased().map { $0.isLetter || $0.isNumber ? $0 : " " }.split(separator: " ").joined(separator: " ") + " "
+        }
+        let n = words(name)
+        return n != "  " && words(title).contains(n)
+    }
+
+    static func hidesTable(bundleID: String?, appName: String?, hidePasswordManagers: Bool,
+                           showing: PasswordManagers.Showing = PasswordManagers.Showing()) -> Bool {
+        PasswordManagers.hidesTable(bundleID: bundleID, appName: appName, hidePasswordManagers: hidePasswordManagers,
+                                    showing: showing)
+    }
+
+    /// After each frame, read the element table for it and send it when it
+    /// changed (else a short `unchanged` note, so the brain knows the table
+    /// it has still holds for this frame). With a target app the table holds
+    /// that app's elements and nothing else (in Private mode, of the process
+    /// instance the capture is bound to). With the whole screen shared and
+    /// none, the app commands go to (`screenTables`); with Freefall in front
+    /// in Drive that is no app, and the table is empty. Password fields are
+    /// listed by role and frame only in both (ElementReader). One read at a
+    /// time; the newest frame waiting goes next.
     func refreshElements(seq: UInt32, mapping: Mapping) {
-        guard config.targetApp != nil, !stopped else { return }
+        guard config.targetApp != nil || screenTables, !stopped else { return }
         let bound = capturer?.bound
         if config.isPrivate && bound == nil { return }
         if readingElements {
@@ -989,17 +1110,40 @@ public final class ClientSession {
         }
         readingElements = true
         let target = config.targetApp
+        let screenApp = target == nil ? screenTableApp() : nil
+        let hides = sourceHidden  // read with the table, off the main thread (window list, AX)
+        // Whole screen: the covered elements of the task's target app are
+        // listed (marked), those of any other app are not read out at all.
+        // Only once the user accepted the disclosure that names it (its scope).
+        let taskTarget = coveredTextAllowed() && (screenApp.map {
+            Self.isTaskTarget(appName: $0.localizedName, bundlePath: $0.bundleURL?.path, taskTitle: userTaskTitle,
+                              opened: executor.openedApps)
+        } ?? false)
+        let read = readTable
+        let windows = screenWindows
         axWork.async { [weak self] in
             let t0 = Date()
-            let app = AXSearch.app(target: target, bound: bound)
-            let (entries, truncated) = ElementReader.table(of: app, mapping: mapping)
+            let app = target == nil ? screenApp.flatMap { hides($0) ? nil : $0 } : AXSearch.app(target: target, bound: bound)
+            var keep: ((ElementSnapshot, AXElementInfo) -> Bool)?
+            var isCovered: ((ElementSnapshot, AXElementInfo) -> Bool)?
+            if target == nil, let pid = app?.processIdentifier {
+                let list = windows()
+                let covered = { (snap: ElementSnapshot, info: AXElementInfo) in
+                    !ScreenTableFilter.uncovered(snap, layer: info.layer, pid: pid, windows: list)
+                }
+                if taskTarget { isCovered = covered } else { keep = { !covered($0, $1) } }
+            }
+            let (entries, truncated) = read(app, mapping, keep)
+            let coveredRows = isCovered.map { f in entries.filter { f($0.snapshot, $0.info) }.compactMap(\.info.n) }
+            let name = target == nil ? app?.localizedName.map { String($0.prefix(80)) } : nil
             let ms = Date().timeIntervalSince(t0) * 1000
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.readingElements = false
                 self.elementReads.append(ms)
                 if self.elementReads.count > 200 { self.elementReads.removeFirst(100) }
-                self.publishTable(seq: seq, mapping: mapping, entries: entries, truncated: truncated)
+                self.publishTable(seq: seq, mapping: mapping, entries: entries, truncated: truncated, app: name,
+                                  covered: coveredRows.flatMap { $0.isEmpty ? nil : $0 })
                 if let next = self.pendingElements {
                     self.pendingElements = nil
                     self.refreshElements(seq: next.seq, mapping: next.mapping)
@@ -1008,20 +1152,31 @@ public final class ClientSession {
         }
     }
 
-    func publishTable(seq: UInt32, mapping: Mapping, entries: [ElementEntry<AXNode>], truncated: Bool) {
+    func publishTable(seq: UInt32, mapping: Mapping, entries read: [ElementEntry<AXNode>], truncated: Bool, app: String? = nil,
+                      covered: [Int]? = nil) {
+        // Password fields carry no text at all, covered or in view, in a
+        // target app's table or a whole-screen one (the reader lists them by
+        // role and frame; this holds whatever a reader gives).
+        let entries = read.map { e -> ElementEntry<AXNode> in
+            var e = e
+            if ElementContext.isSecure(role: e.info.role, subrole: e.snapshot.role) { e.info = ElementContext.textFree(e.info) }
+            return e
+        }
+        tablePublished(entries.map(\.info), app, covered)
         guard connection.isOpen else { return }
         // This read's own menu items, for the open-menu stale check, also
         // when the table goes out as unchanged.
         recordFrameMenuItems(seq: seq, entries: entries)
         let size = [mapping.shotW, mapping.shotH]
-        if let last = lastTable, last.size == size, ElementOrdering.sameTable(last.entries, entries) {
+        if let last = lastTable, last.size == size, last.app == app, last.covered == covered,
+           ElementOrdering.sameTable(last.entries, entries) {
             send(EventType.axElements, AXElements(table: last.id, frameSeq: seq, frame: size, elements: nil, unchanged: true))
             return
         }
         let id = tables.add(entries)
-        lastTable = (id, entries, size)
+        lastTable = (id, entries, size, app, covered)
         send(EventType.axElements, AXElements(table: id, frameSeq: seq, frame: size, elements: entries.map(\.info),
-                                              truncated: truncated ? true : nil))
+                                              truncated: truncated ? true : nil, app: app, covered: covered))
     }
 
     /// The label the overlay shows for the brain's `label`. "Listening" is
@@ -1225,7 +1380,10 @@ public final class ClientSession {
                     takeoverPending = false
                     halt(nack: nil)
                 }
-                overlay?.model.setLabel(Self.shownLabel(l.label, microphoneOpen: microphoneCapturing), detail: l.detail)
+                // The brain's "Paused" answering the user's stop keeps "Stopped" on screen.
+                if !(stopped && l.label == "Paused") {
+                    overlay?.model.setLabel(Self.shownLabel(l.label, microphoneOpen: microphoneCapturing), detail: l.detail)
+                }
                 events.label(l)
             }
         case EventType.commands:
@@ -1266,6 +1424,7 @@ public final class ClientSession {
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
+                noteTask(t)
                 events.task(t)
             }
         case EventType.axQuery:
@@ -1883,17 +2042,20 @@ public final class ClientSession {
         switch d {
         case .ignore: return
         case .interrupt: halt(nack: .userInput)
-        case .killAll:
-            halt(nack: .escape)
-            stopped = true
-            overlay?.model.set(state: .paused, text: "Stopped")
+        case .killAll: userStop()
         }
     }
 
+    /// Esc twice and the pill's Stop: the same stop, the same "Stopped" on
+    /// screen. The brain answers the nack with "Paused", or with nothing when
+    /// a touch already paused the task, so the client says it.
     public func userStop() {
-        stopped = true
         halt(nack: .escape)
+        stopped = true
+        overlay?.model.set(state: .paused, text: Self.stoppedLabel)
     }
+
+    static let stoppedLabel = "Stopped"
 
     /// Cancel pending work, release held input, tell the brain.
     func halt(nack scope: NackScope?) {

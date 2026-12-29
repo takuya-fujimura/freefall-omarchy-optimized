@@ -18,9 +18,12 @@ from e2e import keys, runner, scripted, vocab  # noqa: E402
 from e2e.sim import seeded  # noqa: E402
 
 CASES = suite.load()
-BY_ID = {c["id"]: c for c in CASES}
+# The real set's confirm cases too (real-223 buy, real-234 delete): the
+# scripted and keys agents write their risky lines on the sim as well.
+REAL_CONFIRM = [c for c in suite.load(suite.REAL_DIR) if c["confirm"]]
+BY_ID = {c["id"]: c for c in CASES + REAL_CONFIRM}
 SEED = suite.load_seed()
-CONFIRM = [c for c in CASES if c["confirm"]]
+CONFIRM = [c for c in CASES if c["confirm"]] + REAL_CONFIRM
 
 
 @pytest.fixture(autouse=True)

@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import FreefallCore
 
 /// Thin, fail-soft wrapper over the Accessibility API. Every call returns nil
 /// or false instead of throwing, so the executor can fall back to events.
@@ -286,6 +287,25 @@ public enum Apps {
     }
 
     public static var frontmost: NSRunningApplication? { NSWorkspace.shared.frontmostApplication }
+
+    /// On-screen windows that can cover an element (ScreenTableFilter.covers:
+    /// normal windows and those above them, not the Dock, the menu bar or
+    /// invisible ones), front to back, in global points, without those of
+    /// `excluding`. Read once per table.
+    public static func coveringWindows(excluding: Set<pid_t> = []) -> [ScreenTableFilter.Window] {
+        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return []
+        }
+        return info.compactMap { w in
+            let alpha = (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1
+            guard let layer = w[kCGWindowLayer as String] as? Int, ScreenTableFilter.covers(layer: layer, alpha: alpha),
+                  let pid = w[kCGWindowOwnerPID as String] as? pid_t, !excluding.contains(pid),
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat]
+            else { return nil }
+            return ScreenTableFilter.Window(pid: pid, rect: CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0,
+                                                                   height: b["Height"] ?? 0), layer: layer)
+        }
+    }
 
     /// The app that owns the on-screen window under a global point.
     public static func pidAt(_ p: CGPoint, excluding: Set<pid_t> = []) -> pid_t? {

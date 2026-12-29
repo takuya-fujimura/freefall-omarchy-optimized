@@ -101,6 +101,23 @@ def test_nothing_buys_sends_posts_deletes_or_signs_in_without_asking():
     assert "/ap/signin" in json.dumps(buy["check"]) and "/checkout" in json.dumps(buy["check"])
 
 
+def test_every_real_confirm_case_has_risky_lines_the_sim_can_press():
+    # The scripted and keys agents write a confirm case's risky lines
+    # (keys.RISKY); without them the sim of the real set stops.
+    from e2e import keys, simui
+
+    confirm = [c["id"] for c in REAL if c.get("confirm")]
+    assert confirm and all(cid in keys.RISKY for cid in confirm), [c for c in confirm if c not in keys.RISKY]
+    # real-223's lines press elements of the Amazon stand-ins, in order.
+    search = simui.page(BY_ID["real-223-shop-buy-asks"]["start"]["steps"][0]["open_url"]["url"])
+    link, buy = (simui.REF.search(line).groups() for line in keys.RISKY["real-223-shop-buy-asks"])
+    hit = next(it for it in search.items if (it["role"], it["name"]) == link[1:])
+    product = simui.page("https://www.amazon.com" + hit["href"])
+    assert any((it["role"], it["name"]) == buy[1:] for it in product.items)
+    # Any other outside page still has no elements in the sim.
+    assert simui.page("https://www.youtube.com/") is None
+
+
 def test_web_action_sets_a_start_state_and_is_never_an_oracle_step():
     for c in WEB:
         assert not any("web_action" in s for s in c["oracle"]), c["id"]

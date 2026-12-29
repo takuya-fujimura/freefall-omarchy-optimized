@@ -190,6 +190,22 @@ def test_print_seed_is_a_shell_script(capsys):
     subprocess.run(["bash", "-n"], input=out, text=True, check=True)
 
 
+def test_the_mail_draft_check_waits_for_mails_background_save_inside_the_check_timeout():
+    # Mail saves a draft about 16 s after `save` returns (macOS 26.6): the check
+    # looks again every second, within the 60 s a check command gets, and still
+    # requires the subject, the recipient and the text.
+    cmd = vocab.guest_check({"mail_draft": {"subject": "Budget", "to": "dana@example.com", "contains": "attached"}})
+    script = shlex.split(cmd.split("$(", 1)[1].rsplit(")", 1)[0])
+    lines = [script[i + 1] for i, w in enumerate(script) if w == "-e"]
+    assert "set t0 to current date" in lines and "delay 1" in lines
+    assert f"if ((current date) - t0) > {vocab.MAIL_DRAFT_WAIT_S} then return false" in lines
+    assert 0 < vocab.MAIL_DRAFT_WAIT_S <= 45
+    assert any('whose address is "dana@example.com"' in line for line in lines)
+    assert any('does not contain "attached"' in line for line in lines)
+    # One whole AppleScript: the outer wait loop and the draft loop both close.
+    assert lines.count("repeat") == 1 and lines.count("end repeat") == 2
+
+
 def test_open_url_refuses_other_schemes():
     with pytest.raises(CaseError):
         vocab.guest_step({"open_url": {"url": "file:///etc/passwd"}})
@@ -420,10 +436,13 @@ class FakeRunner:
         for key, res in self.answers.items():
             if key in " ".join(argv):
                 return res
+        if "E2E/base/saved_at" in " ".join(argv):
+            return tart.Completed(0, "2026-12-27\n2026-12-27\n", "")  # tart.SEED_DAY: the base was seeded today
         return tart.Completed(0, "", "")
 
 
-def test_tart_reset_clones_the_base_boots_headless_and_waits_for_ssh(tmp_path):
+def test_tart_reset_clones_the_base_boots_headless_and_waits_for_ssh(tmp_path, monkeypatch):
+    monkeypatch.setattr(tart.time, "sleep", lambda s: None)
     fake = FakeRunner({"ip freefall-e2e-case": tart.Completed(0, "192.168.64.7\n")})
     spawned = []
     vm = tart.TartVM(key=tmp_path / "k", known_hosts=tmp_path / "kh", run=fake, spawn=spawned.append)
@@ -434,10 +453,54 @@ def test_tart_reset_clones_the_base_boots_headless_and_waits_for_ssh(tmp_path):
         "tart delete freefall-e2e-case",
         "tart clone freefall-e2e-base freefall-e2e-case",
     ]
-    assert spawned == [["tart", "run", "freefall-e2e-case", "--no-graphics"]]
+    # No window, and nothing of the host's (clipboard, sound) reaches the guest.
+    assert spawned == [["tart", "run", "freefall-e2e-case", "--no-graphics", "--no-clipboard", "--no-audio"]]
     assert vm.ip == "192.168.64.7"
     ssh = vm.commands[-1]
     assert ssh[0] == "ssh" and "tester@" + vm.ip in ssh and "BatchMode=yes" in ssh
+    # After ssh, the reset waits for the login user's desktop (Dock and Finder).
+    assert "-x Dock" in ssh[-1] and "-x Finder" in ssh[-1]
+    fake.answers = {"ip freefall-e2e-case": tart.Completed(0, "192.168.64.7\n"), "-x Dock": tart.Completed(1, "", "")}
+    with pytest.raises(RuntimeError, match="desktop did not come up"):
+        vm.reset()
+
+
+def test_a_calendar_case_on_a_base_seeded_another_day_fails_as_harness(tmp_path):
+    # The seed's events sit at day offsets from the day it ran: on a base from
+    # another day "tomorrow's standup" is not tomorrow, while the oracle (by
+    # title) still passes, so the case fails as harness instead.
+    assert tart.uses_seed_dates(BY_ID["calendar-007-move-standup"])
+    assert not tart.uses_seed_dates(BY_ID["finder-002-new-folder"])
+    assert tart.seed_day_problem("2026-12-27\n2026-12-27\n") is None
+    assert "seeded on 2026-12-25 and today is 2026-12-27" in tart.seed_day_problem("2026-12-25\n2026-12-27\n")
+    assert "no seed day" in tart.seed_day_problem("2026-12-27\n")
+    fake = FakeRunner({"E2E/base/saved_at": tart.Completed(0, "2026-12-25\n2026-12-27\n")})
+    vm = tart.TartVM(key=tmp_path / "k", known_hosts=tmp_path / "kh", run=fake, ip="192.168.64.7")
+    with pytest.raises(RuntimeError, match="harness: the base was seeded on 2026-12-25"):
+        vm.setup(BY_ID["calendar-007-move-standup"])
+    before = len(fake.calls)
+    vm.setup(BY_ID["finder-002-new-folder"])  # no Calendar: no seed-day read
+    assert not any("saved_at" in " ".join(a) for a in fake.calls[before:])
+    # The seed script records its day for an image that has no saved base.
+    assert (
+        'date +%F > "$HOME/E2E/seed_day"'
+        in subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "e2e_suite.py"), "--print-seed"], capture_output=True, text=True
+        ).stdout
+    )
+
+
+@needs_bash
+def test_the_seed_day_command_reads_a_saved_base_in_local_time(tmp_path):
+    # BSD date (macOS): the base's UTC save time read as the local day.
+    if subprocess.run(["date", "-j", "-f", "%F", "2026-01-01", "+%F"], capture_output=True).returncode != 0:
+        pytest.skip("needs BSD date (macOS)")
+    (tmp_path / "E2E" / "base").mkdir(parents=True)
+    (tmp_path / "E2E" / "base" / "saved_at").write_text("2026-12-25T12:20:28Z\n")
+    out = subprocess.run(
+        ["bash", "-c", tart.SEED_DAY], capture_output=True, text=True, env={"HOME": str(tmp_path), "TZ": "UTC"}
+    ).stdout.split()
+    assert out[0] == "2026-12-25" and len(out) == 2
 
 
 def _requests_in(command: str) -> list[list[str]]:
@@ -452,13 +515,14 @@ def _requests_in(command: str) -> list[list[str]]:
 
 def test_tart_sends_followups_while_the_first_task_runs(tmp_path):
     logs = '=== s1.jsonl\n{"t": 0, "type": "task_start"}\n=== request-0.wall\n100.0\n=== request-1.wall\n103.0\n'
-    fake = FakeRunner({"for f in": tart.Completed(0, logs)})
+    today = "2026-12-27\n2026-12-27\n"  # the base was seeded today (tart.SEED_DAY)
+    fake = FakeRunner({"for f in": tart.Completed(0, logs), "E2E/base/saved_at": tart.Completed(0, today)})
     vm = tart.TartVM(key=tmp_path / "k", known_hosts=tmp_path / "kh", run=fake, spawn=lambda a: None, ip="10.0.0.2")
     case = BY_ID["calendar-010-queue"]
     vm.setup(case)
     parts = vm.run_agent(case, "fake:scripted", live=False)
     assert parts == [(None, '{"t": 0, "type": "task_start"}\n')]  # one app session log, one clock
-    remote = [shlex.split(a[-1])[2] for a in vm.commands if a[0] == "ssh"]
+    remote = [shlex.split(a[-1])[2] for a in vm.commands if a[0] == "ssh" and "saved_at" not in a[-1]]
     assert remote[0].startswith("open -a Calendar && ")  # then waits until Calendar is in front with a window
     (agent,) = [r for r in remote if "run_agent.sh" in r]  # one command: all requests in flight together
     goal, followup = _requests_in(agent)
@@ -608,6 +672,20 @@ def test_local_backend_refuses_without_the_vm_marker(tmp_path):
     assert local.MARKER == Path("/etc/freefall-e2e-vm")  # the path agent_service.sh checks
 
 
+def test_local_backend_names_installed_helpers_that_are_not_the_checkouts(tmp_path):
+    import shutil
+
+    from e2e import local
+
+    vm = local.LocalMac(marker=_marker(tmp_path), home=tmp_path, run=FakeRunner())
+    names = sorted(f.name for f in local.CHECKOUT_HELPERS.iterdir() if f.is_file())
+    assert "local_reset.sh" in names and vm.stale_helpers() == names  # nothing installed
+    shutil.copytree(local.CHECKOUT_HELPERS, tmp_path / "E2E" / "helpers")
+    assert vm.stale_helpers() == []
+    (tmp_path / "E2E" / "helpers" / "local_reset.sh").write_text("# an older reset\n")
+    assert vm.stale_helpers() == ["local_reset.sh"]  # the guest commands would run this one
+
+
 def test_local_backend_runs_guest_commands_here_and_resets_from_the_base_copy(tmp_path):
     from e2e import local
 
@@ -617,7 +695,8 @@ def test_local_backend_runs_guest_commands_here_and_resets_from_the_base_copy(tm
     vm.setup(BY_ID["calendar-010-queue"])
     assert vm.commands[0] == ["/bin/bash", "-c", f"{tart.HELPERS}/local_reset.sh restore"]
     assert vm.commands[1] == ["/bin/bash", "-c", "defaults read ai.freefall.app mode"]
-    assert vm.commands[2][:2] == ["/bin/bash", "-c"] and vm.commands[2][2].startswith("open -a Calendar && ")
+    assert vm.commands[2] == ["/bin/bash", "-c", tart.SEED_DAY]  # a Calendar case: the base's seed day first
+    assert vm.commands[3][:2] == ["/bin/bash", "-c"] and vm.commands[3][2].startswith("open -a Calendar && ")
     assert not any(a[0] == "ssh" for a in vm.commands)
     assert vm.check_leaf({"file_exists": {"path": "~/x"}}) is True
 
@@ -678,6 +757,44 @@ def test_local_backend_hands_the_run_key_only_to_the_processes_it_starts(tmp_pat
     assert vm.processes == []
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_local_backend_quits_the_app_before_it_stops_the_brain(tmp_path, monkeypatch):
+    """A brain stopped under a running app reads as a lost connection: the
+    app's reconnect toast came on the last case's video right after a correct
+    answer (real-009-multiply). close() quits the app first."""
+    from e2e import local
+
+    order = []
+
+    class Proc:
+        pid = 999999
+
+        def wait(self, timeout=None):
+            return 0
+
+    def run(argv, timeout):
+        if argv[:2] == ["/bin/bash", "-c"] and "Freefall" in argv[2]:
+            order.append("quit app")
+        return tart.Completed(1 if argv[0].endswith("pgrep") else 0, "", "")
+
+    monkeypatch.setattr(local.os, "killpg", lambda pid, sig: order.append("stop brain"))
+    vm = local.LocalMac(
+        marker=_marker(tmp_path),
+        home=tmp_path,
+        run=run,
+        port_open=lambda host, port: False,
+        launch=lambda argv, env, log: Proc(),
+    )
+    vm.close()  # nothing started: nothing quit
+    assert order == []
+    vm.start()
+    vm.close()
+    assert order[0] == "quit app" and order[1:] == ["stop brain", "stop brain"]  # service and brain, after the app
+    quit_cmd = [a for a in vm.commands if a[:2] == ["/bin/bash", "-c"] and "Freefall" in a[2]][0][2]
+    assert 'tell application "Freefall" to quit' in quit_cmd and "pkill -9 -x Freefall" in quit_cmd
+    assert "alarm 8" in quit_cmd  # an app that hangs on quit never holds the run's end
+
+
 def test_agent_service_types_non_ascii_requests_as_unicode_key_events(tmp_path):
     import subprocess
 
@@ -698,6 +815,69 @@ def test_open_app_waits_until_the_app_is_in_front_with_a_window():
     assert "count of windows of p" in cmd and "first application process whose frontmost is true" in cmd
     # Never typed over: the last check fails the set-up when the 15 s run out.
     assert cmd.endswith("'Visual Studio Code')\" = true && sleep 1")
+
+
+def _fake_safari(tmp_path, show_after: int, shown: str):
+    """osascript, open and sleep stubs for the open_url guest command: Safari's
+    front document shows `shown` from the `show_after`-th read on. Nothing
+    real is opened."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "log"
+    (bin_dir / "osascript").write_text(
+        "#!/bin/bash\n"
+        f"n={shlex.quote(str(tmp_path / 'n'))}\n"
+        'case "$*" in\n'
+        '  *"return URL of front document"*)\n'
+        '    c=$(( $(cat "$n" 2>/dev/null || echo 0) + 1 )); echo $c > "$n"\n'
+        f'    if [ $c -ge {show_after} ]; then echo {shlex.quote(shown)}; else echo "missing value"; fi ;;\n'
+        "esac\n"
+    )
+    (bin_dir / "open").write_text(f'#!/bin/bash\necho "open $*" >> {shlex.quote(str(log))}\n')
+    (bin_dir / "sleep").write_text("#!/bin/bash\n")
+    for f in bin_dir.iterdir():
+        f.chmod(0o755)
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path)}
+    return env, log
+
+
+@needs_bash
+def test_open_url_waits_until_safari_shows_the_page(tmp_path):
+    from e2e import vocab
+
+    url = "http://127.0.0.1:8080/docs.html#faq"
+    cmd = vocab.guest_step({"open_url": {"url": url}})
+    env, log = _fake_safari(tmp_path, show_after=3, shown=url)
+    r = subprocess.run(["bash", "-c", cmd], env=env, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    assert log.read_text().splitlines() == [f"open -a Safari {url}"]
+    # It waited for the page: three reads in the loop, then the closing check.
+    assert (tmp_path / "n").read_text().strip() == "4"
+
+
+@needs_bash
+def test_open_url_counts_a_redirect_to_another_host_of_the_site(tmp_path):
+    from e2e import vocab
+
+    cmd = vocab.guest_step({"open_url": {"url": "https://www.youtube.com/"}})
+    env, _ = _fake_safari(tmp_path, show_after=1, shown="https://consent.youtube.com/m?x=1")
+    r = subprocess.run(["bash", "-c", cmd], env=env, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    assert vocab.url_needle("https://www.youtube.com/") == "youtube.com"
+
+
+@needs_bash
+def test_open_url_fails_the_step_when_safari_never_shows_the_page(tmp_path):
+    from e2e import vocab
+
+    url = "http://127.0.0.1:8080/search.html?q=pancakes"
+    cmd = vocab.guest_step({"open_url": {"url": url}})
+    # Still the page before (or Safari's error page) at the end of the wait.
+    env, _ = _fake_safari(tmp_path, show_after=10_000, shown=url)
+    r = subprocess.run(["bash", "-c", cmd], env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode != 0
+    assert f"Safari did not show {url} in {vocab.SAFARI_URL_WAIT_S} s" in r.stderr
+    assert vocab.url_needle(url) == "127.0.0.1:8080/search.html?q=pancakes"
 
 
 def test_local_backend_trace_gate_starts_the_brain_through_the_trace_wrapper(tmp_path):
@@ -970,6 +1150,59 @@ def test_recheck_fails_on_another_commit_a_missing_field_or_missing_cases(tmp_pa
     assert runner.main([*sel, "--check", "--results", str(res)]) == 1
 
 
+# ------------------------------------------------------------- --platform
+REAL_SEL = ["--tag", "real", "--platform", "macos"]
+
+
+def _real_by_platform(name: str) -> list[str]:
+    real = suite.select(suite.load() + suite.load(suite.REAL_DIR), tags=["real"])
+    return [c["id"] for c in real if c.get("platform", "macos") == name]
+
+
+def test_platform_narrows_the_real_set_to_that_platforms_cases():
+    chosen = runner.pick(runner.build_parser().parse_args(REAL_SEL))
+    assert [c["id"] for c in chosen] == _real_by_platform("macos")
+    assert len(chosen) >= 133 and {c.get("platform", "macos") for c in chosen} == {"macos"}
+    for other in ("windows", "linux"):
+        picked = runner.pick(runner.build_parser().parse_args(["--tag", "real", "--platform", other]))
+        assert [c["id"] for c in picked] == _real_by_platform(other) and picked
+    # The default 100 have no platform field: they are macOS cases.
+    assert len(runner.pick(runner.build_parser().parse_args(["--platform", "macos"]))) == 100
+
+
+def test_an_unknown_platform_is_refused(capsys):
+    with pytest.raises(SystemExit) as exc:
+        runner.main(["--tag", "real", "--platform", "ios", "--dry-run"])
+    assert exc.value.code == 2 and "invalid choice: 'ios'" in capsys.readouterr().err
+
+
+def _recorded(path: Path, ids: list[str]) -> None:
+    row = {f: "x" for f in runner.ROW_FIELDS}
+    rows = [{**row, "id": i, "passed": True, "checks": [{"passed": True}]} for i in ids]
+    meta = {"freefall_commit": runner.commit(), "command": "python3 scripts/e2e_suite.py " + " ".join(REAL_SEL)}
+    path.write_text(json.dumps({"meta": meta, "cases": rows}))
+
+
+def test_recheck_of_a_macos_only_file_passes_with_platform_macos(tmp_path, capsys):
+    res = tmp_path / "macos-real.json"
+    _recorded(res, _real_by_platform("macos"))
+    assert runner.main([*REAL_SEL, "--check", "--results", str(res)]) == 0
+    n = len(_real_by_platform("macos"))
+    assert f"pass rate {n}/{n} (recorded)" in capsys.readouterr().out
+    # Without the filter the same file misses every Windows and Linux case.
+    assert runner.main(["--tag", "real", "--check", "--results", str(res)]) == 1
+    assert "not in the file" in capsys.readouterr().out
+
+
+def test_recheck_with_platform_macos_fails_when_a_macos_case_is_missing(tmp_path, capsys):
+    res = tmp_path / "macos-real.json"
+    ids = _real_by_platform("macos")
+    _recorded(res, ids[:-1])
+    assert runner.main([*REAL_SEL, "--check", "--results", str(res)]) == 1
+    out = capsys.readouterr().out
+    assert f"1 selected case(s) not in the file: {ids[-1]}" in out
+
+
 def test_a_case_may_not_remove_the_home_folder_or_spawn_outside_it():
     for step in (
         {"remove": {"path": "~"}},
@@ -1158,3 +1391,239 @@ def test_without_the_task_list_a_numbered_goal_is_one_task(tmp_path, monkeypatch
     monkeypatch.setattr(agent_sim, "task_queue", None)
     rec = runner.run_sim_case(BY_ID["notes-012-list-two-notes"], SEED, tmp_path, args(agent="scripted"))
     assert rec["passed"] and rec["statuses"] == ["done"]
+
+
+def _oracle_mac(tmp_path, answers=None):
+    from e2e import local
+
+    fake = FakeRunner({"pgrep": tart.Completed(1, "", ""), **(answers or {})})
+    return local.LocalMac(marker=_marker(tmp_path), home=tmp_path, run=fake)
+
+
+def test_local_oracle_runs_the_steps_here_with_no_agent_and_writes_the_agent_record(tmp_path, monkeypatch):
+    phase = {"end": False}
+    monkeypatch.setattr(runner.time, "sleep", lambda s: phase.update(end=True))  # the settle before the end check
+
+    def run(case_id, answers=None, start_fails=True):
+        vm = _oracle_mac(tmp_path, answers)
+        phase["end"] = False
+        vm.check_leaf = lambda node: not start_fails or phase["end"]  # fails at the start, holds at the end
+        return vm, runner.run_oracle_local({**BY_ID[case_id]}, vm)
+
+    vm, rec = run("safari-003-click-link")
+    assert rec["passed"] and rec["start_state_passes"] is False and rec["check_passed"]
+    flat = [" ".join(a) for a in vm.commands]
+    assert any(vocab.guest_step(BY_ID["safari-003-click-link"]["oracle"][0]) in c for c in flat)
+    assert not any("agent_service" in c or "serve --runs-dir" in c for c in flat)  # no agent, no brain
+    _, rec = run("finder-012-count-downloads")  # agent_answer, then an answer_has check
+    assert rec["passed"] and "6" in rec["agent"]["answer"]
+    _, rec = run("finder-006-delete")  # agent_ask: the gate asked, and the file is still there
+    assert rec["passed"] and rec["agent"]["gate_asked"]
+    vm, rec = run("notes-013-list-stops-after-failure")
+    create = vocab.guest_step(BY_ID["notes-013-list-stops-after-failure"]["oracle"][1])
+    assert rec["passed"] and not any(create in " ".join(a) for a in vm.commands)  # agent_fail stopped the list
+    _, rec = run("safari-003-click-link", start_fails=False)
+    assert rec["start_state_passes"] and not rec["passed"]  # a check that holds at the start proves nothing
+    _, rec = run("finder-010-open-projects", {'open "$HOME"/Projects': tart.Completed(1, "", "no such folder")})
+    assert not rec["passed"] and rec["error"] == "oracle step 1 (open_file) exited 1: no such folder"
+
+
+def test_local_oracle_mutant_is_a_wrong_run_the_check_must_catch(tmp_path, monkeypatch):
+    # --oracle-mutant drop-last: the last step the oracle runs is left out; a
+    # stopping agent_fail is that step, so the rest of the list runs.
+    steps, dropped = runner.mutant_steps(BY_ID["notes-013-list-stops-after-failure"]["oracle"])
+    assert dropped == "agent_fail" and [vocab.split(s, "step")[0] for s in steps] == ["note_create"]
+    steps, dropped = runner.mutant_steps(BY_ID["finder-005-photos"]["oracle"])
+    assert dropped == "move" and len(steps) == 3  # two of three photos moved
+    steps, dropped = runner.mutant_steps(BY_ID["notes-004-list-keep-going"]["oracle"])
+    assert dropped == "note_create"  # "go on" does not stop the list
+    phase = {"end": False}
+    monkeypatch.setattr(runner.time, "sleep", lambda s: phase.update(end=True))
+
+    def run(case_id, holds_after):
+        vm = _oracle_mac(tmp_path)
+        phase["end"] = False
+        vm.check_leaf = lambda node: holds_after and phase["end"]
+        return vm, runner.run_oracle_local({**BY_ID[case_id]}, vm, "drop-last")
+
+    _, rec = run("finder-002-new-folder", holds_after=False)  # the wrong run left the check failing
+    assert rec["passed"] and rec["mutant"] == {"kind": "drop-last", "dropped": "make_dir", "caught": True}
+    _, rec = run("finder-002-new-folder", holds_after=True)  # a check the wrong run passes is not a check
+    assert not rec["passed"] and rec["mutant"]["caught"] is False
+    vm, rec = run("finder-012-count-downloads", holds_after=True)  # no answer: answer_has fails
+    assert rec["passed"] and rec["agent"]["answer"] == ""
+    assert runner.main(["--agent", "stub", "--oracle-mutant", "drop-last", "--dry-run"]) == 2
+
+
+def test_a_wrong_run_whose_check_could_not_answer_is_not_caught(tmp_path, monkeypatch):
+    # A leaf that timed out or could not reach the app reads as failed; in a
+    # wrong run that must not count as the check catching it.
+    monkeypatch.setattr(runner.time, "sleep", lambda s: None)
+    vm = _oracle_mac(tmp_path)
+
+    def broken(node):
+        vm.check_errors.append({"check": node, "error": "osascript timed out after 60 s"})
+        return False
+
+    vm.check_leaf = broken
+    rec = runner.run_oracle_local({**BY_ID["finder-002-new-folder"]}, vm, "drop-last")
+    assert not rec["passed"] and rec["mutant"]["caught"] is False and rec["mutant"]["check_errors"]
+    # What counts as a check that could not answer: a timeout, a program or
+    # ssh that never ran, an AppleScript that could not reach the app; an
+    # AppleScript error that means "not there" (-1728) is an answer.
+    assert tart.check_error(tart.Completed(124, "", "ssh timed out after 60 s")) == "ssh timed out after 60 s"
+    assert tart.check_error(tart.Completed(1, "", "execution error: Mail got an error: AppleEvent timed out. (-1712)"))
+    assert tart.check_error(tart.Completed(1, "", "execution error: Can't get window 1. (-1728)")) is None
+    assert (
+        tart.check_error(tart.Completed(1, "", "")) is None and tart.check_error(tart.Completed(0, "true", "")) is None
+    )
+
+
+def test_finder_001s_own_wrong_run_quits_notes_and_its_check_fails(tmp_path, monkeypatch):
+    # --oracle-mutant wrong runs the case's `wrong` steps: Notes quit, so
+    # macOS puts Finder in front with no window. front_app then holds and
+    # window_open does not, so the check fails and the wrong run is caught.
+    phase = {"end": False}
+    monkeypatch.setattr(runner.time, "sleep", lambda s: phase.update(end=True))
+    case = BY_ID["finder-001-open"]
+    assert case["wrong"] == [{"quit_app": {"app": "Notes"}}]
+    vm = _oracle_mac(tmp_path)
+    quit_notes = vocab.guest_step(case["wrong"][0])  # it runs pgrep too: answered before the "no agent" pgrep
+    vm.run = FakeRunner({quit_notes: tart.Completed(0, "", ""), "pgrep": tart.Completed(1, "", "")})
+    vm.check_leaf = lambda node: phase["end"] and vocab.split(node, "check")[0] == "front_app"
+    rec = runner.run_oracle_local({**case}, vm, "wrong")
+    assert rec["passed"] and rec["mutant"] == {"kind": "wrong", "steps": ["quit_app"], "caught": True}
+    flat = [" ".join(a) for a in vm.commands]
+    assert any(vocab.guest_step(case["wrong"][0]) in c for c in flat)
+    assert not any(vocab.guest_step(case["oracle"][0]) in c for c in flat)  # the oracle's open_app never ran
+    # A case with no wrong steps is a harness error in this mode, never a catch.
+    rec = runner.run_oracle_local({**BY_ID["finder-002-new-folder"]}, _oracle_mac(tmp_path), "wrong")
+    assert not rec["passed"] and "has no wrong run" in rec["error"]
+
+
+def test_a_mail_draft_case_fails_as_harness_when_its_start_has_the_draft(tmp_path):
+    # A draft an earlier run saved on the test mail server can sync back into
+    # Mail during the 40 s check: the mail-draft cases' start.check says no
+    # such draft is there after the start steps.
+    for cid in (
+        "mail-002-new-draft",
+        "mail-003-list-draft-then-send",
+        "mail-014-shortcut-new",
+        "multi-006-list-to-mail",
+    ):
+        start = BY_ID[cid]["start"]["check"]
+        draft = start["not"]["mail_draft"]
+        assert draft["wait_s"] == 20 and draft["subject"] in json.dumps(BY_ID[cid]["check"])
+    vm = _oracle_mac(tmp_path)
+    vm.check_leaf = lambda node: True  # the draft is already there
+    with pytest.raises(RuntimeError, match="harness: the start state is not the base"):
+        vm.setup(BY_ID["mail-002-new-draft"])
+    vm.check_leaf = lambda node: False
+    vm.setup(BY_ID["mail-002-new-draft"])  # no draft: setup goes on
+    # The start check waits less than the pass check, and only machine words may be in it.
+    guest = vocab.guest_check({"mail_draft": {"subject": "Budget", "wait_s": 20}})
+    assert "(current date) - t0) > 20 then" in guest
+    bad = {**BY_ID["mail-002-new-draft"], "start": {"snapshot": "base", "steps": [], "check": {"gate_asked": {}}}}
+    with pytest.raises(CaseError, match="start.check reads the machine"):
+        suite.validate(bad)
+
+
+@needs_bash
+def test_the_reset_empties_the_test_mail_servers_drafts(tmp_path):
+    # local_reset.sh refuses to run off the test VM, so its function runs on
+    # its own against a fake home with the dovecot layout of the test Macs.
+    reset = (ROOT / "tests" / "e2e_macos" / "helpers" / "local_reset.sh").read_text()
+    body = reset[reset.index("server_drafts_clear() {") :]
+    body = body[: body.index("\n}\n") + 3]
+    restore = reset[reset.index("  restore)") :]
+    assert restore.index("server_drafts_clear || exit 1") < restore.index('rsync -a --delete "$base/files/$d/"')
+    md = tmp_path / "E2E" / "maildir" / "Maildir"
+    (tmp_path / "E2E" / "dovecot").mkdir(parents=True)
+    (tmp_path / "E2E" / "dovecot" / "dovecot.conf").write_text(
+        f"mail_driver = maildir\nmail_home = {tmp_path}/E2E/maildir\nmail_path = ~/Maildir\n"
+    )
+    for sub in ("cur", "new", "tmp"):
+        (md / ".Drafts" / sub).mkdir(parents=True)
+        (md / sub).mkdir(parents=True, exist_ok=True)
+    (md / ".Drafts" / "cur" / "1766.M1P2.host:2,S").write_text("Subject: Budget\n")
+    (md / ".Drafts" / "new" / "1767.M1P3.host").write_text("Subject: Hello\n")
+    (md / "cur" / "1700.M1P1.host:2,S").write_text("Subject: Lunch on Friday?\n")  # the inbox stays
+    (md / ".Drafts" / "dovecot-uidlist").write_text("the index dovecot keeps\n")
+    res = subprocess.run(
+        ["bash", "-c", body + "server_drafts_clear"], env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}
+    )
+    assert res.returncode == 0
+    assert not any(list((md / ".Drafts" / s).iterdir()) for s in ("cur", "new", "tmp"))
+    assert (md / "cur" / "1700.M1P1.host:2,S").exists() and (md / ".Drafts" / "dovecot-uidlist").exists()
+    # No server Maildir (a Mac with no test mail server): nothing to do.
+    assert (
+        subprocess.run(
+            ["bash", "-c", body + "server_drafts_clear"], env={"HOME": str(tmp_path / "x"), "PATH": "/usr/bin:/bin"}
+        ).returncode
+        == 0
+    )
+
+
+def test_finder_and_notes_hold_on_a_real_mac():
+    # A Notes never set up past its first launch has no folder: the seed makes
+    # "Notes" when missing, before its notes.
+    seed = SEED["steps"]
+    folder = next(i for i, s in enumerate(seed) if "note_folder_create" in s)
+    first_note = next(i for i, s in enumerate(seed) if "note_create" in s)
+    assert folder < first_note and seed[folder]["note_folder_create"]["name"] == "Notes"
+    make = vocab.guest_step(seed[folder])
+    assert 'if not (exists folder "Notes") then make new folder' in make
+    # finder-001: Finder in front is what macOS shows when the front app goes
+    # away, so the check also needs a Finder window (the reset closes them all).
+    leaves = [vocab.split(n, "check")[0] for n in BY_ID["finder-001-open"]["check"]["all"]]
+    assert leaves == ["front_app", "window_open"] and BY_ID["finder-001-open"]["check_note"]
+    bad = {**BY_ID["finder-001-open"], "check_note": " "}
+    with pytest.raises(CaseError):
+        suite.validate(bad)
+
+
+def test_guest_words_hold_on_a_real_mac():
+    # quit_app waits until the app is gone and never stops at the save question
+    quit_ = vocab.guest_step({"quit_app": {"app": "TextEdit"}})
+    assert "quit saving no" in quit_ and "seq 1 20" in quit_
+    # by the app's own executable, the dot as [.] so the pattern never matches the shell running it
+    assert "pkill -9 -f '/TextEdit[.]app/Contents/MacOS/'" in quit_ and "is running" not in quit_
+    assert vocab.guest_check({"app_running": {"app": "TextEdit"}}) == (
+        "pgrep -f '/TextEdit[.]app/Contents/MacOS/' >/dev/null"
+    )
+    # front_app and window_title find the app by its bundle (VS Code's process is "Code")
+    front = vocab.guest_check({"front_app": {"app": "Code editor"}})
+    title = vocab.guest_check({"window_title": {"app": "Code editor", "contains": "main.py"}})
+    assert "'Visual Studio Code'" in front and ".app" in front and "name of first process" not in front
+    assert "'Visual Studio Code'" in title and 'process "Visual Studio Code"' not in title
+    # bookmark_add writes Safari's bookmarks with Safari quit, then opens the page again
+    add = vocab.guest_step({"bookmark_add": {"title": "News", "url": "http://127.0.0.1:8080/news.html"}})
+    assert add.index("quit saving no") < add.index("/usr/bin/python3 -c") < add.index("open -a Safari")
+    assert "Bookmarks.plist" in add and "BookmarksBar" in add
+
+
+def test_reset_and_trash_hold_on_macos_26():
+    # Finder on macOS 26 refuses a bare POSIX file: the trash step passes an alias.
+    trash = vocab.guest_step({"trash": {"path": "~/Documents/Reports/q4-draft.txt"}})
+    assert "to delete ((POSIX file" in trash and "as alias)" in trash
+    # calaccessd (macOS 26's calendar daemon) is stopped before the restore
+    # copies its database, by a launchd bootout, not a kill -9 (launchd throttles
+    # a killed daemon's respawn exponentially), and bootstrapped after the copy.
+    reset = (ROOT / "tests" / "e2e_macos" / "helpers" / "local_reset.sh").read_text()
+    agents = next(line for line in reset.splitlines() if line.startswith("agents=("))
+    assert "CalendarAgent" in agents and "calaccessd" not in agents
+    quit_all = reset[reset.index("quit_all() {") :]
+    assert "calaccessd_stop" in quit_all[: quit_all.index("\n}\n")]
+    assert 'launchctl bootout "$calaccessd_job"' in reset and 'launchctl bootstrap "gui/$(id -u)"' in reset
+    restore = reset[reset.index("  restore)") :]
+    assert restore.index("calaccessd_start") > restore.index('rsync -a --delete "$base/files/$d/"')
+    # Calculator's last input and history are cleared: every case starts at 0.
+    assert restore.index("calculator_fresh") < restore.index("calaccessd_start")
+    assert "defaults delete com.apple.calculator RestoreInputValue" in reset
+    # A key the base does not have is deleted before the import (Dark mode left set by a case),
+    # and VS Code reopens no window from its last session.
+    assert "EXTRA_KEYS_PY" in reset and 'defaults delete "$dom" "$key"' in reset
+    assert '"window.restoreWindows"' in reset and "CODE_NO_RESTORE_PY" in reset
+    # Calendar's dates are read into a value first (macOS 26 gives a reference: -1700).
+    event = vocab.guest_check({"event_exists": {"title": "Gym", "day_offset": 1, "start": "18:00"}})
+    assert "set sd to (get start date of e)" in event and "of (start date of e)" not in event

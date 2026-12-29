@@ -23,7 +23,9 @@ def test_a_port_outside_the_range_is_refused(port, capsys, tmp_path, monkeypatch
 def test_a_host_that_cannot_be_resolved_is_refused(capsys, tmp_path, monkeypatch):
     monkeypatch.setenv("FREEFALL_DATA_DIR", str(tmp_path / "data"))
     # --allow-remote: without it a host that is not loopback is refused
-    # before any bind (tests/test_serve_bind.py).
+    # before any bind (tests/test_serve_bind.py), and the opt-in needs the
+    # MCP HTTP token (tests/test_serve_remote_token.py).
+    monkeypatch.setenv("FREEFALL_MCP_TOKEN", "t0k3n-" + "Qx9Lm4Tz7Wq2Zr8Vb5Nc1Kd6" + "Ae3Hf")
     rc = main(["serve", "--host", "not a host", "--port", "8765", "--allow-remote"])
     err = capsys.readouterr().err
     assert rc == 2

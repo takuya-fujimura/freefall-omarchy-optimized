@@ -23,6 +23,7 @@ case with the system python3.
 from __future__ import annotations
 
 import fnmatch
+import json
 import shlex
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -154,10 +155,25 @@ _word(STEPS, "move", ("src", "dst"))(
 _word(STEPS, "trash", ("path",))(
     (
         lambda p: osascript(
-            f'tell application "Finder" to delete (POSIX file ((POSIX path of (path to home folder)) & '
-            f"{applescript_str(_rel(p['path']))}))"
+            # As an alias: macOS 26's Finder refuses a bare POSIX file ("Can't get POSIX file").
+            f'tell application "Finder" to delete ((POSIX file ((POSIX path of (path to home folder)) & '
+            f"{applescript_str(_rel(p['path']))})) as alias)"
         ),
         lambda w, p: w.trash(p["path"]),
+    )
+)
+# A Notes folder in the local account, made when missing. On a Mac whose
+# Notes was never set up past its first launch, "On My Mac" has no folder at
+# all, so the seed's notes (made in folder "Notes") need it first.
+_word(STEPS, "note_folder_create", ("name",))(
+    (
+        lambda p: osascript(
+            'tell application "Notes"',
+            f"if not (exists folder {applescript_str(p['name'])}) then "
+            f"make new folder with properties {{name:{applescript_str(p['name'])}}}",
+            "end tell",
+        ),
+        lambda w, p: None,
     )
 )
 _word(STEPS, "note_create", ("title", "body"), ("folder",))(
@@ -251,6 +267,19 @@ _word(STEPS, "mail_mark_read", ("subject", "read"))(
         lambda w, p: w.mail_set(p["subject"], "read", bool(p["read"])),
     )
 )
+# A local calendar, made when missing (the base image's Work and Home: a fresh
+# user's Calendar has none of its own, so the seed's events need them first).
+_word(STEPS, "calendar_create", ("name",))(
+    (
+        lambda p: osascript(
+            'tell application "Calendar"',
+            f"if not (exists calendar {applescript_str(p['name'])}) then "
+            f"make new calendar with properties {{name:{applescript_str(p['name'])}}}",
+            "end tell",
+        ),
+        lambda w, p: None,
+    )
+)
 _word(STEPS, "event_create", ("title", "calendar", "day_offset", "start", "end"), ("location",))(
     (
         lambda p: osascript(
@@ -333,18 +362,74 @@ def _open_app(p) -> str:
 
 
 _word(STEPS, "open_app", ("app",))((_open_app, lambda w, p: w.open_app(p["app"])))
-_word(STEPS, "quit_app", ("app",))(
-    (
-        lambda p: osascript(f"quit app {applescript_str(app_name(p['app']))}") + "; true",
-        lambda w, p: w.quit_app(p["app"]),
+
+
+def running_test(app: str) -> str:
+    """A shell test: the app's own executable is running. By its bundle path,
+    not AppleScript: on macOS 26 `application "TextEdit" is running` answers
+    false while TextEdit runs. The dot is written [.] so the pattern does not
+    match the shell running this test (its command line holds the pattern)."""
+    return "pgrep -f " + shlex.quote("/" + app + "[.]app/Contents/MacOS/") + " >/dev/null"
+
+
+def _quit_app(p) -> str:
+    """Quit without the save question (an untitled TextEdit document would
+    keep the app up), wait until it is gone (10 s at most), then kill it: a
+    quit is only sent, so the next step or check would still see it."""
+    app = app_name(p["app"])
+    name = applescript_str(app)
+    running = running_test(app)
+    quit = osascript(
+        "try", f"tell application {name} to quit saving no", "on error", f"tell application {name} to quit", "end try"
     )
-)
+    return (
+        f"if {running}; then {quit} >/dev/null 2>&1; fi; "
+        f"for _ in $(seq 1 20); do {running} || break; sleep 0.5; done; "
+        f"{running} && pkill -9 -f {shlex.quote('/' + app + '[.]app/Contents/MacOS/')}; true"
+    )
+
+
+_word(STEPS, "quit_app", ("app",))((_quit_app, lambda w, p: w.quit_app(p["app"])))
+
+
+# Safari in a test VM can take many seconds to commit a page: on test VMs
+# (macOS 26.6, a virtual GPU) WebKit's GPU process stops answering and
+# Safari restarts it, so a local test page took 3 to 30 s, often 30 (a test Mac,
+# 26 Dec).
+SAFARI_URL_WAIT_S = 60
+
+
+def url_needle(url: str) -> str:
+    """The part of URL that the front document's URL must contain once Safari
+    has gone there: no scheme, no leading www., no trailing slash, so a
+    redirect to another host of the same site (consent.youtube.com) still
+    counts."""
+    rest = url.split("://", 1)[-1]
+    if rest.startswith("www."):
+        rest = rest[4:]
+    return rest.rstrip("/")
 
 
 def _open_url(p):
+    """`open -a Safari URL` (with Safari open, a new tab), and the step returns
+    only once the front document's URL shows it (SAFARI_URL_WAIT_S at most):
+    `open` returns before Safari commits the page, and a check read before that
+    sees the old page or none. A URL Safari never reaches fails the step.
+    Loading the URL into the front tab instead (`set URL of front document`)
+    was tried and dropped: in the test VM it sometimes left Safari's error page
+    and never got there, where a new tab always did (26 Dec)."""
     url = p["url"]
     if url.startswith(("http://", "https://")):
-        return f"open -a Safari {shlex.quote(url)}"
+        there = (
+            osascript('tell application "Safari" to return URL of front document')
+            + f" 2>/dev/null | grep -qF -- {shlex.quote(url_needle(url))}"
+        )
+        tries = SAFARI_URL_WAIT_S * 2
+        return (
+            f"open -a Safari {shlex.quote(url)}"
+            f" && for _ in $(seq 1 {tries}); do {there} && break; sleep 0.5; done && {{ {there} ||"
+            f" {{ echo {shlex.quote(f'Safari did not show {url} in {SAFARI_URL_WAIT_S} s')} >&2; false; }}; }}"
+        )
     if url.startswith(SETTINGS_URL):
         return f"open {shlex.quote(url)}"
     raise CaseError(f"open_url takes an http(s) or System Settings URL: {url!r}")
@@ -360,8 +445,40 @@ _word(STEPS, "open_file", ("path",), ("app",))(
         lambda w, p: w.open_file(p["path"], p.get("app")),
     )
 )
+# Safari keeps its bookmarks in ~/Library/Safari/Bookmarks.plist and writes the
+# file back when it quits, so the bookmark goes into the Favorites bar with
+# Safari quit, and Safari opens the page again after.
+_BOOKMARK_PY = """
+import os, plistlib, sys, uuid
+title, url = sys.argv[1], sys.argv[2]
+path = os.path.expanduser("~/Library/Safari/Bookmarks.plist")
+root = {"Children": [], "Title": "", "WebBookmarkType": "WebBookmarkTypeList"}
+if os.path.exists(path):
+    with open(path, "rb") as fh:
+        root = plistlib.load(fh)
+kids = root.setdefault("Children", [])
+bar = next((c for c in kids if c.get("Title") == "BookmarksBar"), None)
+if bar is None:
+    bar = {"Title": "BookmarksBar", "WebBookmarkType": "WebBookmarkTypeList", "Children": [],
+           "WebBookmarkUUID": str(uuid.uuid4()).upper()}
+    kids.insert(0, bar)
+bar.setdefault("Children", []).append({"URLString": url, "URIDictionary": {"title": title},
+    "WebBookmarkType": "WebBookmarkTypeLeaf", "WebBookmarkUUID": str(uuid.uuid4()).upper()})
+with open(path, "wb") as fh:
+    plistlib.dump(root, fh, fmt=plistlib.FMT_BINARY)
+"""
+
+
+def _bookmark_add(p) -> str:
+    return (
+        _quit_app({"app": "Safari"})
+        + f" && /usr/bin/python3 -c {shlex.quote(_BOOKMARK_PY)} {shlex.quote(p['title'])} {shlex.quote(p['url'])}"
+        + f" && open -a Safari {shlex.quote(p['url'])}"
+    )
+
+
 _word(STEPS, "bookmark_add", ("title", "url"))(
-    (None, lambda w, p: w.safari["bookmarks"].append({"title": p["title"], "url": p["url"]}))
+    (_bookmark_add, lambda w, p: w.safari["bookmarks"].append({"title": p["title"], "url": p["url"]}))
 )
 _word(STEPS, "set_clipboard", ("text",))(
     (lambda p: f"printf %s {shlex.quote(p['text'])} | pbcopy", lambda w, p: setattr(w, "clipboard", p["text"]))
@@ -519,9 +636,23 @@ _word(CHECKS, "note_absent", ("title",))(
 )
 
 
+# Mail saves a draft in the background: on a real Mac (macOS 26.6, the
+# loopback IMAP test account) `save` returns and the draft reaches the drafts
+# mailbox about 16 s later, after Mail's try at the account's server. A check
+# that reads once, right after the draft was saved (by the oracle, or by an
+# agent's Command-S just before it says done), sees no draft. So the check
+# looks again every second for up to this long; what must be there is
+# unchanged, and on a start state with no such draft it still fails.
+MAIL_DRAFT_WAIT_S = 40  # inside the 60 s a check command gets (tart.py, host.py)
+# wait_s sets a shorter look: the start check (`not mail_draft`) waits only
+# past the ~16 s a server copy takes to sync back into Mail.
+
+
 def _mail_draft_guest(p):
     lines = [
         'tell application "Mail"',
+        "set t0 to current date",
+        "repeat",
         f"set ms to (every message of drafts mailbox whose subject is {applescript_str(p['subject'])})",
         "repeat with m in ms",
         "set ok to true",
@@ -532,11 +663,18 @@ def _mail_draft_guest(p):
         )
     if p.get("contains"):
         lines.append(f"if content of m does not contain {applescript_str(p['contains'])} then set ok to false")
-    lines += ["if ok then return true", "end repeat", "return false", "end tell"]
+    lines += [
+        "if ok then return true",
+        "end repeat",
+        f"if ((current date) - t0) > {int(p.get('wait_s', MAIL_DRAFT_WAIT_S))} then return false",
+        "delay 1",
+        "end repeat",
+        "end tell",
+    ]
     return is_true(osascript(*lines))
 
 
-_word(CHECKS, "mail_draft", ("subject",), ("to", "contains"))(
+_word(CHECKS, "mail_draft", ("subject",), ("to", "contains", "wait_s"))(
     (
         _mail_draft_guest,
         lambda w, p: any(
@@ -599,12 +737,10 @@ _word(CHECKS, "mail_read", ("subject", "read"))(
 def _event_guest(p):
     cond = []
     if p.get("day_offset") is not None:
-        cond.append(
-            f"date string of (start date of e) is date string of ((current date) + ({int(p['day_offset'])} * days))"
-        )
+        cond.append(f"date string of sd is date string of ((current date) + ({int(p['day_offset'])} * days))")
     if p.get("start"):
         h, m = _hhmm(p["start"])
-        cond.append(f"hours of (start date of e) is {h} and minutes of (start date of e) is {m}")
+        cond.append(f"hours of sd is {h} and minutes of sd is {m}")
     test = " and ".join(cond) or "true"
     cals = f"(calendars whose name is {applescript_str(p['calendar'])})" if p.get("calendar") else "calendars"
     return is_true(
@@ -612,6 +748,9 @@ def _event_guest(p):
             'tell application "Calendar"',
             f"repeat with c in {cals}",
             f"repeat with e in (every event of c whose summary is {applescript_str(p['title'])})",
+            # The date's value first: macOS 26's Calendar gives a reference, and
+            # date string of (start date of e) fails (-1700).
+            "set sd to (get start date of e)",
             f"if {test} then return true",
             "end repeat",
             "end repeat",
@@ -705,25 +844,51 @@ _word(CHECKS, "safari_bookmark", ("url_contains",))(
         lambda w, p: any(p["url_contains"] in b["url"] for b in w.safari["bookmarks"]),
     )
 )
-_word(CHECKS, "front_app", ("app",))(
-    (
-        lambda p: (
-            'test "$('
-            + osascript('tell application "System Events" to return name of first process whose frontmost is true')
-            + f')" = {shlex.quote(app_name(p["app"]))}'
-        ),
-        lambda w, p: w.front == p["app"],
+
+
+def _front_app_guest(p) -> str:
+    """The frontmost process is the app's bundle (its process name can differ:
+    Visual Studio Code runs as Code)."""
+    return is_true(
+        osascript(
+            "on run argv",
+            'tell application "System Events"',
+            "set p to first application process whose frontmost is true",
+            'return POSIX path of (file of p as alias) ends with ("/" & (item 1 of argv) & ".app")',
+            "end tell",
+            "end run",
+        )
+        + " "
+        + shlex.quote(app_name(p["app"]))
     )
-)
+
+
+def _front_window_title(app: str) -> str:
+    """The name of the app's front window, the app found by its bundle."""
+    return (
+        osascript(
+            "on run argv",
+            'tell application "System Events"',
+            "repeat with p in (every application process)",
+            "try",
+            'if POSIX path of (file of p as alias) ends with ("/" & (item 1 of argv) & ".app") then',
+            "return name of front window of p",
+            "end if",
+            "end try",
+            "end repeat",
+            "end tell",
+            'return ""',
+            "end run",
+        )
+        + " "
+        + shlex.quote(app)
+    )
+
+
+_word(CHECKS, "front_app", ("app",))((_front_app_guest, lambda w, p: w.front == p["app"]))
 _word(CHECKS, "window_title", ("app", "contains"))(
     (
-        lambda p: (
-            osascript(
-                f'tell application "System Events" to tell process {applescript_str(app_name(p["app"]))} '
-                "to return name of front window"
-            )
-            + f" | grep -qF -- {shlex.quote(p['contains'])}"
-        ),
+        lambda p: _front_window_title(app_name(p["app"])) + f" | grep -qF -- {shlex.quote(p['contains'])}",
         lambda w, p: p["contains"] in w.titles.get(p["app"], ""),
     )
 )
@@ -742,7 +907,7 @@ def _finder_window_guest(p):
 _word(CHECKS, "finder_window", ("path",))((_finder_window_guest, lambda w, p: w.finder_path == _rel(p["path"])))
 _word(CHECKS, "app_running", ("app",))(
     (
-        lambda p: is_true(osascript(f"return application {applescript_str(app_name(p['app']))} is running")),
+        lambda p: running_test(app_name(p["app"])),
         lambda w, p: p["app"] in w.running,
     )
 )
@@ -866,6 +1031,21 @@ def evaluate(node: dict, vm: Callable[[dict], bool], agent: Callable[[dict], boo
     if name == "not":
         return not evaluate(params, vm, agent)
     return agent(node) if CHECKS[name].agent else vm(node)
+
+
+def _no_agent_leaf(node: dict) -> bool:
+    raise ValueError(f"{node} reads the agent's record, not the machine")
+
+
+def start_problem(case: dict, vm: Callable[[dict], bool]) -> str | None:
+    """After the start steps: a harness error when the case's start.check
+    does not hold (the start state still has what only the task should
+    leave, such as a draft an earlier run saved on the test mail server),
+    None when it holds or the case has none. The backends' setup raises it."""
+    check = case["start"].get("check")
+    if check is None or evaluate(check, vm, _no_agent_leaf):
+        return None
+    return f"harness: the start state is not the base: start.check {json.dumps(check, ensure_ascii=False)} fails"
 
 
 def sim_check(world, node: dict) -> bool:

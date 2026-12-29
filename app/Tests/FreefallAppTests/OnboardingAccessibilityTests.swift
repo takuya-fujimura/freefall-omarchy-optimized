@@ -82,7 +82,7 @@ let expectedLabels: [OnboardingStep: [String]] = [
              "Configure manually", "Just looking? Use the Demo model", "Skip", "Continue"],
     .share: ["Step 1 of 3: Agent, what is sent", "What is sent, and to whom", "Freefall sends your screen",
              "Share: Whole screen", "Share: Private mode: one app", "Back", "I understand"],
-    .permissions: ["Step 2 of 3: Permissions", "Let Freefall see, hear and act", "Accessibility: ", "Screen Recording: ",
+    .permissions: ["Step 2 of 3: Permissions", "Let Freefall see, hear and act", "\(ControlPermission.name()): ", "Screen Recording: ",
                    "Microphone: ", "Input Monitoring: ", "Back", "Continue"],
     .voice: ["Step 3 of 3: Voice", "Talk to it", "to talk, in any app", "Speech to text", "Download Parakeet v3",
              "Cloud speech to text", "Skip", "Continue"],

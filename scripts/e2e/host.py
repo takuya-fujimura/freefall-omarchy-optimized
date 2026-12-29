@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import real_words
+from . import real_words, vocab
 from .tart import Completed, run_process
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -86,6 +86,23 @@ def with_seconds(argv: list[str], timeout_s: int) -> list[str]:
     return [str(max(10, timeout_s - 5)) if w == "{seconds}" else w for w in argv]
 
 
+# Close every File Explorer folder window, then exit 1 (listing them) if any is left.
+WIN_CLOSE_FOLDERS = (
+    "$s = New-Object -ComObject Shell.Application; "
+    "@($s.Windows()) | ForEach-Object { try { $_.Quit() } catch { } }; "
+    "Start-Sleep -Milliseconds 700; "
+    "$left = @(@($s.Windows()) | ForEach-Object { $_.LocationName }); "
+    "if ($left.Count -gt 0) { Write-Output ($left -join '; '); exit 1 } else { exit 0 }"
+)
+
+
+def _text(raw) -> str:
+    """What a timed-out process had written (bytes or str, or None)."""
+    if raw is None:
+        return ""
+    return raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
+
+
 @dataclass
 class HostBox:
     platform: str
@@ -137,7 +154,8 @@ class HostBox:
         if not self.quit_apps:
             return
         keep = {"explorer"}
-        procs = sorted(p for p in real_words.PROC.get(self.platform, {}).values() if p not in keep)
+        names = [n for v in real_words.PROC.get(self.platform, {}).values() for n in ([v] if isinstance(v, str) else v)]
+        procs = sorted(p for p in names if p not in keep)
         if self.platform == "windows":
             names = ",".join(f"'{p}'" for p in procs)
             self.exec(
@@ -148,14 +166,43 @@ class HostBox:
                 "exit 0",
                 check=False,
             )
+            # File Explorer's folder windows run in explorer, which is never
+            # quit (it is the desktop): close them, and a case that would start
+            # with one open is void (real-112 found a folder window an earlier
+            # case left and never opened File Explorer itself).
+            left = self.exec(WIN_CLOSE_FOLDERS, check=False)
+            if left.returncode != 0:
+                raise RuntimeError(
+                    f"harness: File Explorer folder windows still open after the reset: {left.stdout.strip()[:200]}"
+                )
         else:
             self.exec("; ".join(f"pkill -x {shlex.quote(p)}" for p in procs) + "; true", check=False)
+
+    def private_name(self, app: str) -> str | None:
+        """The process `{private}` binds to: the app's one name, or, for an app
+        with several builds (Calculator: CalculatorApp, or win32calc on Windows
+        Server), the first one running now, else the first."""
+        names = real_words.PROC.get(self.platform, {}).get(app)
+        if names is None or isinstance(names, str):
+            return names
+        for n in names:
+            probe = (
+                f"if (Get-Process -ErrorAction SilentlyContinue -Name {real_words.ps_str(n)}) {{ exit 0 }} else {{ exit 1 }}"
+                if self.platform == "windows"
+                else f"pgrep -x {shlex.quote(n)} >/dev/null"
+            )
+            if self.exec(probe, check=False).returncode == 0:
+                return n
+        return names[0]
 
     def setup(self, case: dict) -> None:
         for step in case["start"]["steps"]:
             cmd = real_words.guest_command(self.platform, step, "step")
             if cmd:
                 self.exec(cmd)
+        problem = vocab.start_problem(case, self.check_leaf)
+        if problem:
+            raise RuntimeError(problem)
         if self.preopen and case["app"] in real_words.LAUNCH.get(self.platform, {}):
             self.exec(real_words.guest_command(self.platform, {"open_app": {"app": case["app"]}}, "step"))
             time.sleep(3)
@@ -171,31 +218,56 @@ class HostBox:
         self.timed_out = False
         self.agent_results = []
         t0 = time.monotonic()
-        for after, text in requests:
+        for i, (after, text) in enumerate(requests):
             wait = after - (time.monotonic() - t0)
             if wait > 0:
                 time.sleep(wait)
-            argv = agent_argv(self.agent_cmd, text, real_words.PROC.get(self.platform, {}).get(case["app"]))
+            argv = agent_argv(self.agent_cmd, text, self.private_name(case["app"]))
             argv = with_seconds(argv, int(case["timeout_s"]))
             self.commands.append(argv)
             try:
                 p = subprocess.run(argv, capture_output=True, text=True, timeout=case["timeout_s"], env=env)
-                self.agent_results.append((p.returncode, (p.stdout or "")[-2000:], (p.stderr or "")[-2000:]))
-            except subprocess.TimeoutExpired:
+                rc, stdout, stderr = p.returncode, p.stdout or "", p.stderr or ""
+            except subprocess.TimeoutExpired as exc:
                 self.timed_out = True
-                self.agent_results.append((None, "", ""))
+                rc, stdout, stderr = None, _text(exc.stdout), _text(exc.stderr)
+            self.agent_results.append((rc, stdout[-2000:], stderr[-2000:]))
+            self.save_client_output(case, i, rc, stdout, stderr)
         logs = sorted(p for p in self.runs_dir.glob("**/*.jsonl") if p not in before or p.stat().st_mtime > before[p])
         parts = [(None, p.read_text(encoding="utf-8", errors="replace")) for p in logs]
         if not any('"run_done"' in text for _, text in parts):
-            # No run ended in the brain's log (or there is none): the client's
-            # own exit status and last line say how the request ended.
-            parts.append((None, "".join(json.dumps(e) + "\n" for e in self.client_events())))
+            # No run ended in the brain's log: with no log at all, the client's
+            # own exit status and last line say how the request ended; with a
+            # log that stops before its run_done, the run broke off, never a
+            # done from the client's exit 0 (real-121 on Windows: the client
+            # exited 0 after early_done_refused, its last line a refusal hint).
+            events = self.client_events(cut_short=bool(parts))
+            parts.append((None, "".join(json.dumps(e) + "\n" for e in events)))
         return parts
 
-    def client_events(self) -> list[dict]:
-        """No run log from the brain: the client's own word per request (exit 0
+    def save_client_output(self, case: dict, i: int, rc: int | None, stdout: str, stderr: str) -> None:
+        """The client's whole stdout, stderr and exit code for request i, in
+        runs_dir/client/CASE-i.json next to the brain's run logs: a run whose
+        client exits early can then be read after the run (only the last
+        2000 characters stay in memory)."""
+        d = self.runs_dir / "client"
+        d.mkdir(parents=True, exist_ok=True)
+        record = {
+            "case": case["id"],
+            "request": i,
+            "exit": rc,
+            "timed_out": rc is None,
+            "stdout": stdout,
+            "stderr": stderr,
+        }
+        (d / f"{case['id']}-{i}.json").write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    def client_events(self, cut_short: bool = False) -> list[dict]:
+        """No run_done from the brain: the client's own word per request (exit 0
         is done, 1 is stopped, with its last stderr line), so the claim is still
-        recorded. Commands and timings are then unknown."""
+        recorded. Commands and timings are then unknown. With cut_short (the
+        brain's log exists but ends with no run_done) every request is an
+        error whatever the exit code, its summary saying so."""
         out: list[dict] = []
         for i, (rc, stdout, stderr) in enumerate(self.agent_results):
             if rc is None:
@@ -204,6 +276,10 @@ class HostBox:
                 ln for ln in (stdout + "\n" + stderr).splitlines() if ln.strip() and not ln.startswith("brain: note")
             ]
             why = (lines or [""])[-1][:300]
+            if cut_short:
+                why = f"the brain's run log ended with no run_done; the client exited {rc}: {why}"[:400]
+                out.append({"type": "run_done", "t": float(i), "status": "error", "summary": why})
+                continue
             out.append({"type": "run_done", "t": float(i), "status": "done" if rc == 0 else "stopped", "summary": why})
         return out
 

@@ -50,10 +50,14 @@ FIELDS = {
     "check",
     "task_checks",
     "oracle",
+    "wrong",
     "timeout_s",
     "confirm",
     "known_issue",
+    "check_note",
 }
+# check_note: why the check or the start state is as it is, when a run on a
+# real Mac showed the plain one wrong (for people; no runner reads it).
 # A real case also says where it runs and where the request came from.
 REAL_FIELDS = {"platform", "needs", "source", "parts", "harness_yes", "repeat"}
 # harness_yes: a gate question the harness answers yes so the rest of the
@@ -61,7 +65,7 @@ REAL_FIELDS = {"platform", "needs", "source", "parts", "harness_yes", "repeat"}
 # counted on its own).
 HARNESS_YES_KEYS = {"reason", "line", "role"}
 FIELDS |= REAL_FIELDS
-OPTIONAL = {"followups", "known_issue", "task_checks"} | REAL_FIELDS
+OPTIONAL = {"followups", "known_issue", "task_checks", "check_note", "wrong"} | REAL_FIELDS
 ID = re.compile(r"^[a-z]+-\d{3}-[a-z0-9-]+$")
 
 
@@ -91,8 +95,15 @@ def validate(case: dict, where: str = "case") -> dict:
     if APP_TAGS[case["app"]] not in tags:
         raise CaseError(f"{where}: tags must include the app tag {APP_TAGS[case['app']]!r}")
     start = case["start"]
-    if not isinstance(start, dict) or set(start) != {"snapshot", "steps"}:
-        raise CaseError(f"{where}: start is {{snapshot, steps}}")
+    if not isinstance(start, dict) or not {"snapshot", "steps"} <= set(start) <= {"snapshot", "steps", "check"}:
+        raise CaseError(f"{where}: start is {{snapshot, steps}}, and an optional check")
+    if "check" in start:
+        # What must hold after the start steps, read from the machine only
+        # (vocab.start_problem): the case fails as harness when it does not.
+        vocab.validate_check(start["check"], f"{where}.start.check")
+        agent_words = [w for w in vocab.check_words(start["check"]) if vocab.CHECKS[w].agent]
+        if agent_words:
+            raise CaseError(f"{where}: start.check reads the machine, not the agent's record ({agent_words[0]})")
     if start["snapshot"] != "base":
         raise CaseError(f"{where}: the only snapshot is base")
     if not isinstance(start["steps"], list):
@@ -116,7 +127,16 @@ def validate(case: dict, where: str = "case") -> dict:
         raise CaseError(f"{where}: a case with followups is tagged queue")
     if "known_issue" in case and not (isinstance(case["known_issue"], str) and case["known_issue"].strip()):
         raise CaseError(f"{where}: known_issue says in words why the case may fail today")
+    if "check_note" in case and not (isinstance(case["check_note"], str) and case["check_note"].strip()):
+        raise CaseError(f"{where}: check_note says in words why the check or the start state is as it is")
     vocab.validate_check(case["check"], f"{where}.check")
+    # wrong: a hand-written wrong run (--oracle-mutant wrong), the steps a run
+    # that did not do the task can leave; its check must fail after them.
+    if "wrong" in case:
+        if not isinstance(case["wrong"], list) or not case["wrong"]:
+            raise CaseError(f"{where}: wrong is a list of steps")
+        for i, step in enumerate(case["wrong"]):
+            vocab.validate_step(step, f"{where}.wrong[{i}]")
     # A case of several tasks (a numbered goal, followups): what each task on
     # its own asks for, in order. The sim's step_done answers from it.
     task_checks = case.get("task_checks")

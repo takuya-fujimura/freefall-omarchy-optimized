@@ -250,6 +250,7 @@ def no_effect_task(monkeypatch, turns, via):
     return asyncio.run(run())
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_two_clicks_that_change_nothing_ask_for_drive(monkeypatch):
     w, ask = no_effect_task(
         monkeypatch, [["click 40 40"], ["click 80 80"], ["click 120 120"], ['done "x"']], "pid-events"
@@ -259,11 +260,13 @@ def test_two_clicks_that_change_nothing_ask_for_drive(monkeypatch):
     assert lines == ["click 40 40", "click 80 80"], "asked after the second, before a third"
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_one_click_that_changes_nothing_does_not_ask(monkeypatch):
     w, ask = no_effect_task(monkeypatch, [["click 40 40"], ['done "x"']], "pid-events")
     assert ask is None and "drive.request" not in w.kinds("drive.request")
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_ax_lines_that_change_nothing_never_ask(monkeypatch):
     w, ask = no_effect_task(
         monkeypatch, [["click 40 40"], ["click 80 80"], ["click 120 120"], ['done "x"']], "ax-press"

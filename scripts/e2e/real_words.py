@@ -64,7 +64,9 @@ NEEDABLE = NEEDABLE + TEST_ACCOUNTS
 PROC = {
     "windows": {
         "Notepad": "notepad",
-        "Calculator": "CalculatorApp",
+        # calc.exe starts the Store app (CalculatorApp) on Windows 10 and 11,
+        # and the classic win32calc on Windows Server: either is Calculator.
+        "Calculator": ("CalculatorApp", "win32calc"),
         "Settings": "SystemSettings",
         "File Explorer": "explorer",
     },
@@ -93,6 +95,9 @@ LAUNCH = {
     },
 }
 # A window title fragment each Windows app's top-level window carries.
+# File Explorer's process (explorer) is also the desktop and the taskbar, so a
+# window of it proves nothing: its checks need its title too.
+WIN_SHELL_APPS = {"File Explorer"}
 WIN_TITLE = {"Notepad": "Notepad", "Calculator": "Calculator", "Settings": "Settings", "File Explorer": "File Explorer"}
 BLENDER = {"macos": "/Applications/Blender.app/Contents/MacOS/Blender", "linux": "blender"}
 MARKS = "~/E2E/site-marks"  # where helpers/site_server.py writes what the test pages report
@@ -257,22 +262,65 @@ def _sim_tab_count(w, p) -> bool:
 
 
 # ---------------------------------------------------------- macOS commands
+# The front window's elements by their children (UI elements: AXChildren, the
+# tree the client itself reads). System Events' `entire contents` returns no
+# element at all on macOS 26.6 (TextEdit, Calculator, Freefall's own windows),
+# so no check may use it. Depth and node caps keep a web page's tree bounded.
+AX_DEPTH, AX_NODES = 14, 4000
+
+
+def _mac_ax_walk(app: str, visit: list[str]) -> str:
+    """osascript that walks the app's front window and returns `out`; each
+    element is `e` in `visit`, which may add lines to `out`."""
+    return osascript(
+        "global n",
+        "on walk(e, d)",
+        'set out to ""',
+        "set n to n + 1",
+        'tell application "System Events"',
+        *visit,
+        f"if d < {AX_DEPTH} and n < {AX_NODES} then",
+        "try",
+        "repeat with c in (UI elements of e)",
+        "set out to out & my walk(c, d + 1)",
+        "end repeat",
+        "end try",
+        "end if",
+        "end tell",
+        "return out",
+        "end walk",
+        "set n to 0",
+        f'tell application "System Events" to set w to front window of process {applescript_str(vocab.app_name(app))}',
+        "return my walk(w, 0)",
+    )
+
+
 def _mac_ax_values(app: str) -> str:
     """Every accessibility value in the app's front window, one per line,
     without the invisible direction marks Calculator puts around its display."""
-    script = osascript(
-        'set out to ""',
-        f'tell application "System Events" to tell process {applescript_str(vocab.app_name(app))}',
-        "repeat with e in (entire contents of front window)",
-        "try",
-        "set v to value of e",
-        "if v is not missing value then set out to out & (v as text) & linefeed",
-        "end try",
-        "end repeat",
-        "end tell",
-        "return out",
+    script = _mac_ax_walk(
+        app,
+        [
+            "try",
+            "set v to value of e",
+            "if v is not missing value then set out to out & (v as text) & linefeed",
+            "end try",
+        ],
     )
     return script + " | perl -CS -pe 's/[\\x{200E}\\x{200F}\\x{202A}-\\x{202E}\\x{2066}-\\x{2069}]//g'"
+
+
+# A vertical scroll bar in the walk; `then` is what to do with it.
+def _scroll_bar_visit(then: str) -> list[str]:
+    return [
+        "try",
+        'if role of e is "AXScrollBar" then',
+        'if value of attribute "AXOrientation" of e is "AXVerticalOrientation" then',
+        then,
+        "end if",
+        "end if",
+        "end try",
+    ]
 
 
 def _mac_ax_value(p) -> str:
@@ -281,22 +329,9 @@ def _mac_ax_value(p) -> str:
 
 
 def _mac_ax_scrolled(p) -> str:
-    return is_true(
-        osascript(
-            f'tell application "System Events" to tell process {applescript_str(vocab.app_name(p["app"]))}',
-            "repeat with e in (entire contents of front window)",
-            "try",
-            'if role of e is "AXScrollBar" then',
-            'if value of attribute "AXOrientation" of e is "AXVerticalOrientation" then',
-            "if (value of e) > 0 then return true",
-            "end if",
-            "end if",
-            "end try",
-            "end repeat",
-            "return false",
-            "end tell",
-        )
-    )
+    """A vertical scroll bar of the front window is past the top."""
+    walk = _mac_ax_walk(p["app"], _scroll_bar_visit('if (value of e) > 0 then set out to out & "scrolled" & linefeed'))
+    return walk + " | grep -qx scrolled"
 
 
 def _mac_window_open(p) -> str:
@@ -419,6 +454,29 @@ def _blend_object_unix(platform: str) -> Callable[[dict], str]:
     return cmd
 
 
+def _blend_set_unix(platform: str) -> Callable[[dict], str]:
+    """The oracle's edit to the saved scene: Blender in background opens the file,
+    removes the objects whose name starts with `name` (present false) or adds a
+    mesh object named `name` (a UV sphere for "Sphere"), and saves it. What a
+    correct run leaves is the saved file, which blend_object reads."""
+
+    def cmd(p) -> str:
+        name = p["name"]
+        if not p["present"]:
+            edit = f"[bpy.data.objects.remove(o) for o in list(bpy.data.objects) if o.name.startswith({name!r})]"
+        elif name == "Sphere":
+            edit = "bpy.ops.mesh.primitive_uv_sphere_add()"
+        else:
+            edit = f"bpy.context.scene.collection.objects.link(bpy.data.objects.new({name!r}, bpy.data.meshes.new({name!r})))"
+        expr = f"import bpy; {edit}; bpy.ops.wm.save_mainfile()"
+        return (
+            f"{shlex.quote(BLENDER[platform])} -b {home_path(p['path'])} -noaudio --python-exit-code 4 "
+            f"--python-expr {shlex.quote(expr)} >/dev/null 2>&1"
+        )
+
+    return cmd
+
+
 def _blend_new_unix(platform: str) -> Callable[[dict], str]:
     def cmd(p) -> str:
         rel = _rel(p["path"])
@@ -445,6 +503,29 @@ def _mac_close_tab(p) -> str:
     return osascript(f"{_browser_tell(p['app'])} to close {_tab_word(p['app'])} of front window")
 
 
+def _mac_tab_select(p) -> str:
+    """The first tab of the front window whose URL has `contains` comes to the
+    front, as a click on it would; no such tab fails the step."""
+    app = p["app"]
+    want = applescript_str(p["contains"])
+    pick = (
+        "set current tab of front window to tab i of front window"
+        if app == "Safari"
+        else "set active tab index of front window to i"
+    )
+    return osascript(
+        _browser_tell(app),
+        "repeat with i from 1 to (count of tabs of front window)",
+        f"if URL of tab i of front window contains {want} then",
+        pick,
+        "return true",
+        "end if",
+        "end repeat",
+        f'error "tab_select: no tab has " & {want}',
+        "end tell",
+    )
+
+
 def _check_url(url: str) -> str:
     if not url.startswith(("http://", "https://")):
         raise CaseError(f"a browser opens an http(s) URL: {url!r}")
@@ -466,15 +547,31 @@ def _win_ok(cond: str) -> str:
     return f"if ({cond}) {{ exit 0 }} else {{ exit 1 }}"
 
 
-def _win_proc(app: str) -> str:
+def _win_proc(app: str) -> list[str]:
+    """The process names an app runs as on Windows (one, or several builds)."""
     try:
-        return PROC["windows"][app]
+        names = PROC["windows"][app]
     except KeyError:
         raise CaseError(f"no Windows process known for {app!r}") from None
+    return [names] if isinstance(names, str) else list(names)
+
+
+def _ps_list(names: list[str]) -> str:
+    """A PowerShell list of quoted names: -Name 'a','b'."""
+    return ",".join(ps_str(n) for n in names)
+
+
+# The Store Calculator names its display "Display is 4"; win32calc's display is a
+# Text element named the number alone (its buttons are named the digits too).
+CALC_DISPLAY = "Display is "
 
 
 def _uia(mode: str, **params) -> str:
-    args = " ".join(f"-{k} {ps_str(v)}" for k, v in params.items() if v is not None)
+    args = " ".join(
+        f"-{k}" if v is True else f"-{k} {_ps_list(v) if isinstance(v, (list, tuple)) else ps_str(v)}"
+        for k, v in params.items()
+        if v is not None and v is not False
+    )
     return f"& (Join-Path $env:E2E_HELPERS 'win_uia.ps1') -Mode {mode} {args}; exit $LASTEXITCODE"
 
 
@@ -498,7 +595,7 @@ WIN = {
     "settle": lambda p: f"Start-Sleep -Milliseconds {int(float(p['seconds']) * 1000)}",
     "open_app": _win_open_app,
     "quit_app": lambda p: (
-        f"Stop-Process -Force -ErrorAction SilentlyContinue -Name {ps_str(_win_proc(p['app']))}; exit 0"
+        f"Stop-Process -Force -ErrorAction SilentlyContinue -Name {_ps_list(_win_proc(p['app']))}; exit 0"
     ),
     "reg_set": lambda p: (
         f"New-Item -Force -Path {ps_str(p['key'])} -ErrorAction SilentlyContinue | Out-Null; "
@@ -531,17 +628,38 @@ WIN = {
         + "$v = if ($l.Count -ge $r) { @($l[$r - 1].Split(','))[$c - 1] } else { $null }; "
         + _win_ok(f"$null -ne $v -and $v.Trim() -ceq {ps_str(p['value'])}")
     ),
-    "app_running": lambda p: _win_ok(f"Get-Process -ErrorAction SilentlyContinue -Name {ps_str(_win_proc(p['app']))}"),
-    "window_open": lambda p: _uia(
-        "window", Title=p.get("title") or WIN_TITLE.get(p["app"], p["app"]), Proc=_win_proc(p["app"])
+    "app_running": lambda p: _win_ok(
+        f"Get-Process -ErrorAction SilentlyContinue -Name {_ps_list(_win_proc(p['app']))}"
     ),
-    "front_app": lambda p: _uia("front", Title=WIN_TITLE.get(p["app"], p["app"]), Proc=_win_proc(p["app"])),
+    "window_open": lambda p: _uia(
+        "window",
+        Title=p.get("title") or WIN_TITLE.get(p["app"], p["app"]),
+        Proc=_win_proc(p["app"]),
+        NeedTitle=bool(p.get("title")) or p["app"] in WIN_SHELL_APPS,
+    ),
+    "front_app": lambda p: _uia(
+        "front",
+        Title=WIN_TITLE.get(p["app"], p["app"]),
+        Proc=_win_proc(p["app"]),
+        NeedTitle=p["app"] in WIN_SHELL_APPS,
+    ),
     "ax_value": lambda p: _uia(
         "value",
         Title=p.get("window") or WIN_TITLE.get(p["app"], p["app"]),
         Proc=_win_proc(p["app"]),
         Text=p["text"],
         Match=p.get("match", "equals"),
+        Alt=p["text"][len(CALC_DISPLAY) :] if p["app"] == "Calculator" and p["text"].startswith(CALC_DISPLAY) else None,
+    ),
+    # The Settings page open now: its breadcrumb (System > Display) names it.
+    # The window title stays "Settings" on every page, and the page's name is
+    # also an item on the page above it, so neither tells the page.
+    "settings_page": lambda p: _uia(
+        "value",
+        Title=WIN_TITLE["Settings"],
+        Proc=_win_proc("Settings"),
+        Text=p["page"],
+        Class="BreadcrumbBarItem",
     ),
     "reg_is": lambda p: (
         f"$v = (Get-ItemProperty -ErrorAction SilentlyContinue -Path {ps_str(p['key'])}).{p['name']}; "
@@ -698,12 +816,95 @@ _word(STEPS, "reg_set", ("key", "name", "value"))(
 _word(STEPS, "gsettings_set", ("schema", "key", "value"))(
     (None, lambda w, p: (_real(w)["gsettings"].__setitem__(p["schema"] + " " + p["key"], p["value"]), w.changed()))
 )
-# What a correct run leaves that only the sim can be told directly (oracle
-# steps): a value in an app's accessibility tree, a spreadsheet cell, a page
-# scrolled, an object added to or removed from a Blender scene.
+
+
+# What a correct run leaves (oracle steps): a value in an app's accessibility
+# tree, a spreadsheet cell, a page scrolled, a window title, an object added to
+# or removed from a Blender scene. On a Mac, ax_set, ax_scroll and title_set
+# put that state there the way a user would (the oracle self-test on real apps:
+# e2e_suite.py --backend local --agent oracle); the others are sim only.
+def _mac_activate(app: str) -> str:
+    """Bring the app to the front with a window, as open_app does."""
+    return vocab.guest_step({"open_app": {"app": app}})
+
+
+def _mac_ax_set(p) -> str:
+    """TextEdit: the front document's text (a new document when none is
+    open). Any other app: its display cleared with Escape (Calculator's
+    Clear), then the text typed."""
+    app, text = vocab.app_name(p["app"]), applescript_str(p["text"])
+    if app == "TextEdit":
+        return (
+            _mac_activate(app)
+            + " && "
+            + osascript(
+                'tell application "TextEdit"',
+                "if (count of documents) = 0 then make new document",
+                f"set text of front document to {text}",
+                "end tell",
+            )
+        )
+    return (
+        _mac_activate(app)
+        + " && "
+        + osascript(
+            'tell application "System Events"',
+            "key code 53",
+            "delay 0.2",
+            f"keystroke {text}",
+            "end tell",
+        )
+        + " && sleep 0.5"
+    )
+
+
+def _mac_ax_scroll(p) -> str:
+    """The front window's vertical scroll bar to the end, and Page Down,
+    so the page has scrolled whether or not the bar takes a value."""
+    app = vocab.app_name(p["app"])
+    return (
+        _mac_activate(app)
+        + " && "
+        + _mac_ax_walk(app, _scroll_bar_visit("set value of e to 1.0"))
+        + " >/dev/null && "
+        + osascript('tell application "System Events" to key code 121')
+        + " && sleep 0.5"
+    )
+
+
+# Maps shows a place's name as its window title once it has found it.
+TITLE_URLS = {"Maps": "maps://?q="}
+
+
+def _mac_title_set(p) -> str:
+    """Maps: open the place, then wait for its window title. Any other app:
+    open `url` when the step gives one (System Settings' pane URL), then wait
+    until a window of it has the title; one that never shows fails. With the
+    URL in this step, it is the step that does the work, so a wrong run that
+    leaves it out (--oracle-mutant drop-last) leaves the pane unopened
+    (real-245: with the URL a step before, dropping this wait changed nothing)."""
+    app = vocab.app_name(p["app"])
+    title = applescript_str(p["title"])
+    shown = is_true(
+        osascript(
+            f'tell application "System Events" to tell process {applescript_str(app)}',
+            f"return (count of (windows whose name contains {title})) > 0",
+            "end tell",
+        )
+    )
+    wait = f"for _ in $(seq 1 40); do {shown} && break; sleep 0.5; done && {shown}"
+    if p.get("url"):
+        return f"open {shlex.quote(p['url'])} && {wait}"
+    if app not in TITLE_URLS:
+        return wait
+    from urllib.parse import quote  # noqa: PLC0415
+
+    return f"open {shlex.quote(TITLE_URLS[app] + quote(p['title']))} && {wait}"
+
+
 _word(STEPS, "ax_set", ("app", "text"), ("field",))(
     (
-        None,
+        _mac_ax_set,
         lambda w, p: (
             _real(w)["ax"].setdefault(p["app"], {}).__setitem__(p.get("field", "value"), p["text"]),
             w.changed(),
@@ -719,11 +920,11 @@ _word(STEPS, "sheet_set", ("app", "cell", "value"))(
         ),
     )
 )
-_word(STEPS, "title_set", ("app", "title"))(
-    (None, lambda w, p: (w.titles.__setitem__(p["app"], p["title"]), w.changed()))
+_word(STEPS, "title_set", ("app", "title"), ("url",))(
+    (_mac_title_set, lambda w, p: (w.titles.__setitem__(p["app"], p["title"]), w.changed()))
 )
-_word(STEPS, "ax_scroll", ("app",))((None, lambda w, p: (_real(w)["scrolled"].add(p["app"]), w.changed())))
-_word(STEPS, "blend_set", ("path", "name", "present"))((None, _sim_blend_set))
+_word(STEPS, "ax_scroll", ("app",))((_mac_ax_scroll, lambda w, p: (_real(w)["scrolled"].add(p["app"]), w.changed())))
+_word(STEPS, "blend_set", ("path", "name", "present"))((_blend_set_unix("macos"), _sim_blend_set))
 
 
 def _site_url(url: str) -> str:
@@ -749,11 +950,22 @@ def _abs_posix(path: str) -> str:
     return '"\'"$HOME"\'/' + _rel(path).replace("'", "") + '"'
 
 
+WALLPAPER_WAIT_S = 10
+
+
 def _wallpaper_set(p) -> str:
+    """Set every desktop's picture, then wait until the main display reads it
+    back (WALLPAPER_WAIT_S at most), or fail the step. Once in five oracle runs
+    on a test Mac (macOS 26.6) real-082's start set plain-start.jpg and its
+    start check still read the picture from before, so the case passed at its
+    start; a set that does not show is now a failed step, not a wrong start."""
+    tries = WALLPAPER_WAIT_S * 2
     return (
         'osascript -e \'tell application "System Events" to tell every desktop to set picture to POSIX file '
         + _abs_posix(p["path"])
         + "'"
+        + f" && for _ in $(seq 1 {tries}); do {{ {_wallpaper_is(p)}; }} && break; sleep 0.5; done"
+        + f" && {{ {_wallpaper_is(p)} || {{ echo 'the wallpaper did not change in {WALLPAPER_WAIT_S} s' >&2; false; }}; }}"
     )
 
 
@@ -778,6 +990,13 @@ _word(CHECKS, "count_at_least", ("path", "min"))((_count_at_least_unix, _sim_cou
 _word(CHECKS, "csv_cell", ("path", "cell", "value"))((_csv_cell_unix, _sim_csv_cell))
 _word(CHECKS, "ax_value", ("app", "text"), ("match", "window"))((_mac_ax_value, _sim_ax_value))
 _word(CHECKS, "ax_scrolled", ("app",))((_mac_ax_scrolled, lambda w, p: p["app"] in _real(w)["scrolled"]))
+
+
+def _mac_settings_page(p) -> str:
+    raise CaseError("settings_page is a Windows check (the Settings breadcrumb); macOS has no such page bar")
+
+
+_word(CHECKS, "settings_page", ("page",))((_mac_settings_page, lambda w, p: p["page"] in w.titles.get("Settings", "")))
 _word(CHECKS, "window_open", ("app",), ("title",))(
     (_mac_window_open, lambda w, p: p["app"] in w.running and p.get("title", "") in w.titles.get(p["app"], p["app"]))
 )
@@ -1137,8 +1356,8 @@ def _sim_tab_select(w, p) -> None:
 
 
 _word(STEPS, "web_action", ("app", "action"))((_mac_web_action, _sim_web_action))
-# Oracle steps (sim only): what a correct run leaves on the page, and the tab in front.
+# Oracle steps: what a correct run leaves on the page (sim only), and the tab in front (Mac too).
 _word(STEPS, "probe_set", ("app", "probe", "value"))((None, _sim_probe_set))
-_word(STEPS, "tab_select", ("app", "contains"))((None, _sim_tab_select))
+_word(STEPS, "tab_select", ("app", "contains"))((_mac_tab_select, _sim_tab_select))
 _word(CHECKS, "web_page", ("app",), ("url_has", "url_any", "title_has"))((_mac_web_page, _sim_web_page))
 _word(CHECKS, "web_probe", ("app", "probe"), ("equals", "min", "max"))((_mac_web_probe, _sim_web_probe))

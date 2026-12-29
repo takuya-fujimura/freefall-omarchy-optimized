@@ -13,6 +13,8 @@ no frame arrives after the first, so the screen is still.
 
 import asyncio
 
+import pytest
+
 from freefall.brain.loop import STILL_SAY_WAIT_MS, STILL_STUCK, STILL_TURNS_LIMIT
 from freefall.elements import ElementStore, ElementTable
 from brain_host import as_brain_host
@@ -56,6 +58,7 @@ def run_turns(monkeypatch, turns, *, max_turns=8, on_turn=None, dry_run=False):
     return asyncio.run(run()), lines, seen
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_two_clicks_in_turn_on_a_still_screen_end_as_stuck(monkeypatch):
     turns = [["click 10 10"], ["click 20 20"]] * 4
     result, lines, seen = run_turns(monkeypatch, turns)
@@ -104,6 +107,7 @@ def test_different_says_never_count(monkeypatch):
     assert result.status == "max_turns" and len(seen) == 6
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_keys_and_typing_reset_the_count(monkeypatch):
     # Keys and typing can land in an app behind the window in front, which
     # the screen does not show: never counted as no progress.
@@ -112,6 +116,7 @@ def test_keys_and_typing_reset_the_count(monkeypatch):
     assert result.status == "max_turns" and len(seen) == 6
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_a_changed_frame_resets_the_count(monkeypatch):
     def changed(brain, turn):
         if turn == 2:  # the second turn's click changed the screen
@@ -122,6 +127,7 @@ def test_a_changed_frame_resets_the_count(monkeypatch):
     assert result.status == "stuck" and len(seen) == 2 + STILL_TURNS_LIMIT
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_a_changed_element_table_resets_the_count(monkeypatch):
     # An app behind the window in front can change in its table, not on screen.
     def changed(brain, turn):
@@ -133,6 +139,7 @@ def test_a_changed_element_table_resets_the_count(monkeypatch):
     assert result.status == "stuck" and len(seen) == 2 + STILL_TURNS_LIMIT
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_a_spoken_correction_starts_the_count_over(monkeypatch):
     # Two still turns, then "no, the other one" while the third runs: the
     # turns before it no longer count, so three more still turns are needed.
@@ -144,6 +151,7 @@ def test_a_spoken_correction_starts_the_count_over(monkeypatch):
     assert result.status == "stuck" and len(seen) == 2 + STILL_TURNS_LIMIT
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_a_takeover_starts_the_count_over(monkeypatch):
     def take_over(brain, turn):
         if turn == 3:
@@ -164,6 +172,7 @@ def test_a_refused_done_keeps_its_claim_marked_unverified(monkeypatch):
     assert result.stuck_reason.endswith("Not verified: Cleared the inbox")
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_dry_run_actions_never_count(monkeypatch):
     # Dry run posts nothing, so its actions never change the screen.
     result, _, seen = run_turns(monkeypatch, [["click 10 10"], ["click 20 20"]] * 4, max_turns=6, dry_run=True)

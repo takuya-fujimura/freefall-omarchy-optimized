@@ -185,6 +185,7 @@ def test_drive_recovers_only_from_open_not_found():
     assert "example.com" not in RECOVERY_HINTS["open_not_found"]
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_background_web_click_gets_a_recovery_turn(monkeypatch):
     # The Mac app: a Background click in a Chrome or Electron page that found
     # nothing to press comes back as background_web_click, not "Clicked".

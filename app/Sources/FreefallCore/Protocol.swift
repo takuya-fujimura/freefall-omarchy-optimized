@@ -336,18 +336,28 @@ public struct AXResult: Codable, Equatable, Sendable {
 
 /// `ax.elements`: the target app's numbered element table, pushed after the
 /// frame it was read for. `unchanged: true` (no `elements`) says table
-/// `table` still holds for frame `frame_seq`.
+/// `table` still holds for frame `frame_seq`. `app`: the display name of the
+/// app the table lists, sent when the whole screen is shared.
 public struct AXElements: Codable, Equatable, Sendable {
     public var table: String
     public var frame_seq: UInt32
     public var frame: [Int]  // [w, h] of the frame the rects are in
+    public var app: String?
+    /// Whole-screen tables: the `n` of the task target app's elements under
+    /// another app's window. Covered elements of other apps are not sent.
+    public var covered: [Int]?
     public var elements: [AXElementInfo]?
     public var truncated: Bool?
     public var unchanged: Bool?
-    public init(table: String, frameSeq: UInt32, frame: [Int], elements: [AXElementInfo]?, truncated: Bool? = nil, unchanged: Bool? = nil) {
+    public init(
+        table: String, frameSeq: UInt32, frame: [Int], elements: [AXElementInfo]?, truncated: Bool? = nil,
+        unchanged: Bool? = nil, app: String? = nil, covered: [Int]? = nil
+    ) {
         self.table = table
         frame_seq = frameSeq
         self.frame = frame
+        self.app = app
+        self.covered = covered
         self.elements = elements
         self.truncated = truncated
         self.unchanged = unchanged

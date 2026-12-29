@@ -24,7 +24,7 @@
   "x-modes": ["dry-run", "background", "drive", "guide"],
   "x-default-mode": "dry-run",
   "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines", "say.stream", "drive.ask", "target.switch", "activity.log"],
-  "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "file_window_unreachable", "element_disabled", "background_focus", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "secure_field"],
+  "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "file_window_unreachable", "covered_by_window", "element_disabled", "background_focus", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "secure_field"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
   "x-draw": {
     "description": "Drawing on the user's screen: shapes, ink and the written answer card, sent as ordinary computer.commands lines (acknowledged with observed.via overlay, never posting input) in every mode, Guide included. The brain sends the lines below only to clients whose session.create capabilities include draw; without it only point and the four v1 lines (circle X Y R, arrow X1 Y1 X2 Y2, highlight X Y W H, clear) go out. draw.visible: the client lets its drawing layer into the frames it sends, so the model sees its own marks. Coordinates are frame pixels; #N is an element of the named table (WireCommand.element) and the drawing follows that element. The macOS client implements all of it.",
@@ -307,7 +307,7 @@
                      "description": "The focused element of the target app (the frontmost app without a target): what Space or Return would press. title is its name (title, description, placeholder, help, else its nearest named ancestor); context is the title and text of the dialog around it. Never a value.",
                      "properties": {"role": {"type": "string"}, "title": {"type": "string"}, "context": {"type": "string"}, "after_cmd": {"type": "string", "description": "cmd_id of the last command the client had run when it read this focus; the brain ignores a focus read that a later focus-moving command may have made stale."}, "bundle": {"type": "string", "maxLength": 255, "description": "Bundle id of the app this focus was read in (clients with the focus.bundle capability). The brain counts the report only while it matches keys_bundle: the report that first names a new front app may carry a read of the app before."}}},
         "keys_bundle": {"type": "string", "maxLength": 255, "description": "Bundle id of the app a key line would go to now (clients with the focus.bundle capability): in Background mode the app last acted on, which may be behind. The brain counts ax_focus only while its bundle matches this."},
-        "frames_held": {"type": "string", "maxLength": 200, "description": "Present while the client has held every frame for about 2 s because it cannot hide a password field or has no Accessibility access: the reason. The brain starts no turn and Live acts on nothing until it is gone and a newer frame arrives."},
+        "frames_held": {"type": "string", "maxLength": 200, "description": "Present while the client has held every frame for about 2 s because it cannot hide a password field or has no Accessibility access, or (Linux and Windows clients, from the first capture that finds none) while the Private-mode target has no window on screen: the reason. The brain starts no turn and Live acts on nothing until it is gone and a newer frame arrives."},
         "frames_held_since": {"type": "number", "description": "Session clock time the hold began."}
       },
       "examples": [{"held": [], "frontmost_app": null, "pointer": {"x": 600, "y": 400}}]
@@ -373,13 +373,15 @@
     },
     "AXElements": {
       "x-events": ["ax.elements"], "x-direction": "client-to-brain", "x-swift": "AXElements",
-      "description": "Only from a client bound to one target app (pid plus start time).",
+      "description": "From a client bound to one target app (pid plus start time), or from one that shares the whole screen: then the table lists the app the commands go to, named in app.",
       "type": "object", "required": ["table", "frame_seq", "frame"], "additionalProperties": false,
       "properties": {
         "table": {"type": "string"},
         "frame_seq": {"type": "integer", "minimum": 0, "maximum": 4294967295},
         "frame": {"$ref": "#/$defs/Size"},
+        "app": {"type": "string", "maxLength": 80, "description": "Display name of the app the table lists. Sent when the whole screen is shared; a client bound to one target app may leave it out."},
         "elements": {"type": "array", "maxItems": 150, "items": {"$ref": "#/$defs/AXElement"}},
+        "covered": {"type": "array", "maxItems": 150, "items": {"type": "integer", "minimum": 1}, "description": "Whole-screen tables only: the n of elements of the task's target app that are under another app's window. Listed for element lines (press #N); a click at their point reaches the app on top, so the brain never takes them as a click's target. Covered elements of any other app are not sent."},
         "truncated": {"type": "boolean"},
         "unchanged": {"type": "boolean"},
         "offscreen": {"type": "array", "maxItems": 150, "items": {"$ref": "#/$defs/AXElement"}, "description": "Elements scrolled or collapsed out of view, unnumbered: for the brain's safety gate only (a weak field name such as \"Expiry date\" asks when \"Card number\" is on the page), never for the model or a click's target. Sent with elements; an unchanged table keeps them."}

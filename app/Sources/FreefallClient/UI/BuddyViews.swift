@@ -144,11 +144,14 @@ public struct LabelPill: View {
     public let text: String
     public var time: Double = 0
     public var onStop: () -> Void
+    /// At least this wide, Stop kept at the trailing edge (BuddyModel.holdWidth).
+    public var minWidth: CGFloat?
 
-    public init(state: BuddyState, text: String, time: Double = 0, onStop: @escaping () -> Void) {
+    public init(state: BuddyState, text: String, time: Double = 0, minWidth: CGFloat? = nil, onStop: @escaping () -> Void) {
         self.state = state
         self.text = text
         self.time = time
+        self.minWidth = minWidth
         self.onStop = onStop
     }
 
@@ -176,8 +179,11 @@ public struct LabelPill: View {
                 Color.clear.preference(key: StopFrameKey.self, value: g.frame(in: .named("overlay")))
             })
         }
+        // Its own size always: a held width never squeezes "Stop" to "St…".
+        .fixedSize()
         .padding(.leading, 10)
         .padding(.trailing, 2)
+        .frame(minWidth: minWidth, alignment: .trailing)
         .frame(height: Self.stopHit + 4)
         .floatingSurface(Capsule(), material: .ultraThinMaterial)
         .fixedSize()

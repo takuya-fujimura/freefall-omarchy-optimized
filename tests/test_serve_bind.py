@@ -15,6 +15,8 @@ from freefall.config import Config, _is_loopback, host_kind
 from freefall.server import check_serve_host
 
 ENV = "FREEFALL_ALLOW_REMOTE_WS"
+TOKEN_ENV = "FREEFALL_MCP_TOKEN"
+TOKEN = "t0k3n-" + "Qx9Lm4Tz7Wq2Zr8Vb5Nc1Kd6" + "Ae3Hf"
 
 
 class Served(list):
@@ -36,6 +38,8 @@ def served(monkeypatch):
     seen.flags = flags
 
     monkeypatch.delenv(ENV, raising=False)
+    # The opt-in also needs the MCP HTTP token (test_serve_remote_token.py).
+    monkeypatch.setenv(TOKEN_ENV, TOKEN)
     monkeypatch.setattr("freefall.server.serve", fake_serve)
     return seen
 
@@ -164,7 +168,7 @@ def test_opt_in_warns_with_the_address(served, monkeypatch, capsys, host, shown,
     assert served == [(host, 8765)]
     out = capsys.readouterr()
     assert f"warning: {ENV}=1: the brain is listening on {shown}, {where}." in out.err
-    assert "no authentication" in out.err
+    assert "Authorization: Bearer" in out.err
     assert f"brain listening on ws://{shown}/v1/session" in out.out
 
 
@@ -207,7 +211,7 @@ def test_allow_remote_flag_lets_a_non_loopback_host_listen(served, capsys, host,
     assert served == [(host, 8765)] and served.flags == [True]
     out = capsys.readouterr()
     assert f"warning: --allow-remote: the brain is listening on {shown}, {where}." in out.err
-    assert "no authentication" in out.err
+    assert "Authorization: Bearer" in out.err
     assert f"brain listening on ws://{shown}/v1/session" in out.out
 
 
@@ -216,6 +220,18 @@ def test_allow_remote_on_loopback_gives_no_warning(served, capsys):
     assert served == [("127.0.0.1", 8765)]
     assert "warning" not in capsys.readouterr().err
     assert check_serve_host("::1", 8765, allow_remote=True) is None
+
+
+@pytest.mark.parametrize("opt_in", [["--allow-remote"], []])
+def test_the_opt_in_without_the_token_is_refused(served, monkeypatch, capsys, opt_in):
+    monkeypatch.delenv(TOKEN_ENV)
+    if not opt_in:
+        monkeypatch.setenv(ENV, "1")
+    assert run_serve("--host", "0.0.0.0", *opt_in) == 2
+    assert served == []
+    err = capsys.readouterr().err
+    assert "error: refusing to listen on 0.0.0.0:8765" in err and TOKEN_ENV in err
+    assert "Authorization: Bearer" in err
 
 
 def test_env_var_is_an_alias_for_the_flag(served, monkeypatch, capsys):
@@ -246,6 +262,7 @@ def test_serve_itself_takes_the_flag(monkeypatch):
         raise Opened
 
     monkeypatch.delenv(ENV, raising=False)
+    monkeypatch.setenv(TOKEN_ENV, TOKEN)
     monkeypatch.setattr(server, "listen", fake_listen)
     with pytest.raises(ValueError, match="--allow-remote"):
         asyncio.run(server.serve("0.0.0.0", 0, Config()))

@@ -39,6 +39,10 @@ CAUSES: dict[str, tuple[str, str]] = {
         "false done: claimed done, the end-state check failed",
         "src/freefall/brain/loop.py (done acceptance, done_check); decide step_done",
     ),
+    "gate_ask_denied": (
+        "a gate question nobody approved stopped the run (Background: before this cause, counted as off target)",
+        "src/freefall/safety/gate.py (the ask's reason: focus unknown, multiline Return, floors)",
+    ),
     "background_off_target": (
         "Background refused a command outside the target app",
         "app/Sources/FreefallClient/Executor.swift (open: off_target_app; typeIntoElement: off_target_element); "
@@ -418,8 +422,14 @@ def classify(rec: dict, case: dict | None = None, events: list[dict] | None = No
         mode = out["mode"]
         last_turn = (rec.get("steps") or [{}])[-1].get("commands") or []
         before = [c for s in (rec.get("steps") or [])[:-1] for c in s.get("commands") or []]
+        denied = [a for a in asks if a["denied"] and not a["answered_over"]]
         if ELEMENT_ONLY.search(signals):
             causes.append("element_only_refused")
+        elif mode == "background" and denied:
+            # The refusal was the gate's question, denied: not an off-target
+            # command, whatever the error text says.
+            causes.append("gate_ask_denied")
+            out["gate_ask_denied"] = {"reason": denied[-1]["reason"], "line": denied[-1]["line"]}
         elif mode == "background":
             causes.append("background_off_target")
         elif _verbs(last_turn)[:1] == ["type"] and any(re.match(r"press (cmd|ctrl)\+", c) for c in before[-3:]):
@@ -479,6 +489,7 @@ PRIORITY = (
     "never_started",
     "skipped_confirm",
     "element_only_refused",
+    "gate_ask_denied",
     "background_off_target",
     "instant_open_no_planner",
     "type_refused_after_shortcut",
